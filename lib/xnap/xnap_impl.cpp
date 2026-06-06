@@ -295,18 +295,16 @@ void xnap_impl::handle_ue_context_release(const asn1::xnap::ue_context_release_s
 async_task<xnap_handover_preparation_response>
 xnap_impl::handle_handover_request_required(const xnap_handover_request& request)
 {
-  if (!ue_ctxt_list.contains(request.ue_index)) {
-    // Allocate new local XNAP UE context if it doesn't exist.
-    local_xnap_ue_id_t local_xnap_ue_id = ue_ctxt_list.allocate_local_xnap_ue_id();
-    if (local_xnap_ue_id == local_xnap_ue_id_t::invalid) {
-      logger.error("Failed to allocate XNAP UE ID for ue={}. Cannot transmit HandoverPreparationRequest",
-                   request.ue_index);
-      return launch_no_op_task(xnap_handover_preparation_response{false});
-    }
-    ue_ctxt_list.add_ue(request.ue_index, local_xnap_ue_id);
+  // For CHO, each inter-CU candidate needs its own local_xnap_ue_id so HandoverRequestAcks are routed correctly.
+  local_xnap_ue_id_t local_xnap_ue_id = ue_ctxt_list.allocate_local_xnap_ue_id();
+  if (local_xnap_ue_id == local_xnap_ue_id_t::invalid) {
+    logger.error("Failed to allocate XNAP UE ID for ue={}. Cannot transmit HandoverPreparationRequest",
+                 request.ue_index);
+    return launch_no_op_task(xnap_handover_preparation_response{false});
   }
+  ue_ctxt_list.add_ue(request.ue_index, local_xnap_ue_id, request.nr_cgi);
 
-  ue_ctxt_list[request.ue_index].logger.log_debug("Starting HO source preparation");
+  ue_ctxt_list[local_xnap_ue_id].logger.log_debug("Starting HO source preparation");
 
   return launch_async<xnap_source_handover_preparation_procedure>(
       request, ue_ctxt_list, tx_notifier, cu_cp_notifier, timer_factory{timers, ctrl_exec});
@@ -314,13 +312,16 @@ xnap_impl::handle_handover_request_required(const xnap_handover_request& request
 
 void xnap_impl::handle_cho_cancel_required(cu_cp_ue_index_t ue_index, const nr_cell_global_id_t& target_cgi)
 {
-  if (!ue_ctxt_list.contains(ue_index)) {
-    logger.warning("ue={}: Cannot send HandoverCancel (CHO non-winner): UE context not found", ue_index);
+  xnap_ue_context* ue_ctxt_ptr = ue_ctxt_list.find(ue_index, target_cgi);
+  if (ue_ctxt_ptr == nullptr) {
+    logger.warning("ue={}: Cannot send HandoverCancel (CHO non-winner): UE context not found for target cell",
+                   ue_index);
     return;
   }
 
-  xnap_ue_context&  ue_ctxt    = ue_ctxt_list[ue_index];
-  peer_xnap_ue_id_t peer_ue_id = ue_ctxt.ue_ids.peer_xnap_ue_id;
+  xnap_ue_context&         ue_ctxt    = *ue_ctxt_ptr;
+  const local_xnap_ue_id_t local_id   = ue_ctxt.ue_ids.local_xnap_ue_id;
+  peer_xnap_ue_id_t        peer_ue_id = ue_ctxt.ue_ids.peer_xnap_ue_id;
 
   if (peer_ue_id == peer_xnap_ue_id_t::invalid) {
     ue_ctxt.logger.log_warning("HandoverCancel (CHO non-winner) skipped: peer XNAP UE ID is invalid");
@@ -349,8 +350,8 @@ void xnap_impl::handle_cho_cancel_required(cu_cp_ue_index_t ue_index, const nr_c
     }
   }
 
-  // Release the local XNAP UE context for this candidate.
-  ue_ctxt_list.remove_ue_context(ue_index);
+  // Release only this candidate's XNAP UE context, leaving any other CHO candidate contexts intact.
+  ue_ctxt_list.remove_ue_context(ue_index, local_id);
 }
 
 void xnap_impl::handle_handover_success_required(cu_cp_ue_index_t ue_index, const nr_cell_global_id_t& cgi)
@@ -454,8 +455,8 @@ void xnap_impl::handle_conditional_ho_cancel(const asn1::xnap::conditional_ho_ca
 
   cu_cp_ue_index_t ue_index = ue_ctxt_list[local_id].ue_ids.ue_index;
 
-  // Release the XNAP UE context for this preparation link.
-  ue_ctxt_list.remove_ue_context(ue_index);
+  // Release only this preparation link's context; other CHO candidate contexts for the same source UE remain.
+  ue_ctxt_list.remove_ue_context(ue_index, local_id);
 }
 
 bool xnap_impl::handle_ue_context_release_required(cu_cp_ue_index_t ue_index)

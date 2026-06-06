@@ -36,7 +36,7 @@ void xnap_source_handover_preparation_procedure::operator()(
 {
   CORO_BEGIN(ctx);
 
-  ue_ctxt = ue_ctxt_list.find(request.ue_index);
+  ue_ctxt = ue_ctxt_list.find(request.ue_index, request.nr_cgi);
   if (ue_ctxt == nullptr) {
     ocudulog::fetch_basic_logger("XNAP").error(
         "ue={}: \"{}\" failed. Cause: UE context not found", request.ue_index, name());
