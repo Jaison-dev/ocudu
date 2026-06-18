@@ -281,6 +281,14 @@ ocudu::create_pusch_decoder_factory_sw(pusch_decoder_factory_sw_configuration co
   return std::make_shared<pusch_decoder_factory_generic>(std::move(config));
 }
 
+#ifndef HAVE_PUSCH_DECODER_PLUGIN
+std::shared_ptr<pusch_decoder_factory>
+ocudu::create_pusch_decoder_factory_plugin(pusch_decoder_factory_sw_configuration config)
+{
+  return nullptr;
+}
+#endif // HAVE_PUSCH_DECODER_PLUGIN
+
 std::shared_ptr<pusch_decoder_factory>
 ocudu::create_pusch_decoder_factory_hw(const pusch_decoder_factory_hw_configuration& config)
 {

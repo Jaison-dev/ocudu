@@ -482,6 +482,33 @@ static std::shared_ptr<hal::hw_accelerator_pusch_dec_factory> create_hw_accelera
 }
 
 static std::shared_ptr<pusch_decoder_factory>
+create_plugin_pusch_decoder_factory(std::shared_ptr<crc_calculator_factory> crc_calculator_factory)
+{
+  std::shared_ptr<ldpc_decoder_factory> ldpc_decoder_factory =
+      create_ldpc_decoder_factory_sw(ldpc_decoder_type, {.force_decoding = false});
+  TESTASSERT(ldpc_decoder_factory);
+
+  std::shared_ptr<ldpc_rate_dematcher_factory> ldpc_rate_dematcher_factory =
+      create_ldpc_rate_dematcher_factory_sw(rate_dematcher_type);
+  TESTASSERT(ldpc_rate_dematcher_factory);
+
+  std::shared_ptr<ldpc_segmenter_rx_factory> segmenter_rx_factory = create_ldpc_segmenter_rx_factory_sw();
+  TESTASSERT(segmenter_rx_factory);
+
+  pusch_decoder_factory_sw_configuration pusch_decoder_factory_sw_config;
+  pusch_decoder_factory_sw_config.crc_factory               = crc_calculator_factory;
+  pusch_decoder_factory_sw_config.decoder_factory           = ldpc_decoder_factory;
+  pusch_decoder_factory_sw_config.dematcher_factory         = ldpc_rate_dematcher_factory;
+  pusch_decoder_factory_sw_config.segmenter_factory         = segmenter_rx_factory;
+  pusch_decoder_factory_sw_config.nof_pusch_decoder_threads = nof_threads;
+  pusch_decoder_factory_sw_config.executor                  = executor.get();
+  pusch_decoder_factory_sw_config.nof_prb                   = MAX_NOF_PRBS;
+  pusch_decoder_factory_sw_config.nof_layers                = pusch_constants::MAX_NOF_LAYERS;
+
+  return create_pusch_decoder_factory_plugin(pusch_decoder_factory_sw_config);
+}
+
+static std::shared_ptr<pusch_decoder_factory>
 create_acc100_pusch_decoder_factory(std::shared_ptr<crc_calculator_factory> crc_calculator_factory)
 {
   std::shared_ptr<ldpc_segmenter_rx_factory> segmenter_rx_factory = create_ldpc_segmenter_rx_factory_sw();
@@ -505,6 +532,10 @@ create_pusch_decoder_factory(std::shared_ptr<crc_calculator_factory> crc_calcula
 {
   if (ldpc_decoder_type == "acc100") {
     return create_acc100_pusch_decoder_factory(crc_calculator_factory);
+  }
+
+  if (ldpc_decoder_type == "plugin") {
+    return create_plugin_pusch_decoder_factory(crc_calculator_factory);
   }
 
   return create_sw_pusch_decoder_factory(crc_calculator_factory);

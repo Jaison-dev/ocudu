@@ -52,6 +52,9 @@ struct pusch_decoder_factory_sw_configuration {
 
 std::shared_ptr<pusch_decoder_factory> create_pusch_decoder_factory_sw(pusch_decoder_factory_sw_configuration config);
 
+std::shared_ptr<pusch_decoder_factory>
+create_pusch_decoder_factory_plugin(pusch_decoder_factory_sw_configuration config);
+
 /// HW-accelerated PUSCH decoder factory configuration parameters.
 struct pusch_decoder_factory_hw_configuration {
   std::shared_ptr<ldpc_segmenter_rx_factory>             segmenter_factory;
