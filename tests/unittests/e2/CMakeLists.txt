@@ -91,6 +91,18 @@ target_link_libraries(e2ap_indication_invalid_report_period_test
 target_include_directories(e2ap_indication_invalid_report_period_test PRIVATE ${CMAKE_SOURCE_DIR})
 gtest_discover_tests(e2ap_indication_invalid_report_period_test)
 
+add_executable(e2ap_double_start_subscription_test e2ap_double_start_subscription_test.cpp)
+target_link_libraries(e2ap_double_start_subscription_test
+                      ocudu_e2
+                      ocudu_support
+                      ocudulog
+                      e2ap_asn1
+                      e2_test_helpers
+                      GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(e2ap_double_start_subscription_test PRIVATE ${CMAKE_SOURCE_DIR})
+gtest_discover_tests(e2ap_double_start_subscription_test)
+
 add_executable(e2_ric_control_procedure_test e2_ric_control_procedure_test.cpp)
 target_link_libraries(e2_ric_control_procedure_test ocudu_e2 ocudu_support ocudulog e2ap_asn1 ocudu_ran e2_test_helpers GTest::gtest GTest::gtest_main
 )

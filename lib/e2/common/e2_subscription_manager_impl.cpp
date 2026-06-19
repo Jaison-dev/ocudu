@@ -90,9 +90,16 @@ void e2_subscription_manager_impl::start_subscription(const asn1::e2ap::ric_requ
                                                       e2_event_manager&                   ev_mng,
                                                       e2_message_notifier&                tx_pdu_notifier)
 {
+  auto& subscription = subscriptions[{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id}];
+  if (not subscription.indication_task.empty() and not subscription.indication_task.ready()) {
+    logger.error("Indication procedure already active for Requestor ID: {}, Instance ID: {}",
+                 ric_request_id.ric_requestor_id,
+                 ric_request_id.ric_instance_id);
+    return;
+  }
+
   e2sm_interface* e2sm = e2sm_mngr.get_e2sm_interface(ran_func_id);
-  for (auto& action :
-       subscriptions[{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id}].subscription_info.action_list) {
+  for (auto& action : subscription.subscription_info.action_list) {
     auto& action_def = action.action_definition;
     if (action.ric_action_type == asn1::e2ap::ric_action_type_e::report) {
       action.report_service = e2sm->get_e2sm_report_service(action_def);
@@ -105,10 +112,7 @@ void e2_subscription_manager_impl::start_subscription(const asn1::e2ap::ric_requ
 
   subscriptions[{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id}].indication_task =
       launch_async<e2ap_indication_procedure>(
-          tx_pdu_notifier,
-          ev_mng,
-          subscriptions[{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id}].subscription_info,
-          logger);
+          tx_pdu_notifier, ev_mng, subscription.subscription_info, logger);
 }
 
 void e2_subscription_manager_impl::stop_subscription(const asn1::e2ap::ric_request_id_s&         ric_request_id,
