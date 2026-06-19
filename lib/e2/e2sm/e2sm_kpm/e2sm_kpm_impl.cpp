@@ -57,23 +57,28 @@ bool e2sm_kpm_impl::process_action_def_meas_info_list(const meas_info_list_l&   
                                                       const e2sm_kpm_metric_level_enum& level,
                                                       const bool&                       cell_scope)
 {
-  // Process meas_info_list, if at least one metric is not supported do not admit action.
   std::map<std::string, e2sm_kpm_label_enum> admitted_value_type_labels;
 
   for (uint32_t i = 0; i < meas_info_list.size(); i++) {
-    meas_type_c meas_type = meas_info_list[i].meas_type;
-    std::string meas_name = meas_info_list[i].meas_type.meas_name().to_string();
-
+    const meas_type_c& meas_type = meas_info_list[i].meas_type;
+    std::string meas_identifier;
+    if (meas_type.type() == meas_type_c::types::meas_name) {
+      meas_identifier = meas_type.meas_name().to_string();
+    } else if (meas_type.type() == meas_type_c::types::meas_id) {
+      meas_identifier = "MeasID_" + std::to_string(meas_type.meas_id());
+    } else {
+      logger.error("Unsupported or uninitialized MeasurementType in Action Definition");
+      return false;
+    }
     for (uint32_t l = 0; l < meas_info_list[i].label_info_list.size(); l++) {
       const meas_label_s& meas_label = meas_info_list[i].label_info_list[l].meas_label;
       if (du_meas_provider.is_metric_supported(meas_type, meas_label, level, cell_scope)) {
-        admitted_value_type_labels[meas_name] = NO_LABEL;
+        admitted_value_type_labels[meas_identifier] = NO_LABEL;
       } else {
         return false;
       }
     }
   }
-
   std::string admitted_action_str = "";
   for (const auto& it : admitted_value_type_labels) {
     admitted_action_str = admitted_action_str + it.first + " [" + e2sm_kpm_label_2_str(it.second) + "], ";

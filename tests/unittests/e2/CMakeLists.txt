@@ -96,6 +96,18 @@ target_link_libraries(e2sm_kpm_test ocudulog ocudu_e2 e2ap_asn1 ocudu_pcap ocudu
 target_include_directories(e2sm_kpm_test PRIVATE ${CMAKE_SOURCE_DIR})
 gtest_discover_tests(e2sm_kpm_test)
 
+add_executable(e2sm_kpm_meas_type_choice_confusion_test e2sm_kpm_meas_type_choice_confusion_test.cpp)
+target_link_libraries(e2sm_kpm_meas_type_choice_confusion_test
+                      ocudulog
+                      ocudu_e2
+                      e2ap_asn1
+                      ocudu_support
+                      e2_test_helpers
+                      GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(e2sm_kpm_meas_type_choice_confusion_test PRIVATE ${CMAKE_SOURCE_DIR})
+gtest_discover_tests(e2sm_kpm_meas_type_choice_confusion_test)
+
 add_executable(e2_conn_upd_procedure_test e2_conn_upd_procedure_test.cpp)
 target_link_libraries(e2_conn_upd_procedure_test ocudulog ocudu_e2 e2ap_asn1 ocudu_pcap ocudu_gateway ocudu_support e2_test_helpers GTest::gtest GTest::gtest_main
 )
