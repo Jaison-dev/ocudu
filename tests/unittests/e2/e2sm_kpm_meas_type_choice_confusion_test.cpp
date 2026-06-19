@@ -16,18 +16,15 @@ using namespace asn1::e2sm;
 
 namespace {
 
-// Force the type-punned meas_id storage to look like a non-empty std::string with an
-// invalid data pointer, matching the fuzzed-packet state described in Bug_Report.md.
 void corrupt_meas_type_as_invalid_meas_name(meas_type_c& meas_type)
 {
   meas_type.set_meas_id() = 1;
-
   uint8_t* raw = reinterpret_cast<uint8_t*>(&meas_type.c.buffer);
-  *reinterpret_cast<uint64_t*>(raw)     = 1; // invalid string data pointer (0x1)
-  *reinterpret_cast<uint64_t*>(raw + 8) = 1; // non-zero length -> dereference on copy
+  *reinterpret_cast<uint64_t*>(raw)     = 1; 
+  *reinterpret_cast<uint64_t*>(raw + 8) = 1;
 }
 
-} // namespace
+}
 
 class e2sm_kpm_meas_type_choice_confusion_test : public ::testing::Test
 {
@@ -41,16 +38,12 @@ protected:
   }
 
   void TearDown() override { ocudulog::flush(); }
-
   ocudulog::basic_logger&                          test_logger = ocudulog::fetch_basic_logger("TEST");
   std::unique_ptr<dummy_e2sm_kpm_du_meas_provider> du_meas_provider;
   std::unique_ptr<e2sm_kpm_asn1_packer>            e2sm_kpm_packer;
   std::unique_ptr<e2sm_kpm_impl>                   e2sm_kpm_iface;
 };
 
-// Reproduces _bugs/lib-gateways-sctp_network_client_impl_cpp_337_crash/Bug_Report.md:
-// process_action_def_meas_info_list() calls meas_type.meas_name().to_string() even when
-// the CHOICE is meas_id, type-punning the union and segfaulting on invalid pointer access.
 TEST_F(e2sm_kpm_meas_type_choice_confusion_test, ric_subscription_with_meas_id_crashes_on_meas_name_access)
 {
   meas_info_list_l meas_info_list;
@@ -58,7 +51,5 @@ TEST_F(e2sm_kpm_meas_type_choice_confusion_test, ric_subscription_with_meas_id_c
   meas_info_item.meas_type.set_meas_id() = 1;
   meas_info_list.push_back(meas_info_item);
   corrupt_meas_type_as_invalid_meas_name(meas_info_list[0].meas_type);
-
-  // Exact crash site from e2sm_kpm_impl.cpp:65 (also reached via format 5 -> format 1).
   (void)e2sm_kpm_iface->process_action_def_meas_info_list(meas_info_list, UE_LEVEL, false);
 }
