@@ -8,10 +8,6 @@
 
 using namespace ocudu;
 
-// Reproduces _bugs/e2ap_indication_procedure_cpp_56_crash/Bug_Report.md:
-// A duplicate RICsubscriptionRequest with an active RICrequestID used to call
-// add_sub_del_req() again, destroying the running indication transaction and
-// segfaulting in e2ap_indication_procedure when report_service was null.
 TEST_F(e2_test_subscriber, when_duplicate_ric_subscription_request_reuses_active_request_id_then_rejects_without_crash)
 {
   using namespace asn1::e2ap;
