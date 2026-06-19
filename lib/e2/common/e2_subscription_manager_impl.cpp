@@ -115,10 +115,22 @@ void e2_subscription_manager_impl::stop_subscription(const asn1::e2ap::ric_reque
                                                      e2_event_manager&                           ev_mng,
                                                      const asn1::e2ap::ric_sub_delete_request_s& msg)
 {
-  if (subscriptions.count({ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id})) {
-    ev_mng.sub_del_reqs[{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id}]->set(msg);
-    subscriptions[{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id}].indication_task.await_ready();
-    subscriptions.erase({ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id});
+  using key_type = decltype(subscriptions)::key_type;
+  key_type key{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id};
+
+  if (subscriptions.count(key)) {
+    auto it = ev_mng.sub_del_reqs.find(key);
+    if (it != ev_mng.sub_del_reqs.end() && it->second) {
+      it->second->set(msg);
+      subscriptions[key].indication_task.await_ready();
+    } else {
+      logger.error("State mismatch: E2 Subscription event source is null or missing for Requestor ID: {}, Instance ID: {}", 
+                   ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id);
+    }
+    subscriptions.erase(key);
+    if (it != ev_mng.sub_del_reqs.end()) {
+      ev_mng.sub_del_reqs.erase(it);
+    }
   } else {
     logger.error("RIC instance ID not found");
   }
