@@ -28,9 +28,26 @@ void e2ap_indication_procedure::operator()(coro_context<eager_async_task<void>>&
                    subscription.request_id.ric_instance_id);
       break;
     }
-    transaction_sink.subscribe_to(
-        *ev_mng.sub_del_reqs[{subscription.request_id.ric_requestor_id, subscription.request_id.ric_instance_id}].get(),
-        (std::chrono::milliseconds)subscription.report_period);
+
+    {
+      auto raw_period = std::chrono::milliseconds(subscription.report_period);
+      std::chrono::milliseconds safe_report_period;
+      if (raw_period.count() <= 0) {
+        logger.warning("E2AP: Invalid report period ({}ms). Defaulting to 1000ms to prevent CPU lockup.", 
+                       raw_period.count());
+        safe_report_period = std::chrono::milliseconds(1000);
+      } else if (raw_period > std::chrono::hours(1)) {
+        logger.warning("E2AP: Report period ({}ms) exceeds maximum safe duration. Clamping to 1 hour.", 
+                       raw_period.count());
+        safe_report_period = std::chrono::hours(1);
+      } else {
+        safe_report_period = raw_period;
+      }
+      transaction_sink.subscribe_to(
+          *ev_mng.sub_del_reqs[{subscription.request_id.ric_requestor_id, subscription.request_id.ric_instance_id}].get(),
+          safe_report_period);
+    }
+
     CORO_AWAIT(transaction_sink);
     if (!transaction_sink.timeout_expired()) {
       logger.info("Subscription deleted");
