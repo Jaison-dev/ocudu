@@ -50,10 +50,18 @@ struct pusch_decoder_factory_sw_configuration {
   unsigned                                     nof_layers;
 };
 
-std::shared_ptr<pusch_decoder_factory> create_pusch_decoder_factory_sw(pusch_decoder_factory_sw_configuration config);
+std::shared_ptr<pusch_decoder_factory>
+create_pusch_decoder_factory_sw(const pusch_decoder_factory_sw_configuration& config);
+
+struct pusch_decoder_factory_plugin_configuration {
+  task_executor& executor;
+  unsigned       nof_pusch_decoder_threads = 1;
+  unsigned       nof_prb;
+  unsigned       nof_layers;
+};
 
 std::shared_ptr<pusch_decoder_factory>
-create_pusch_decoder_factory_plugin(pusch_decoder_factory_sw_configuration config);
+create_pusch_decoder_factory_plugin(const pusch_decoder_factory_plugin_configuration& config);
 
 /// HW-accelerated PUSCH decoder factory configuration parameters.
 struct pusch_decoder_factory_hw_configuration {

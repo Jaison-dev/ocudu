@@ -44,7 +44,7 @@ private:
 class pusch_decoder_factory_generic : public pusch_decoder_factory
 {
 public:
-  explicit pusch_decoder_factory_generic(pusch_decoder_factory_sw_configuration config) :
+  explicit pusch_decoder_factory_generic(const pusch_decoder_factory_sw_configuration& config) :
     crc_factory(std::move(config.crc_factory)),
     segmenter_factory(std::move(config.segmenter_factory)),
     executor(config.executor),
@@ -276,14 +276,14 @@ std::shared_ptr<pusch_decoder_factory> ocudu::create_pusch_decoder_empty_factory
 }
 
 std::shared_ptr<pusch_decoder_factory>
-ocudu::create_pusch_decoder_factory_sw(pusch_decoder_factory_sw_configuration config)
+ocudu::create_pusch_decoder_factory_sw(const pusch_decoder_factory_sw_configuration& config)
 {
   return std::make_shared<pusch_decoder_factory_generic>(std::move(config));
 }
 
 #ifndef HAVE_PUSCH_DECODER_PLUGIN
 std::shared_ptr<pusch_decoder_factory>
-ocudu::create_pusch_decoder_factory_plugin(pusch_decoder_factory_sw_configuration config)
+ocudu::create_pusch_decoder_factory_plugin(const pusch_decoder_factory_sw_configuration& config)
 {
   return nullptr;
 }
