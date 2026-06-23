@@ -71,22 +71,22 @@ public:
     return cu_cp_handler->handle_new_ue_context_modification_request(request);
   }
 
-  async_task<cu_cp_pdu_session_resource_setup_response>
-  on_new_pdu_session_resource_setup_request(cu_cp_pdu_session_resource_setup_request& request) override
+  async_task<ngap_pdu_session_resource_setup_response>
+  on_new_pdu_session_resource_setup_request(ngap_pdu_session_resource_setup_request& request) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
     return cu_cp_handler->handle_new_pdu_session_resource_setup_request(request);
   }
 
-  async_task<cu_cp_pdu_session_resource_modify_response>
-  on_new_pdu_session_resource_modify_request(cu_cp_pdu_session_resource_modify_request& request) override
+  async_task<ngap_pdu_session_resource_modify_response>
+  on_new_pdu_session_resource_modify_request(ngap_pdu_session_resource_modify_request& request) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
     return cu_cp_handler->handle_new_pdu_session_resource_modify_request(request);
   }
 
-  async_task<cu_cp_pdu_session_resource_release_response>
-  on_new_pdu_session_resource_release_command(cu_cp_pdu_session_resource_release_command& command) override
+  async_task<ngap_pdu_session_resource_release_response>
+  on_new_pdu_session_resource_release_command(ngap_pdu_session_resource_release_command& command) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
     return cu_cp_handler->handle_new_pdu_session_resource_release_command(command);
@@ -129,7 +129,7 @@ public:
     cu_cp_handler->handle_dl_ue_associated_nrppa_transport_pdu(ue_index, nrppa_pdu);
   }
 
-  void on_dl_non_ue_associated_nrppa_transport_pdu(amf_index_t amf_index, const byte_buffer& nrppa_pdu) override
+  void on_dl_non_ue_associated_nrppa_transport_pdu(cu_cp_amf_index_t amf_index, const byte_buffer& nrppa_pdu) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
     cu_cp_handler->handle_dl_non_ue_associated_nrppa_transport_pdu(amf_index, nrppa_pdu);
@@ -141,7 +141,7 @@ public:
     cu_cp_handler->handle_location_reporting_control_message(ue_index, msg);
   }
 
-  void on_n2_disconnection(amf_index_t amf_index) override
+  void on_n2_disconnection(cu_cp_amf_index_t amf_index) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
     cu_cp_handler->handle_n2_disconnection(amf_index);
@@ -193,13 +193,13 @@ public:
     return ue->get_security_manager().is_security_enabled();
   }
 
-  void set_ue_ambr(cu_cp_aggregate_maximum_bit_rate ue_ambr) override
+  void set_ue_ambr(aggregate_maximum_bit_rate_t ue_ambr) override
   {
     ocudu_assert(ue != nullptr, "CU-CP UE must not be nullptr");
     ue->set_ue_ambr(ue_ambr);
   }
 
-  cu_cp_aggregate_maximum_bit_rate get_ue_ambr() const override
+  aggregate_maximum_bit_rate_t get_ue_ambr() const override
   {
     ocudu_assert(ue != nullptr, "CU-CP UE must not be nullptr");
     return ue->get_ue_ambr();

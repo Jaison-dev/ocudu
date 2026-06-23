@@ -4,18 +4,19 @@
 
 #pragma once
 
-#include "ocudu/cu_cp/cu_cp_location_reporting_types.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
 #include "ocudu/cu_cp/inter_cu_handover_messages.h"
 #include "ocudu/ngap/ngap_context.h"
 #include "ocudu/ngap/ngap_handover.h"
 #include "ocudu/ngap/ngap_init_context_setup.h"
 #include "ocudu/ngap/ngap_metrics.h"
+#include "ocudu/ngap/ngap_pdu_session.h"
 #include "ocudu/ngap/ngap_rrc_inactive_transition.h"
 #include "ocudu/ngap/ngap_setup.h"
 #include "ocudu/ngap/ngap_ue_context_mod.h"
 #include "ocudu/ngap/ngap_ue_radio_capability_management.h"
+#include "ocudu/ran/cu_cp_location_reporting_types.h"
 #include "ocudu/ran/cu_cp_types.h"
+#include "ocudu/ran/cu_cp_ue_context_release.h"
 #include "ocudu/ran/plmn_identity.h"
 #include "ocudu/support/async/async_task.h"
 
@@ -131,10 +132,10 @@ public:
 
   /// \brief Set UE AMBR.
   /// \param[in] ue_ambr The AMBR to set for the UE.
-  virtual void set_ue_ambr(cu_cp_aggregate_maximum_bit_rate ue_ambr) = 0;
+  virtual void set_ue_ambr(aggregate_maximum_bit_rate_t ue_ambr) = 0;
 
   /// \brief Get UE AMBR.
-  virtual cu_cp_aggregate_maximum_bit_rate get_ue_ambr() const = 0;
+  virtual aggregate_maximum_bit_rate_t get_ue_ambr() const = 0;
 
   // TODO: should location reporting control and other UE messages be moved here?
 };
@@ -180,20 +181,20 @@ public:
   /// \brief Notify about the reception of a new PDU Session Resource Setup Request.
   /// \param[in] request The received PDU Session Resource Setup Request.
   /// \returns The PDU Session Resource Setup Response.
-  virtual async_task<cu_cp_pdu_session_resource_setup_response>
-  on_new_pdu_session_resource_setup_request(cu_cp_pdu_session_resource_setup_request& request) = 0;
+  virtual async_task<ngap_pdu_session_resource_setup_response>
+  on_new_pdu_session_resource_setup_request(ngap_pdu_session_resource_setup_request& request) = 0;
 
   /// \brief Notify about the reception of a new PDU Session Resource Modify Request.
   /// \param[in] request The received PDU Session Resource Modify Request.
   /// \returns The PDU Session Resource Modify Response.
-  virtual async_task<cu_cp_pdu_session_resource_modify_response>
-  on_new_pdu_session_resource_modify_request(cu_cp_pdu_session_resource_modify_request& request) = 0;
+  virtual async_task<ngap_pdu_session_resource_modify_response>
+  on_new_pdu_session_resource_modify_request(ngap_pdu_session_resource_modify_request& request) = 0;
 
   /// \brief Notify about the reception of a new PDU Session Resource Release Command.
   /// \param[in] command The received PDU Session Resource Release Command.
   /// \returns The PDU Session Resource Release Response.
-  virtual async_task<cu_cp_pdu_session_resource_release_response>
-  on_new_pdu_session_resource_release_command(cu_cp_pdu_session_resource_release_command& command) = 0;
+  virtual async_task<ngap_pdu_session_resource_release_response>
+  on_new_pdu_session_resource_release_command(ngap_pdu_session_resource_release_command& command) = 0;
 
   /// \brief Notify about the reception of a new UE Context Release Command.
   /// \param[in] command the UE Context Release Command.
@@ -216,7 +217,7 @@ public:
 
   /// \brief Notify that the TNL connection to the AMF was lost.
   /// \param[in] amf_index The index of the lost AMF.
-  virtual void on_n2_disconnection(amf_index_t amf_index) = 0;
+  virtual void on_n2_disconnection(cu_cp_amf_index_t amf_index) = 0;
 
   /// \brief Notifies the CU-CP about a Paging message.
   virtual void on_paging_message(cu_cp_paging_message& msg) = 0;
@@ -234,7 +235,8 @@ public:
   /// \brief Notifies the CU-CP about a DL non UE associated NRPPa transport.
   /// \param[in] amf_index The index of the AMF that received the NRPPa transport.
   /// \param[in] nrppa_pdu The NRPPa transport PDU.
-  virtual void on_dl_non_ue_associated_nrppa_transport_pdu(amf_index_t amf_index, const byte_buffer& nrppa_pdu) = 0;
+  virtual void on_dl_non_ue_associated_nrppa_transport_pdu(cu_cp_amf_index_t  amf_index,
+                                                           const byte_buffer& nrppa_pdu) = 0;
 
   /// \brief Notifies the CU-CP about a Location Reporting Control message.
   virtual void on_location_reporting_control_message(cu_cp_ue_index_t ue_index, const location_report_request& msg) = 0;
@@ -406,6 +408,7 @@ public:
   virtual ngap_event_handler&                          get_ngap_event_handler()                   = 0;
   virtual ngap_connection_manager&                     get_ngap_connection_manager()              = 0;
   virtual ngap_nas_message_handler&                    get_ngap_nas_message_handler()             = 0;
+  virtual ngap_location_reporting_handler&             get_ngap_location_reporting_handler()      = 0;
   virtual ngap_ue_radio_capability_management_handler& get_ngap_ue_radio_cap_management_handler() = 0;
   virtual ngap_control_message_handler&                get_ngap_control_message_handler()         = 0;
   virtual ngap_ue_control_manager&                     get_ngap_ue_control_manager()              = 0;

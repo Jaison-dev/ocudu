@@ -20,22 +20,23 @@
 #include "ue_manager/ue_manager_impl.h"
 #include "xnap_repository.h"
 #include "ocudu/cu_cp/cu_configurator.h"
+#include "ocudu/cu_cp/cu_cp.h"
 #include "ocudu/cu_cp/cu_cp_configuration.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
 #include "ocudu/cu_cp/inter_cu_handover_messages.h"
 #include "ocudu/nrppa/nrppa.h"
 #include "ocudu/ran/plmn_identity.h"
+#include "ocudu/support/async/async_task_scheduler.h"
 #include <dlfcn.h>
 #include <memory>
 
 namespace ocudu::ocucp {
 
-class cu_cp_common_task_scheduler : public common_task_scheduler
+class cu_cp_common_task_scheduler : public async_task_scheduler
 {
 public:
   cu_cp_common_task_scheduler() : main_ctrl_loop(128) {}
 
-  bool schedule_async_task(async_task<void> task) override { return main_ctrl_loop.schedule(std::move(task)); }
+  bool schedule(async_task<void> task) override { return main_ctrl_loop.schedule(std::move(task)); }
 
 private:
   // cu-cp task event loop
@@ -62,9 +63,9 @@ public:
 
   // CU-UP handler.
   void handle_bearer_context_release_request(const cu_cp_bearer_context_release_request& msg) override;
-  void handle_bearer_context_inactivity_notification(const cu_cp_inactivity_notification& msg) override;
+  void handle_bearer_context_inactivity_notification(const e1ap_inactivity_notification& msg) override;
   void handle_dl_data_notification(cu_cp_ue_index_t ue_index) override;
-  void handle_e1_release_request(cu_up_index_t cu_up_index) override;
+  void handle_e1_release_request(cu_cp_cu_up_index_t cu_up_index) override;
 
   // cu_cp_rrc_ue_interface.
   bool handle_ue_plmn_selected(cu_cp_ue_index_t ue_index, const plmn_identity& plmn) override;
@@ -74,11 +75,10 @@ public:
 
   void             handle_rrc_reestablishment_failure(const cu_cp_ue_context_release_request& request) override;
   void             handle_rrc_reestablishment_complete(cu_cp_ue_index_t old_ue_index) override;
-  void             handle_rrc_reconf_complete_indicator(cu_cp_ue_index_t ue_index) override;
   async_task<bool> handle_ue_context_transfer(cu_cp_ue_index_t ue_index, cu_cp_ue_index_t old_ue_index) override;
   async_task<void> handle_ue_context_release(const cu_cp_ue_context_release_request& request) override;
   async_task<void> handle_access_success(const cu_cp_access_success_indication& msg) override;
-  async_task<rrc_resume_request_response> handle_rrc_resume_request(const cu_cp_rrc_resume_request& request) override;
+  async_task<rrc_resume_request_response> handle_rrc_resume_request(const rrc_resume_request& request) override;
   void                                    handle_ran_paging_required(cu_cp_ue_index_t ue_index) override;
 
   // cu_cp_ue_context_manipulation_handler.
@@ -100,22 +100,23 @@ public:
   handle_new_initial_context_setup_request(const ngap_init_context_setup_request& request) override;
   async_task<expected<ngap_ue_context_modification_response, ngap_ue_context_modification_failure>>
   handle_new_ue_context_modification_request(const ngap_ue_context_modification_request& request) override;
-  async_task<cu_cp_pdu_session_resource_setup_response>
-  handle_new_pdu_session_resource_setup_request(cu_cp_pdu_session_resource_setup_request& request) override;
-  async_task<cu_cp_pdu_session_resource_modify_response>
-  handle_new_pdu_session_resource_modify_request(const cu_cp_pdu_session_resource_modify_request& request) override;
-  async_task<cu_cp_pdu_session_resource_release_response>
-  handle_new_pdu_session_resource_release_command(const cu_cp_pdu_session_resource_release_command& command) override;
+  async_task<ngap_pdu_session_resource_setup_response>
+  handle_new_pdu_session_resource_setup_request(ngap_pdu_session_resource_setup_request& request) override;
+  async_task<ngap_pdu_session_resource_modify_response>
+  handle_new_pdu_session_resource_modify_request(const ngap_pdu_session_resource_modify_request& request) override;
+  async_task<ngap_pdu_session_resource_release_response>
+  handle_new_pdu_session_resource_release_command(const ngap_pdu_session_resource_release_command& command) override;
   async_task<cu_cp_ue_context_release_complete>
   handle_ue_context_release_command(const cu_cp_ue_context_release_command& command) override;
   async_task<cu_cp_handover_resource_allocation_response>
        handle_ngap_handover_request(const ngap_handover_request& request) override;
   void handle_transmission_of_handover_required() override;
   void handle_dl_ue_associated_nrppa_transport_pdu(cu_cp_ue_index_t ue_index, const byte_buffer& nrppa_pdu) override;
-  void handle_dl_non_ue_associated_nrppa_transport_pdu(amf_index_t amf_index, const byte_buffer& nrppa_pdu) override;
+  void handle_dl_non_ue_associated_nrppa_transport_pdu(cu_cp_amf_index_t  amf_index,
+                                                       const byte_buffer& nrppa_pdu) override;
   void handle_location_reporting_control_message(cu_cp_ue_index_t               ue_index,
                                                  const location_report_request& msg) override;
-  void handle_n2_disconnection(amf_index_t amf_index) override;
+  void handle_n2_disconnection(cu_cp_amf_index_t amf_index) override;
 
   // cu_cp_inter_cu_handover_handler.
   async_task<bool> handle_new_rrc_handover_command(cu_cp_ue_index_t                ue_index,
@@ -134,12 +135,14 @@ public:
   async_task<cu_cp_handover_resource_allocation_response>
        handle_xnap_handover_request(const xnap_handover_request& request) override;
   void handle_handover_cancel_received(cu_cp_ue_index_t ue_index) override;
+  void handle_xnap_handover_success_received(cu_cp_ue_index_t  source_ue_index,
+                                             peer_xnap_ue_id_t winner_peer_xnap_ue_id) override;
   void handle_xnap_ue_context_release_received(cu_cp_ue_index_t ue_index) override;
 
   // cu_cp_nrppa_handler.
   nrppa_cu_cp_ue_notifier* handle_new_nrppa_ue(cu_cp_ue_index_t ue_index) override;
-  void                     handle_ul_nrppa_pdu(const byte_buffer&                          nrppa_pdu,
-                                               std::variant<cu_cp_ue_index_t, amf_index_t> ue_or_amf_index) override;
+  void                     handle_ul_nrppa_pdu(const byte_buffer&                                nrppa_pdu,
+                                               std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t> ue_or_amf_index) override;
   async_task<trp_information_cu_cp_response_t>
   handle_trp_information_request(const trp_information_request_t& request) override;
 
@@ -158,8 +161,8 @@ public:
   // cu_cp_mobility_manager_handler.
   async_task<cu_cp_intra_cu_handover_response>
   handle_intra_cu_handover_request(const cu_cp_intra_cu_handover_request& request,
-                                   du_index_t&                            source_du_index,
-                                   du_index_t&                            target_du_index) override;
+                                   cu_cp_du_index_t&                      source_du_index,
+                                   cu_cp_du_index_t&                      target_du_index) override;
 
   async_task<cu_cp_intra_cu_cho_response>
   handle_intra_cu_cho_request(const cu_cp_intra_cu_cho_request& request) override;
@@ -180,7 +183,7 @@ public:
   metrics_handler&                  get_metrics_handler() override { return *metrics_hdlr; }
 
   // cu_cp_amf_reconnection_handler.
-  void handle_amf_reconnection(amf_index_t amf_index) override;
+  void handle_amf_reconnection(cu_cp_amf_index_t amf_index) override;
 
   // cu_cp public interface.
   cu_cp_f1c_handler&                     get_f1c_handler() override { return controller.get_f1c_handler(); }
@@ -206,7 +209,7 @@ private:
   // Handling of DU events.
   void handle_rrc_ue_creation(cu_cp_ue_index_t ue_index, rrc_ue_interface& rrc_ue) override;
 
-  byte_buffer handle_target_cell_sib1_required(du_index_t du_index, nr_cell_global_id_t cgi) override;
+  byte_buffer handle_target_cell_sib1_required(cu_cp_du_index_t du_index, nr_cell_global_id_t cgi) override;
 
   async_task<void> handle_transaction_info_loss(const ue_transaction_info_loss_event& ev) override;
 
@@ -276,7 +279,7 @@ private:
   nrppa_cu_cp_adapter nrppa_cu_cp_ev_notifier;
 
   // NRPPa to F1AP adapter.
-  std::map<du_index_t, nrppa_f1ap_adapter> nrppa_f1ap_ev_notifiers;
+  std::map<cu_cp_du_index_t, nrppa_f1ap_adapter> nrppa_f1ap_ev_notifiers;
 
   // NRPPA entity.
   std::unique_ptr<nrppa_interface> nrppa_entity;

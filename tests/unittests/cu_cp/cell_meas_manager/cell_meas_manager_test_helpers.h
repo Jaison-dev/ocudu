@@ -8,16 +8,19 @@
 #include "lib/cu_cp/cell_meas_manager/cell_meas_manager_impl.h"
 #include "ocudu/support/executors/manual_task_worker.h"
 #include <gtest/gtest.h>
+#include <optional>
 
 namespace ocudu::ocucp {
 
 class dummy_mobility_manager : public cell_meas_mobility_manager_notifier
 {
 public:
-  void on_neighbor_better_than_spcell(cu_cp_ue_index_t ue_index,
-                                      gnb_id_t         neighbor_gnb_id,
-                                      nr_cell_identity neighbor_nci,
-                                      pci_t            neighbor_pci) override
+  void on_neighbor_better_than_spcell(cu_cp_ue_index_t     ue_index,
+                                      gnb_id_t             neighbor_gnb_id,
+                                      nr_cell_identity     neighbor_nci,
+                                      pci_t                neighbor_pci,
+                                      plmn_identity        neighbor_plmn,
+                                      std::optional<tac_t> neighbor_tac = std::nullopt) override
   {
     fmt::print("on_neighbor_better_than_spcell() called.\n");
   }
@@ -35,6 +38,7 @@ protected:
   void create_default_manager_with_cell_params();
   void create_manager_with_incomplete_cells_and_periodic_report_at_target_cell();
   void create_manager_without_ncells_and_periodic_report();
+  void create_manager_inter_freq_without_periodic_report();
   void create_cho_manager_single_frequency();
   void create_cho_manager_multi_frequency();
   void create_cho_manager_multi_trigger();

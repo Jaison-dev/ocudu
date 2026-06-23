@@ -11,9 +11,9 @@
 #include "ue_metrics_handler.h"
 #include "ue_task_scheduler_impl.h"
 #include "ocudu/cu_cp/cu_cp_configuration.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
 #include "ocudu/cu_cp/security_manager_config.h"
 #include "ocudu/cu_cp/ue_configuration.h"
+#include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/ran/i_rnti.h"
 #include "ocudu/ran/plmn_identity.h"
 #include <optional>
@@ -103,7 +103,7 @@ public:
   /// \return The UE index of the added UE. If the UE context couldn't be created, cu_cp_ue_index_t::invalid is
   /// returned. Note: No admission control is performed in this function, so the returned UE index may be valid even if
   /// the UE cannot be served.
-  cu_cp_ue_index_t add_ue(du_index_t du_index);
+  cu_cp_ue_index_t add_ue(cu_cp_du_index_t du_index);
 
   /// \brief Check if the UE admission limit has been reached.
   /// \note Admission is split from add_ue(). Callers should evaluate this function in conjunction with add_ue(),
@@ -129,7 +129,7 @@ public:
 
   /// \brief Get the number of UEs connected to a specific DU.
   /// \return Number of UEs.
-  size_t get_nof_du_ues(du_index_t du_index);
+  size_t get_nof_du_ues(cu_cp_du_index_t du_index);
 
   // ngap
 

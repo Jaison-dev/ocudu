@@ -74,7 +74,8 @@ public:
                          generate_meas_config(const std::optional<rrc_meas_cfg>& current_meas_config = std::nullopt,
                                               bool                               cond_meas           = false,
                                               span<const pci_t>                  candidate_pcis      = {}) override;
-  byte_buffer            get_packed_meas_config() override;
+  byte_buffer            get_packed_meas_config(span<const pci_t> candidate_pcis = {}) override;
+  void                   update_meas_config(const rrc_meas_cfg& cfg) override;
   std::optional<uint8_t> get_serving_cell_mo() override;
   byte_buffer            get_rrc_handover_command(const rrc_reconfiguration_procedure_request& request,
                                                   unsigned                                     transaction_id) override;
@@ -126,9 +127,10 @@ private:
   void handle_rrc_reest_request(const asn1::rrc_nr::rrc_reest_request_s& msg);
   void handle_rrc_resume_request(const asn1::rrc_nr::rrc_resume_request_s& msg, rnti_t c_rnti);
   void handle_ul_info_transfer(const asn1::rrc_nr::ul_info_transfer_ies_s& ul_info_transfer);
-  void handle_rrc_transaction_complete(const asn1::rrc_nr::ul_dcch_msg_s& msg, uint8_t transaction_id_);
   void handle_security_mode_complete(const asn1::rrc_nr::security_mode_complete_s& msg);
   void handle_measurement_report(const asn1::rrc_nr::meas_report_s& msg);
+  void handle_rrc_transaction_complete(const asn1::rrc_nr::ul_dcch_msg_s& msg, uint8_t transaction_id_);
+  void cancel_rrc_transaction(uint8_t transaction_id_);
 
   // message senders
   /// Packs a DL-CCCH message and logs the message
@@ -141,7 +143,10 @@ private:
 
   // rrc_ue_security_mode_command_proc_notifier
   void on_new_dl_dcch(srb_id_t srb_id, const asn1::rrc_nr::dl_dcch_msg_s& dl_dcch_msg) override;
-  void on_new_as_security_context() override;
+  void on_new_as_security_context(bool security_mode_active) override;
+
+  // helpers
+  void handle_illegal_pdu_integrity(const char* msg, bool integrity_verified);
 
   rrc_ue_logger                   logger;
   rrc_ue_context_t                context;

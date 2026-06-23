@@ -23,11 +23,11 @@
 #include "procedures/ngap_ue_context_release_procedure.h"
 #include "ocudu/asn1/ngap/common.h"
 #include "ocudu/asn1/ngap/ngap.h"
-#include "ocudu/cu_cp/cu_cp_location_reporting_types.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
 #include "ocudu/ngap/ngap_setup.h"
 #include "ocudu/ngap/ngap_types.h"
 #include "ocudu/ran/cause/ngap_cause.h"
+#include "ocudu/ran/cu_cp_location_reporting_types.h"
+#include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/support/async/async_no_op_task.h"
 
 using namespace ocudu;
@@ -281,11 +281,15 @@ void ngap_impl::handle_location_report_transmission(const location_report& msg)
 
   fill_asn1_location_report(*location_report_msg, msg);
 
-  // Forward message to AMF.
-  if (!tx_pdu_notifier.on_new_message(ngap_msg)) {
-    logger.warning("ue={}: AMF notifier is not set. Cannot send LocationReport", msg.ue_index);
-    return;
-  }
+  // Schedule transmission of Location Report message to AMF.
+  ue->schedule_async_task(launch_async([this, msg, ngap_msg](coro_context<async_task<void>>& ctx) {
+    CORO_BEGIN(ctx);
+    if (!tx_pdu_notifier.on_new_message(ngap_msg)) {
+      logger.error("ue={}: AMF notifier is not set. Cannot send LocationReport", msg.ue_index);
+      CORO_EARLY_RETURN();
+    }
+    CORO_RETURN();
+  }));
 }
 
 void ngap_impl::handle_location_reporting_failure_indication_transmission(const location_report_failure_indication& msg)
@@ -487,8 +491,8 @@ void ngap_impl::handle_dl_nas_transport_message(const asn1::ngap::dl_nas_transpo
 
   // Store UE Aggregate Maximum Bitrate.
   if (msg->ue_aggr_max_bit_rate_present) {
-    ue->set_ue_ambr(cu_cp_aggregate_maximum_bit_rate{msg->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_dl,
-                                                     msg->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_ul});
+    ue->set_ue_ambr(aggregate_maximum_bit_rate_t{msg->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_dl,
+                                                 msg->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_ul});
   }
 
   // Add AMF UE ID to ue ngap context if it is not set (this is the first DL NAS Transport message).
@@ -592,7 +596,7 @@ void ngap_impl::handle_initial_context_setup_request(const asn1::ngap::init_cont
     ue->set_ue_ambr(init_ctxt_setup_req.ue_aggr_max_bit_rate.value());
   } else {
     // Add stored UE Aggregate Maximum Bitrate to request.
-    cu_cp_aggregate_maximum_bit_rate ue_ambr = ue->get_ue_ambr();
+    aggregate_maximum_bit_rate_t ue_ambr = ue->get_ue_ambr();
     if (ue_ambr.dl > 0 && ue_ambr.ul > 0) {
       init_ctxt_setup_req.ue_aggr_max_bit_rate = ue_ambr;
     }
@@ -715,15 +719,15 @@ void ngap_impl::handle_pdu_session_resource_setup_request(const asn1::ngap::pdu_
 
   // Store information in UE context.
   if (request->ue_aggr_max_bit_rate_present) {
-    ue->set_ue_ambr(cu_cp_aggregate_maximum_bit_rate{request->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_dl,
-                                                     request->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_ul});
+    ue->set_ue_ambr(aggregate_maximum_bit_rate_t{request->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_dl,
+                                                 request->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_ul});
   }
 
   // Convert to common type.
-  cu_cp_pdu_session_resource_setup_request msg;
+  ngap_pdu_session_resource_setup_request msg;
   msg.ue_index     = ue_ctxt.ue_ids.ue_index;
   msg.serving_plmn = ue_ctxt.serving_guami.plmn;
-  if (!fill_cu_cp_pdu_session_resource_setup_request(msg, request->pdu_session_res_setup_list_su_req)) {
+  if (!fill_ngap_pdu_session_resource_setup_request(msg, request->pdu_session_res_setup_list_su_req)) {
     ue_ctxt.logger.log_warning("Conversion of PDUSessionResourceSetupRequest failed");
     send_error_indication(tx_pdu_notifier, logger, ue_ctxt.ue_ids.ran_ue_id, ue_ctxt.ue_ids.amf_ue_id, {});
     return;
@@ -778,9 +782,9 @@ void ngap_impl::handle_pdu_session_resource_modify_request(const asn1::ngap::pdu
   }
 
   // Convert to common type.
-  cu_cp_pdu_session_resource_modify_request msg;
+  ngap_pdu_session_resource_modify_request msg;
   msg.ue_index = ue_ctxt.ue_ids.ue_index;
-  if (!fill_cu_cp_pdu_session_resource_modify_request(msg, request->pdu_session_res_modify_list_mod_req)) {
+  if (!fill_ngap_pdu_session_resource_modify_request(msg, request->pdu_session_res_modify_list_mod_req)) {
     ue_ctxt.logger.log_warning("Unable to fill ASN1 contents for PDUSessionResourceModifyRequest");
     schedule_error_indication(ue_ctxt.ue_ids.ue_index, ngap_cause_radio_network_t::unspecified);
     return;
@@ -825,9 +829,9 @@ void ngap_impl::handle_pdu_session_resource_release_command(const asn1::ngap::pd
                fmt::underlying(ue_ctxt.ue_ids.amf_ue_id));
 
   // Convert to common type.
-  cu_cp_pdu_session_resource_release_command msg;
+  ngap_pdu_session_resource_release_command msg;
   msg.ue_index = ue_ctxt.ue_ids.ue_index;
-  fill_cu_cp_pdu_session_resource_release_command(msg, command);
+  fill_ngap_pdu_session_resource_release_command(msg, command);
 
   // Start routine.
   ue->schedule_async_task(launch_async<ngap_pdu_session_resource_release_procedure>(

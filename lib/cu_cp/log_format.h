@@ -4,7 +4,9 @@
 
 #pragma once
 
-#include "ocudu/cu_cp/cu_cp_types.h"
+#include "ocudu/ocudulog/logger.h"
+#include "ocudu/ran/cu_cp_types.h"
+#include "ocudu/ran/du_cell_index.h"
 #include "ocudu/ran/logical_channel/lcid.h"
 #include "ocudu/ran/rnti.h"
 #include "ocudu/support/format/fmt_to_c_str.h"
@@ -23,7 +25,7 @@ struct ue_event_prefix {
   ue_event_prefix(const char*      dir_      = "CTRL",
                   cu_cp_ue_index_t ue_index_ = cu_cp_ue_index_t::invalid,
                   rnti_t           rnti_     = rnti_t::INVALID_RNTI,
-                  du_cell_index_t  cell_idx_ = uint_to_du_cell_index(MAX_NOF_DU_CELLS),
+                  du_cell_index_t  cell_idx_ = to_du_cell_index(MAX_NOF_DU_CELLS),
                   const char*      channel_  = nullptr,
                   lcid_t           lcid_     = INVALID_LCID) :
     direction(dir_), ue_index(ue_index_), rnti(rnti_), cell_index(cell_idx_), channel(channel_), lcid(lcid_)
@@ -203,7 +205,7 @@ struct formatter<ocudu::ocucp::ue_event_prefix> {
     } else {
       ret = format_to(ctx.out(), " {: <6}", "");
     }
-    if (ue_prefix.cell_index != ocudu::ocucp::du_cell_index_t::invalid) {
+    if (ue_prefix.cell_index != ocudu::INVALID_DU_CELL_INDEX) {
       ret = format_to(ctx.out(), " cell={}", ue_prefix.cell_index);
     }
     if (ue_prefix.channel != nullptr) {

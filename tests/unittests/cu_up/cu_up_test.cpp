@@ -116,6 +116,7 @@ protected:
     // create config
     cu_up_config cfg;
 
+    cfg.plmns                   = {"00101"};
     cfg.qos[uint_to_five_qi(9)] = {};
 
     cfg.n3_cfg.gtpu_reordering_timer     = std::chrono::milliseconds(0);
@@ -134,7 +135,7 @@ protected:
     cu_up_dependencies deps;
     deps.gtpu_pcap          = &dummy_pcap;
     deps.exec_mapper        = exec_pool.get();
-    deps.e1_conn_client     = &e1ap_client;
+    deps.e1_conn_clients    = {&e1ap_client};
     deps.f1u_teid_allocator = f1u_teid_allocator.get();
     deps.f1u_gateway        = f1u_gw.get();
     ngu_gw                  = create_udp_gtpu_gateway(cu_up_udp_cfg, *broker, *executor, *executor);
@@ -184,6 +185,7 @@ protected:
 
     // Convert to common type
     e1ap_bearer_context_setup_request bearer_context_setup;
+    bearer_context_setup.e1_index = cu_up_e1_index_t{0};
     fill_e1ap_bearer_context_setup_request(
         bearer_context_setup, asn1_bearer_context_setup_msg.pdu.init_msg().value.bearer_context_setup_request());
 
@@ -231,23 +233,6 @@ protected:
     return {sock_fd, upf_addr};
   }
 };
-
-//////////////////////////////////////////////////////////////////////////////////////
-/* E1AP connection handling                                                           */
-//////////////////////////////////////////////////////////////////////////////////////
-
-/// Test the E1AP connection
-
-TEST_F(cu_up_test, when_e1ap_connection_established_then_e1ap_connected)
-{
-  init(get_default_cu_up_config(), get_default_cu_up_dependencies());
-
-  // Connect E1AP
-  cu_up->get_cu_up_manager()->on_e1ap_connection_establish();
-
-  // check that E1AP is in connected state
-  ASSERT_TRUE(cu_up->get_cu_up_manager()->e1ap_is_connected());
-}
 
 //////////////////////////////////////////////////////////////////////////////////////
 /* User Data Flow                                                                   */

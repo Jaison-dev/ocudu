@@ -3,7 +3,7 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ue_cell_repository.h"
-#include "../logging/scheduler_metrics_handler.h"
+#include "../logging/cell_metrics_handler.h"
 
 using namespace ocudu;
 
@@ -34,6 +34,7 @@ private:
 
 ue_cell_repository::ue_cell_repository(const cell_configuration& cell_cfg, cell_metrics_handler* cell_metrics) :
   cell_idx(cell_cfg.cell_index),
+  metrics(cell_metrics),
   logger(ocudulog::fetch_basic_logger("SCHED")),
   cell_harqs(MAX_NOF_DU_UES,
              cell_cfg.ntn_cs_koffset > 0 ? MAX_NOF_HARQS : MAX_NOF_HARQS_NON_NTN,

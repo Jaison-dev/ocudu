@@ -5,16 +5,15 @@
 #pragma once
 
 #include "ocudu/cu_cp/cell_meas_manager_config.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
-#include "ocudu/e1ap/cu_cp/e1ap_cu_cp.h"
-#include "ocudu/f1ap/cu_cp/f1ap_cu.h"
+#include "ocudu/cu_cp/cu_cp_intra_cu_ho_types.h"
+#include "ocudu/e1ap/cu_cp/e1ap_cu_cp_bearer_context_update.h"
+#include "ocudu/e1ap/cu_cp/inactivity_notification.h"
 #include "ocudu/ngap/ngap.h"
+#include "ocudu/ngap/ngap_pdu_session.h"
 #include "ocudu/nrppa/nrppa.h"
 #include "ocudu/ran/plmn_identity.h"
-#include "ocudu/rrc/rrc_du.h"
 #include "ocudu/rrc/rrc_ue.h"
 #include "ocudu/xnap/xnap_handover.h"
-#include <string>
 
 namespace ocudu::ocucp {
 
@@ -109,20 +108,20 @@ public:
   /// \brief Handle the reception of a new PDU Session Resource Setup Request.
   /// \param[in] request The received PDU Session Resource Setup Request.
   /// \returns The PDU Session Resource Setup Response.
-  virtual async_task<cu_cp_pdu_session_resource_setup_response>
-  handle_new_pdu_session_resource_setup_request(cu_cp_pdu_session_resource_setup_request& request) = 0;
+  virtual async_task<ngap_pdu_session_resource_setup_response>
+  handle_new_pdu_session_resource_setup_request(ngap_pdu_session_resource_setup_request& request) = 0;
 
   /// \brief Handle the reception of a new PDU Session Resource Modify Request.
   /// \param[in] request The received PDU Session Resource Modify Request.
   /// \returns The PDU Session Resource Modify Response.
-  virtual async_task<cu_cp_pdu_session_resource_modify_response>
-  handle_new_pdu_session_resource_modify_request(const cu_cp_pdu_session_resource_modify_request& request) = 0;
+  virtual async_task<ngap_pdu_session_resource_modify_response>
+  handle_new_pdu_session_resource_modify_request(const ngap_pdu_session_resource_modify_request& request) = 0;
 
   /// \brief Handle the reception of a new PDU Session Resource Release Command.
   /// \param[in] command The received PDU Session Resource Release Command.
   /// \returns The PDU Session Resource Release Response.
-  virtual async_task<cu_cp_pdu_session_resource_release_response>
-  handle_new_pdu_session_resource_release_command(const cu_cp_pdu_session_resource_release_command& command) = 0;
+  virtual async_task<ngap_pdu_session_resource_release_response>
+  handle_new_pdu_session_resource_release_command(const ngap_pdu_session_resource_release_command& command) = 0;
 
   /// \brief Handle the handover request of the handover resource allocation procedure handover procedure.
   /// See TS 38.413 section 8.4.2.2.
@@ -138,7 +137,8 @@ public:
   /// \brief Handles a DL non UE associated NRPPa transport.
   /// \param[in] amf_index The index of the AMF that received the NRPPa transport.
   /// \param[in] nrppa_pdu The NRPPa transport PDU.
-  virtual void handle_dl_non_ue_associated_nrppa_transport_pdu(amf_index_t amf_index, const byte_buffer& nrppa_pdu) = 0;
+  virtual void handle_dl_non_ue_associated_nrppa_transport_pdu(cu_cp_amf_index_t  amf_index,
+                                                               const byte_buffer& nrppa_pdu) = 0;
 
   /// \brief Handles Location Reporting Control message.
   virtual void handle_location_reporting_control_message(cu_cp_ue_index_t               ue_index,
@@ -146,7 +146,7 @@ public:
 
   /// \brief Handle N2 AMF connection drop.
   /// \param[in] amf_index The index of the dropped AMF.
-  virtual void handle_n2_disconnection(amf_index_t amf_index) = 0;
+  virtual void handle_n2_disconnection(cu_cp_amf_index_t amf_index) = 0;
 };
 
 /// Interface for the NRPPa notifier to communicate with the CU-CP.
@@ -163,8 +163,8 @@ public:
   /// \brief Handle a UL NRPPa PDU.
   /// \param[in] msg The NRPPa PDU.
   /// \param[in] ue_or_amf_index The UE index for UE associated NRPPa messages or the AMF index for non UE associated
-  virtual void handle_ul_nrppa_pdu(const byte_buffer&                          nrppa_pdu,
-                                   std::variant<cu_cp_ue_index_t, amf_index_t> ue_or_amf_index) = 0;
+  virtual void handle_ul_nrppa_pdu(const byte_buffer&                                nrppa_pdu,
+                                   std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t> ue_or_amf_index) = 0;
 
   /// \brief Handle a TRP information request.
   /// \param[in] request The TRP information request.
@@ -185,7 +185,7 @@ public:
 
   /// \brief Handle the reception of an Bearer Context Inactivity Notification message.
   /// \param[in] msg The received Bearer Context Inactivity Notification message.
-  virtual void handle_bearer_context_inactivity_notification(const cu_cp_inactivity_notification& msg) = 0;
+  virtual void handle_bearer_context_inactivity_notification(const e1ap_inactivity_notification& msg) = 0;
 
   /// \brief Handles the reception of a DL Data Notification message.
   /// \param[in] ue_index The index of the UE.
@@ -197,7 +197,7 @@ public:
 
   /// \brief Handles the reception of an E1 Release Request message.
   /// \param[in] cu_up_index The index of the CU-UP processor.
-  virtual void handle_e1_release_request(cu_up_index_t cu_up_index) = 0;
+  virtual void handle_e1_release_request(cu_cp_cu_up_index_t cu_up_index) = 0;
 
   /// \brief Handle transaction information loss in the E1AP.
   virtual async_task<void> handle_transaction_info_loss(const ue_transaction_info_loss_event& ev) = 0;
@@ -218,7 +218,7 @@ public:
   /// \param[in] du_index The index of the DU the cell is connected to.
   /// \param[in] cgi The cell global id of the cell.
   /// \returns The packed SIB1 for the cell, if available. An empty byte_buffer otherwise.
-  virtual byte_buffer handle_target_cell_sib1_required(du_index_t du_index, nr_cell_global_id_t cgi) = 0;
+  virtual byte_buffer handle_target_cell_sib1_required(cu_cp_du_index_t du_index, nr_cell_global_id_t cgi) = 0;
 
   /// \brief Handle transaction information loss in the F1AP.
   virtual async_task<void> handle_transaction_info_loss(const ue_transaction_info_loss_event& ev) = 0;
@@ -256,11 +256,6 @@ public:
   /// \param[in] ue_index The index of the old UE to remove.
   virtual void handle_rrc_reestablishment_complete(cu_cp_ue_index_t old_ue_index) = 0;
 
-  /// \brief Handle a notification of the reception of the RRC Reconfiguration Complete, and notify the DU with the F1AP
-  /// UE context modification procedure with the RRC Reconfiguration Complete Indicator IE present.
-  /// \param[in] ue_index The index of the UE that received the reconfiguration complete.
-  virtual void handle_rrc_reconf_complete_indicator(cu_cp_ue_index_t ue_index) = 0;
-
   /// \brief Transfer and remove UE contexts for an ongoing Reestablishment.
   /// \param[in] ue_index The new UE index of the UE that sent the Reestablishment Request.
   /// \param[in] old_ue_index The old UE index of the UE that sent the Reestablishment Request.
@@ -273,8 +268,7 @@ public:
   /// \brief Handle the reception of an RRC Resume Request.
   /// \param[in] request The resume request.
   /// \returns The RRC Resume Request response.
-  virtual async_task<rrc_resume_request_response>
-  handle_rrc_resume_request(const cu_cp_rrc_resume_request& request) = 0;
+  virtual async_task<rrc_resume_request_response> handle_rrc_resume_request(const rrc_resume_request& request) = 0;
 
   /// \brief Initiate RAN paging for a UE in RRC Inactive state.
   virtual void handle_ran_paging_required(cu_cp_ue_index_t ue_index) = 0;
@@ -409,8 +403,8 @@ public:
   /// \brief Handle an Intra CU handover.
   virtual async_task<cu_cp_intra_cu_handover_response>
   handle_intra_cu_handover_request(const cu_cp_intra_cu_handover_request& request,
-                                   du_index_t&                            source_du_index,
-                                   du_index_t&                            target_du_index) = 0;
+                                   cu_cp_du_index_t&                      source_du_index,
+                                   cu_cp_du_index_t&                      target_du_index) = 0;
 
   /// \brief Handle full intra-CU CHO coordinator request (prepare + execute/cancel).
   virtual async_task<cu_cp_intra_cu_cho_response>
@@ -454,7 +448,7 @@ public:
 
   /// \brief Handle AMF reconnections.
   /// \param[in] amf_index The index of the AMF that reconnected.
-  virtual void handle_amf_reconnection(amf_index_t amf_index) = 0;
+  virtual void handle_amf_reconnection(cu_cp_amf_index_t amf_index) = 0;
 };
 
 /// \brief Handler of the XNAP of the CU-CP. This interface is used to forward XNAP messages to the CU-CP.
@@ -471,6 +465,13 @@ public:
   /// \brief Handle the reception of a Handover Cancel message.
   /// \param[in] ue_index The index of the UE that is the target of the handover cancel.
   virtual void handle_handover_cancel_received(cu_cp_ue_index_t ue_index) = 0;
+
+  /// \brief Handle the reception of a HandoverSuccess message (TS 38.423 section 8.2.4).
+  /// Indicates that the source UE has successfully executed CHO to a remote target CU-CP.
+  /// \param[in] source_ue_index The source UE index resolved from the XNAP UE ID mapping.
+  /// \param[in] winner_peer_xnap_ue_id The target's XNAP UE ID identifying the winning candidate.
+  virtual void handle_xnap_handover_success_received(cu_cp_ue_index_t  source_ue_index,
+                                                     peer_xnap_ue_id_t winner_peer_xnap_ue_id) = 0;
 
   /// \brief Handle the reception of an XNAP UE Context Release message.
   /// \param[in] ue_index The index of the UE to be released.

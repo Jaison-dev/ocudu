@@ -82,8 +82,8 @@ struct cu_up_config {
   std::string cu_up_name = "ocuup_01";
   /// E1AP configuration.
   e1ap_configuration e1ap;
-  /// Full PLMN as string (without possible filler digit) e.g. "00101".
-  std::string plmn = "00101";
+  /// List of supported PLMNs (1..12). Must be populated before use.
+  std::vector<std::string> plmns;
   /// CU-UP statistics report period in seconds.
   std::chrono::seconds statistics_report_period;
 };
@@ -103,7 +103,7 @@ struct cu_up_dependencies {
   /// PDCP metrics notifier.
   pdcp_metrics_notifier* pdcp_metric_notifier = nullptr;
   /// E1AP connection client.
-  e1_connection_client* e1_conn_client = nullptr;
+  std::vector<e1_connection_client*> e1_conn_clients;
   /// NG-U gateways
   std::vector<gtpu_gateway*> ngu_gws;
   /// Optional notifier invoked once after a successful E1 Setup.
