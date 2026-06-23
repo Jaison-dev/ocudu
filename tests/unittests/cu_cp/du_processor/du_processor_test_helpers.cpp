@@ -4,9 +4,9 @@
 
 #include "du_processor_test_helpers.h"
 #include "tests/unittests/cu_cp/test_helpers.h"
-#include "ocudu/cu_cp/common_task_scheduler.h"
 #include "ocudu/cu_cp/cu_cp_configuration_helpers.h"
 #include "ocudu/ran/plmn_identity.h"
+#include "ocudu/support/async/async_task_scheduler.h"
 #include <memory>
 
 using namespace ocudu;
@@ -14,10 +14,10 @@ using namespace ocucp;
 
 namespace {
 
-class dummy_task_sched final : public common_task_scheduler
+class dummy_task_sched final : public async_task_scheduler
 {
 public:
-  bool schedule_async_task(async_task<void> task) override { return task_sched.schedule(std::move(task)); }
+  bool schedule(async_task<void> task) override { return task_sched.schedule(std::move(task)); }
 
 private:
   fifo_async_task_scheduler task_sched{32};
@@ -66,12 +66,11 @@ struct dummy_cu_cp_rrc_ue_interface : public cu_cp_rrc_ue_interface {
   {
     return launch_no_op_task();
   }
-  async_task<rrc_resume_request_response> handle_rrc_resume_request(const cu_cp_rrc_resume_request& request) override
+  async_task<rrc_resume_request_response> handle_rrc_resume_request(const rrc_resume_request& request) override
   {
     return launch_no_op_task(rrc_resume_request_response{.success = true});
   }
   void handle_ran_paging_required(cu_cp_ue_index_t ue_index) override {}
-  void handle_rrc_reconf_complete_indicator(cu_cp_ue_index_t ue_index) override {}
 };
 
 struct dummy_cu_cp_du_event_handler : public cu_cp_du_event_handler {
@@ -86,7 +85,10 @@ public:
                                                             ue_mng.find_ue(ue_index)->get_up_resource_manager(),
                                                             meas_handler);
   }
-  byte_buffer handle_target_cell_sib1_required(du_index_t du_index, nr_cell_global_id_t cgi) override { return {}; }
+  byte_buffer handle_target_cell_sib1_required(cu_cp_du_index_t du_index, nr_cell_global_id_t cgi) override
+  {
+    return {};
+  }
   async_task<void> handle_transaction_info_loss(const ue_transaction_info_loss_event& ev) override
   {
     return launch_no_op_task();
@@ -121,7 +123,7 @@ du_processor_test::du_processor_test() :
   ocudulog::init();
 
   // Create and start DU processor.
-  du_processor_config_t du_cfg = {uint_to_du_index(0),
+  du_processor_config_t du_cfg = {uint_to_cu_cp_du_index(0),
                                   cu_cp_cfg,
                                   ocudulog::fetch_basic_logger("CU-CP"),
                                   &du_conn_notifier,

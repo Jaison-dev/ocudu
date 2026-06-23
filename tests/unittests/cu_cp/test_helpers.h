@@ -10,8 +10,8 @@
 #include "lib/cu_cp/du_processor/du_processor.h"
 #include "lib/cu_cp/ue_manager/ue_manager_impl.h"
 #include "ocudu/asn1/f1ap/f1ap.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
 #include "ocudu/ran/cause/f1ap_cause.h"
+#include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/support/async/async_no_op_task.h"
 #include "ocudu/support/async/async_task.h"
 #include "ocudu/support/async/fifo_async_task_scheduler.h"
@@ -62,7 +62,7 @@ public:
     }
   }
 
-  byte_buffer on_target_cell_sib1_required(du_index_t du_index, nr_cell_global_id_t cgi) override
+  byte_buffer on_target_cell_sib1_required(cu_cp_du_index_t du_index, nr_cell_global_id_t cgi) override
   {
     return make_byte_buffer("deadbeef").value();
   }
@@ -209,7 +209,7 @@ private:
 class dummy_du_connection_notifier : public du_connection_notifier
 {
 public:
-  bool on_du_setup_request(du_index_t du_index, const std::set<plmn_identity>& plmn_ids) override { return true; }
+  bool on_du_setup_request(cu_cp_du_index_t du_index, const std::set<plmn_identity>& plmn_ids) override { return true; }
 };
 
 struct dummy_ngap_ue_context_removal_handler : public ngap_ue_context_removal_handler {
@@ -542,13 +542,13 @@ public:
 
   void on_new_cu_up_connection() override { logger.info("Received a new CU-UP connection notification"); }
 
-  void on_cu_up_remove_request_received(const cu_up_index_t cu_up_index) override
+  void on_cu_up_remove_request_received(const cu_cp_cu_up_index_t cu_up_index) override
   {
     logger.info("Received a CU-UP remove request for cu_up_index={}", cu_up_index);
     last_cu_up_index_to_remove = cu_up_index;
   }
 
-  cu_up_index_t last_cu_up_index_to_remove;
+  cu_cp_cu_up_index_t last_cu_up_index_to_remove;
 
 private:
   ocudulog::basic_logger& logger = ocudulog::fetch_basic_logger("TEST");
@@ -613,8 +613,6 @@ public:
 
     return launch_no_op_task();
   }
-
-  void handle_rrc_reconf_complete_indicator(cu_cp_ue_index_t ue_index) override {}
 
   cu_cp_ue_context_release_request last_cu_cp_ue_context_release_request;
 
@@ -732,11 +730,13 @@ public:
     return meas_config;
   }
 
-  byte_buffer get_packed_meas_config() override
+  byte_buffer get_packed_meas_config(span<const pci_t> /* candidate_pcis */ = {}) override
   {
     logger.info("Received a new request to get packed RRC UE meas config");
     return {};
   }
+
+  void update_meas_config(const rrc_meas_cfg& /* cfg */) override {}
 
   std::optional<uint8_t> get_serving_cell_mo() override
   {
@@ -822,7 +822,7 @@ public:
   bool is_conditional_handover_time_based_supported() const override { return true; }
 
   // RRC UE Reestablishment proc notifier.
-  void on_new_as_security_context() override {}
+  void on_new_as_security_context(bool security_mode_active) override {}
 
   // Interface functions.
   rrc_ue_controller&              get_controller() override { return *this; }
@@ -908,6 +908,12 @@ public:
   void handle_handover_cancel_received(cu_cp_ue_index_t ue_index) override
   {
     logger.info("ue={}: Received a handover cancel message", ue_index);
+  }
+
+  void handle_xnap_handover_success_received(cu_cp_ue_index_t  source_ue_index,
+                                             peer_xnap_ue_id_t winner_peer_xnap_ue_id) override
+  {
+    logger.info("ue={}: Received a HandoverSuccess message", source_ue_index);
   }
 
   void handle_xnap_ue_context_release_received(cu_cp_ue_index_t ue_index) override

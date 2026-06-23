@@ -4,7 +4,7 @@
 
 #include "lib/scheduler/common_scheduling/csi_rs_scheduler.h"
 #include "lib/scheduler/config/sched_config_manager.h"
-#include "lib/scheduler/logging/scheduler_metrics_handler.h"
+#include "lib/scheduler/logging/cell_metrics_handler.h"
 #include "lib/scheduler/logging/scheduler_result_logger.h"
 #include "lib/scheduler/pdcch_scheduling/pdcch_resource_allocator_impl.h"
 #include "lib/scheduler/pucch_scheduling/pucch_allocator_impl.h"
@@ -37,9 +37,8 @@ struct test_bench {
   scheduler_ue_metrics_dummy_notifier     metrics_notif;
   scheduler_ue_metrics_dummy_configurator metrics_ue_handler;
   cell_config_builder_params              builder_params;
-  scheduler_metrics_handler               metrics;
 
-  sched_config_manager      cfg_mng{scheduler_config{sched_cfg, dummy_notif}, metrics};
+  sched_config_manager      cfg_mng{scheduler_config{sched_cfg, dummy_notif}};
   const cell_configuration& cell_cfg;
 
   cell_resource_allocator       res_grid{cell_cfg};
@@ -48,6 +47,7 @@ struct test_bench {
   uci_allocator_impl            uci_alloc{cell_cfg, pucch_alloc};
   ue_repository                 ue_db;
   ue_cell_repository&           ue_cell_db;
+  cell_metrics_handler          metrics_hdlr{cell_cfg, std::nullopt};
   ue_fallback_scheduler         fallback_sched;
   csi_rs_scheduler              csi_rs_sched;
 
@@ -59,7 +59,7 @@ struct test_bench {
     cell_cfg{*[&]() { return cfg_mng.add_cell(cell_req); }()},
     ue_db(cell_cfg.expert_cfg.ue),
     ue_cell_db(ue_db.add_cell(cell_cfg, nullptr)),
-    fallback_sched(expert_cfg, cell_cfg, pdcch_sch, pucch_alloc, uci_alloc, ue_db),
+    fallback_sched(expert_cfg, cell_cfg, pdcch_sch, pucch_alloc, uci_alloc, ue_db, metrics_hdlr),
     csi_rs_sched(cell_cfg)
   {
     ocudulog::fetch_basic_logger("SCHED", true).set_level(ocudulog::basic_levels::debug);
@@ -79,7 +79,7 @@ struct test_bench {
       // UE already exists.
       return false;
     }
-    ue_db.add_ue(ev.next_config(), create_req.starts_in_fallback, create_req.ul_ccch_slot_rx);
+    ue_db.add_ue(ev.next_config(), create_req.starts_in_fallback, create_req.ul_ccch_slot_rx, create_req.cfra_enabled);
     if (not create_req.ul_ccch_slot_rx.has_value() and not create_req.starts_in_fallback) {
       ue_db.crnti_ce_received(create_req.ue_index);
     }
@@ -505,9 +505,9 @@ TEST_P(fallback_scheduler_tester, when_conres_and_msg4_scheduled_separately_msg4
 
     const pdcch_dl_information* pdcch_it = get_ue_allocated_pdcch(test_ue);
     if (pdcch_it != nullptr) {
-      if (pdcch_it->dci.type == dci_dl_rnti_config_type::tc_rnti_f1_0) {
+      if (pdcch_it->dci.type() == dci_dl_rnti_config_type::tc_rnti_f1_0) {
         conres_pdcch = current_slot;
-      } else if (pdcch_it->dci.type == dci_dl_rnti_config_type::c_rnti_f1_0) {
+      } else if (pdcch_it->dci.type() == dci_dl_rnti_config_type::c_rnti_f1_0) {
         msg4_pdcch = current_slot;
       }
     }
@@ -523,7 +523,7 @@ TEST_P(fallback_scheduler_tester, when_conres_and_msg4_scheduled_separately_msg4
     run_slot();
 
     const pdcch_dl_information* pdcch_it = get_ue_allocated_pdcch(test_ue);
-    if (pdcch_it != nullptr and pdcch_it->dci.type == dci_dl_rnti_config_type::c_rnti_f1_0) {
+    if (pdcch_it != nullptr and pdcch_it->dci.type() == dci_dl_rnti_config_type::c_rnti_f1_0) {
       msg4_pdcch = current_slot;
     }
   }
@@ -562,9 +562,9 @@ TEST_P(fallback_scheduler_tester, conres_and_msg4_scheduled_scheduled_over_diffe
 
     const pdcch_dl_information* pdcch_it = get_ue_allocated_pdcch(test_ue);
     if (pdcch_it != nullptr) {
-      if (pdcch_it->dci.type == dci_dl_rnti_config_type::tc_rnti_f1_0) {
+      if (pdcch_it->dci.type() == dci_dl_rnti_config_type::tc_rnti_f1_0) {
         conres_pdcch = current_slot;
-      } else if (pdcch_it->dci.type == dci_dl_rnti_config_type::c_rnti_f1_0) {
+      } else if (pdcch_it->dci.type() == dci_dl_rnti_config_type::c_rnti_f1_0) {
         msg4_pdcch = current_slot;
       }
     }
@@ -603,9 +603,9 @@ TEST_P(fallback_scheduler_tester, when_conres_and_msg4_srb1_scheduled_separately
 
     const pdcch_dl_information* pdcch_it = get_ue_allocated_pdcch(test_ue);
     if (pdcch_it != nullptr) {
-      if (pdcch_it->dci.type == dci_dl_rnti_config_type::tc_rnti_f1_0) {
+      if (pdcch_it->dci.type() == dci_dl_rnti_config_type::tc_rnti_f1_0) {
         conres_pdcch = current_slot;
-      } else if (pdcch_it->dci.type == dci_dl_rnti_config_type::c_rnti_f1_0) {
+      } else if (pdcch_it->dci.type() == dci_dl_rnti_config_type::c_rnti_f1_0) {
         msg4_srb1_pdcch = current_slot;
       }
     }
@@ -621,7 +621,7 @@ TEST_P(fallback_scheduler_tester, when_conres_and_msg4_srb1_scheduled_separately
     run_slot();
 
     const pdcch_dl_information* pdcch_it = get_ue_allocated_pdcch(test_ue);
-    if (pdcch_it != nullptr and pdcch_it->dci.type == dci_dl_rnti_config_type::c_rnti_f1_0) {
+    if (pdcch_it != nullptr and pdcch_it->dci.type() == dci_dl_rnti_config_type::c_rnti_f1_0) {
       msg4_srb1_pdcch = current_slot;
     }
   }
@@ -670,7 +670,7 @@ TEST_P(fallback_scheduler_tester, when_ra_conres_timer_expires_ue_doesnt_get_all
 
     const pdcch_dl_information* pdcch_it = get_ue_allocated_pdcch(test_ue);
     if (pdcch_it != nullptr) {
-      if (pdcch_it->dci.type == dci_dl_rnti_config_type::tc_rnti_f1_0) {
+      if (pdcch_it->dci.type() == dci_dl_rnti_config_type::tc_rnti_f1_0) {
         conres_pdcch = current_slot;
       }
     }
@@ -777,7 +777,7 @@ TEST_P(fallback_scheduler_tester, test_srb0_buffer_size_exceeding_max_msg4_mcs_i
     run_slot();
     const pdcch_dl_information* pdcch_it = get_ue_allocated_pdcch(test_ue);
     // ConRes CE is sent beforehand hence DCI 1_0 scrambled with C-RNTI is used to send Msg4.
-    ASSERT_FALSE(pdcch_it != nullptr and pdcch_it->dci.type == ocudu::dci_dl_rnti_config_type::c_rnti_f1_0);
+    ASSERT_FALSE(pdcch_it != nullptr and pdcch_it->dci.type() == ocudu::dci_dl_rnti_config_type::c_rnti_f1_0);
     if (pdcch_it != nullptr) {
       const dl_msg_alloc* pdsch_it = get_ue_allocated_pdsch(test_ue);
       // ConRes CE is sent beforehand hence Msg4 should consist only SDU with no ConRes MAC CE.
@@ -1626,7 +1626,7 @@ TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_srb0_is_retx_ed_only_pucch_common
       const auto* pucch_srb0 = std::find_if(
           pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) { return pucch.crnti == rnti; });
       ASSERT_TRUE(pucch_srb0 != pucchs.end());
-      ASSERT_TRUE(not pucch_srb0->pdu_context.res_id);
+      ASSERT_TRUE(not pucch_srb0->res->res_id.is_ded());
       ASSERT_EQ(1, std::count_if(pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) {
                   return pucch.crnti == rnti;
                 }));
@@ -1654,7 +1654,7 @@ TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_reconf_is_after_reest_both_common
   ASSERT_TRUE(u.get_pcell().cfg().init_bwp().ul.ded() != nullptr);
 
   // Schedule and ACK ConResCE.
-  u.handle_dl_mac_ce_indication(dl_mac_ce_indication{u.ue_index, lcid_dl_sch_t{lcid_dl_sch_t::UE_CON_RES_ID}});
+  u.handle_dl_mac_ce_indication(dl_mac_ce_indication{u.ue_index, lcid_dl_sch_t::UE_CON_RES_ID});
   bench->fallback_sched.handle_conres_indication(u.ue_index);
   for (unsigned i = 0; i != MAX_TEST_RUN_SLOTS; ++i) {
     run_slot();
@@ -1696,12 +1696,12 @@ TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_reconf_is_after_reest_both_common
                 }));
 
       const auto* pucch_common = std::find_if(pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) {
-        return pucch.crnti == rnti and not pucch.pdu_context.res_id;
+        return pucch.crnti == rnti and pucch.res->res_id.is_cmn();
       });
       ASSERT_TRUE(pucch_common != pucchs.end());
 
       const auto* pucch_ded = std::find_if(pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) {
-        return pucch.crnti == rnti and pucch.pdu_context.res_id;
+        return pucch.crnti == rnti and pucch.res->res_id.is_ded();
       });
       ASSERT_TRUE(pucch_ded != pucchs.end());
     }
@@ -1750,12 +1750,12 @@ TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_srb1_is_scheduled_with_crnti_both
                 }));
 
       const auto* pucch_common = std::find_if(pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) {
-        return pucch.crnti == rnti and not pucch.pdu_context.res_id;
+        return pucch.crnti == rnti and pucch.res->res_id.is_cmn();
       });
       ASSERT_TRUE(pucch_common != pucchs.end());
 
       const auto* pucch_ded = std::find_if(pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) {
-        return pucch.crnti == rnti and pucch.pdu_context.res_id;
+        return pucch.crnti == rnti and pucch.res->res_id.is_ded();
       });
       ASSERT_TRUE(pucch_ded != pucchs.end());
     }

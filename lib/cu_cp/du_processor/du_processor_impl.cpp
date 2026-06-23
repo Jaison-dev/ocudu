@@ -4,10 +4,10 @@
 
 #include "du_processor_impl.h"
 #include "ocudu/adt/expected.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu_factory.h"
 #include "ocudu/ran/cause/f1ap_cause.h"
 #include "ocudu/ran/cause/f1ap_cause_converters.h"
+#include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/rrc/rrc_du_factory.h"
 #include "ocudu/support/async/coroutine.h"
 
@@ -25,13 +25,15 @@ static rrc_cfg_t create_rrc_config(const cu_cp_configuration& cu_cp_cfg)
   rrc_cfg.enc_algo_pref_list             = cu_cp_cfg.security.enc_algo_pref_list;
   rrc_cfg.srb2_cfg                       = cu_cp_cfg.bearers.srb2_cfg;
   rrc_cfg.drb_config                     = cu_cp_cfg.bearers.drb_config;
+  /// Pass the value through layers
+  rrc_cfg.rrc_reject_wait_time_s = cu_cp_cfg.rrc.rrc_reject_wait_time_s;
   return rrc_cfg;
 }
 
 class du_processor_impl::f1ap_du_processor_adapter : public f1ap_du_processor_notifier
 {
 public:
-  f1ap_du_processor_adapter(du_processor_impl& parent_, common_task_scheduler& common_task_sched_) :
+  f1ap_du_processor_adapter(du_processor_impl& parent_, async_task_scheduler& common_task_sched_) :
     parent(parent_), common_task_sched(&common_task_sched_)
   {
   }
@@ -56,10 +58,7 @@ public:
 
   void on_access_success(const f1ap_access_success& msg) override { parent.handle_access_success(msg); }
 
-  bool schedule_async_task(async_task<void> task) override
-  {
-    return common_task_sched->schedule_async_task(std::move(task));
-  }
+  bool schedule_async_task(async_task<void> task) override { return common_task_sched->schedule(std::move(task)); }
 
   async_task<void> on_transaction_info_loss(const ue_transaction_info_loss_event& ev) override
   {
@@ -67,8 +66,8 @@ public:
   }
 
 private:
-  du_processor_impl&     parent;
-  common_task_scheduler* common_task_sched = nullptr;
+  du_processor_impl&    parent;
+  async_task_scheduler* common_task_sched = nullptr;
 };
 
 // du_processor_impl
@@ -76,7 +75,7 @@ private:
 du_processor_impl::du_processor_impl(du_processor_config_t        du_processor_config_,
                                      du_processor_cu_cp_notifier& cu_cp_notifier_,
                                      f1ap_message_notifier&       f1ap_pdu_notifier_,
-                                     common_task_scheduler&       common_task_sched_,
+                                     async_task_scheduler&        common_task_sched_,
                                      ue_manager&                  ue_mng_) :
   cfg(std::move(du_processor_config_)),
   cu_cp_notifier(cu_cp_notifier_),
@@ -409,6 +408,13 @@ void du_processor_impl::handle_access_success(const f1ap_access_success& msg)
 
   cu_cp_ue* source_ue = ue_mng.find_du_ue(ind.source_ue_index);
   if (source_ue == nullptr) {
+    // For inter-CU CHO the source UE lives on a remote CU-CP; Access Success is not needed locally since
+    // the target execution routine awaits RRCReconfigurationComplete instead.
+    if (ind.source_ue_index == cu_cp_ue_index_t::invalid) {
+      logger.debug("ue={}: Ignoring Access Success notification. No local source UE (inter-CU CHO target)",
+                   msg.ue_index);
+      return;
+    }
     logger.warning("ue={}: Dropping Access Success notification. Source UE does not exist", msg.ue_index);
     return;
   }

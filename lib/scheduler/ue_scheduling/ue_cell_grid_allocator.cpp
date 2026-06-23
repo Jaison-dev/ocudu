@@ -190,30 +190,6 @@ ue_cell_grid_allocator::setup_dl_grant_builder(const slice_ue&                  
   cell_slot_resource_allocator& pdcch_alloc = cell_alloc[0];
   cell_slot_resource_allocator& pdsch_alloc = cell_alloc[pdsch_td_cfg.k0];
 
-  // Check if the DMRS symbols for the to-be-allocated PDSCH would collide with any CSI-RS symbol already scheduled in
-  // the PDSCH slot (e.g., retx of a short PDSCH in a slot with CSI-RS at a position that conflicts with the shorter
-  // DMRS pattern).
-  // NOTE: CSI-RS are configured to avoid collisions with PDSCH DM-RS, when PDSCH uses all slot's symbols. However, for
-  // retransmission, it is possible that PDSCHs use fewer symbols than those available for PDSCH; because of this,
-  // PDSCH DM-RS/CSI-RS collisions may occur during retransmissions.
-  if (is_retx and not pdsch_alloc.result.dl.csi_rs.empty()) {
-    const auto& pdsch_cfg  = ss_info.get_pdsch_config(pdsch_td_res_index, params.recommended_ri);
-    const auto& dmrs_symbs = pdsch_cfg.dmrs.dmrs_symb_pos;
-    for (const auto& csi : pdsch_alloc.result.dl.csi_rs) {
-      // NOTE: check only collisions with csi.symbol0, as csi.symbol1 is not used with cdm-Type \c no-CDM and \c fd-CDM2
-      // supported by the GNB.
-      // TODO: extend check to csi.symbol1 when other cdm-Type are supported for CSI-RS.
-      if (dmrs_symbs.test(csi.symbol0)) {
-        logger.debug("ue={} rnti={}: Skipping PDSCH allocation in slot {} due to DMRS/CSI-RS collision at symbol {}.",
-                     fmt::underlying(u.ue_index),
-                     u.crnti,
-                     pdsch_alloc.slot,
-                     csi.symbol0);
-        return make_unexpected(dl_alloc_failure_cause::other);
-      }
-    }
-  }
-
   ocudu_sanity_check(not pdcch_alloc.result.dl.dl_pdcchs.full(), "No space available for PDCCH");
   ocudu_sanity_check(pdsch_alloc.result.dl.bc.sibs.size() + pdsch_alloc.result.dl.paging_grants.size() +
                              pdsch_alloc.result.dl.rar_grants.size() + pdsch_alloc.result.dl.ue_grants.size() <
@@ -224,7 +200,6 @@ ue_cell_grid_allocator::setup_dl_grant_builder(const slice_ue&                  
   // Allocate PDCCH.
   auto pdcch_result = alloc_dl_pdcch(ue_cc, ss_info);
   if (not pdcch_result.has_value()) {
-    ++pdcch_alloc.result.failed_attempts.pdcch;
     return make_unexpected(dl_alloc_failure_cause::pdcch_alloc_failed);
   }
   pdcch_dl_information* pdcch = pdcch_result.value();
@@ -410,7 +385,7 @@ void ue_cell_grid_allocator::set_pdsch_params(dl_grant_info&                    
   if (not is_retx and ue_cc.link_adaptation_controller().is_dl_olla_enabled()) {
     msg.context.olla_offset = ue_cc.link_adaptation_controller().dl_cqi_offset();
   }
-  switch (grant.pdcch->dci.type) {
+  switch (grant.pdcch->dci.type()) {
     case dci_dl_rnti_config_type::c_rnti_f1_0:
       build_pdsch_f1_0_c_rnti(msg.pdsch_cfg,
                               pdsch_cfg,
@@ -418,7 +393,7 @@ void ue_cell_grid_allocator::set_pdsch_params(dl_grant_info&                    
                               u.crnti,
                               cell_cfg,
                               ss_info,
-                              grant.pdcch->dci.c_rnti_f1_0,
+                              grant.pdcch->dci.as_c_rnti_f1_0(),
                               vrbs,
                               not is_retx);
       break;
@@ -429,7 +404,7 @@ void ue_cell_grid_allocator::set_pdsch_params(dl_grant_info&                    
                               u.crnti,
                               ue_cell_cfg,
                               grant.cfg.ss_id,
-                              grant.pdcch->dci.c_rnti_f1_1,
+                              grant.pdcch->dci.as_c_rnti_f1_1(),
                               vrbs,
                               not is_retx,
                               ue_cc.channel_state_manager());
@@ -440,7 +415,7 @@ void ue_cell_grid_allocator::set_pdsch_params(dl_grant_info&                    
 
   // Save set PDCCH and PDSCH PDU parameters in HARQ process.
   dl_harq_alloc_context pdsch_sched_ctx;
-  pdsch_sched_ctx.dci_cfg_type = grant.pdcch->dci.type;
+  pdsch_sched_ctx.dci_cfg_type = grant.pdcch->dci.type();
   if (not is_retx) {
     pdsch_sched_ctx.olla_mcs =
         ue_cc.link_adaptation_controller().calculate_dl_mcs(msg.pdsch_cfg.codewords[0].mcs_table);
@@ -470,8 +445,12 @@ expected<vrb_interval, dl_alloc_failure_cause>
 ue_cell_grid_allocator::allocate_dl_grant(const ue_retx_dl_grant_request& request) const
 {
   // Select PDCCH searchSpace and PDSCH time-domain resource config.
-  auto sched_ctxt = sched_helper::get_retx_dl_sched_context(
-      request.user, cell_alloc[0].slot, request.pdsch_slot, request.interleaving_enabled, request.h_dl);
+  auto sched_ctxt = sched_helper::get_retx_dl_sched_context(request.user,
+                                                            cell_alloc[0].slot,
+                                                            request.pdsch_slot,
+                                                            request.interleaving_enabled,
+                                                            request.h_dl,
+                                                            request.max_rbs);
   if (not sched_ctxt) {
     return make_unexpected(dl_alloc_failure_cause::other);
   }
@@ -545,7 +524,8 @@ ue_cell_grid_allocator::allocate_ul_grant(const ue_retx_ul_grant_request& reques
                                                             request.pusch_slot,
                                                             pending_uci_harq_bits,
                                                             request.h_ul,
-                                                            request.allowed_symbols);
+                                                            request.allowed_symbols,
+                                                            request.max_rbs);
   if (not sched_ctxt) {
     return make_unexpected(alloc_status::skip_ue);
   }
@@ -821,14 +801,14 @@ void ue_cell_grid_allocator::set_pusch_params(ul_grant_info& grant, const vrb_in
   if (not is_retx and ue_cc.link_adaptation_controller().is_ul_olla_enabled()) {
     msg.context.olla_offset = ue_cc.link_adaptation_controller().ul_snr_offset_db();
   }
-  switch (grant.pdcch->dci.type) {
+  switch (grant.pdcch->dci.type()) {
     case dci_ul_rnti_config_type::tc_rnti_f0_0:
       build_pusch_f0_0_tc_rnti(msg.pusch_cfg,
                                pusch_cfg,
                                mcs_tbs_info.value().tbs,
                                u.crnti,
                                cell_cfg,
-                               grant.pdcch->dci.tc_rnti_f0_0,
+                               grant.pdcch->dci.as_tc_rnti_f0_0(),
                                vrbs,
                                not is_retx);
       break;
@@ -839,7 +819,7 @@ void ue_cell_grid_allocator::set_pusch_params(ul_grant_info& grant, const vrb_in
                               mcs_tbs_info.value().tbs,
                               cell_cfg,
                               bwp_ul_cmn,
-                              grant.pdcch->dci.c_rnti_f0_0,
+                              grant.pdcch->dci.as_c_rnti_f0_0(),
                               vrbs,
                               not is_retx);
       break;
@@ -850,7 +830,7 @@ void ue_cell_grid_allocator::set_pusch_params(ul_grant_info& grant, const vrb_in
                               mcs_tbs_info.value(),
                               ue_cell_cfg,
                               ss_cfg.get_id(),
-                              grant.pdcch->dci.c_rnti_f0_1,
+                              grant.pdcch->dci.as_c_rnti_f0_1(),
                               vrbs,
                               not is_retx);
       break;
@@ -864,7 +844,7 @@ void ue_cell_grid_allocator::set_pusch_params(ul_grant_info& grant, const vrb_in
 
   // Save set PDCCH and PUSCH PDU parameters in HARQ process.
   ul_harq_alloc_context pusch_sched_ctx;
-  pusch_sched_ctx.dci_cfg_type = grant.pdcch->dci.type;
+  pusch_sched_ctx.dci_cfg_type = grant.pdcch->dci.type();
   if (not is_retx) {
     pusch_sched_ctx.olla_mcs =
         ue_cc.link_adaptation_controller().calculate_ul_mcs(pusch_cfg.mcs_table, pusch_cfg.use_transform_precoder);
@@ -952,6 +932,7 @@ void ue_cell_grid_allocator::post_process_pucch_pw_ctrl_results(slot_point slot)
     }
 
     pucch_uci_bits pucch_uci_bits;
+    unsigned       nof_prbs = 1;
     // pi_2_bpsk, additional_dmrs and intraslot_freq_hopping are only used for PUCCH format 3 and 4.
     bool pi_2_bpsk              = false;
     bool additional_dmrs        = false;
@@ -961,17 +942,21 @@ void ue_cell_grid_allocator::post_process_pucch_pw_ctrl_results(slot_point slot)
     pucch_uci_bits.sr_bits            = pucch.uci_bits.sr_bits;
     pucch_uci_bits.csi_part1_nof_bits = pucch.uci_bits.csi_part1_nof_bits;
     switch (pucch.format()) {
+      case pucch_format::FORMAT_2: {
+        nof_prbs = std::get<pucch_info::f2_config>(pucch.format_params).nof_prbs;
+      } break;
       case pucch_format::FORMAT_3: {
-        const auto& format_3   = std::get<pucch_format_3>(pucch.format_params);
-        pi_2_bpsk              = format_3.pi_2_bpsk;
-        additional_dmrs        = format_3.additional_dmrs;
-        intraslot_freq_hopping = not pucch.resources.second_hop_prbs.empty();
+        const auto& f3         = std::get<pucch_resource::f3_config>(pucch.res->format_params);
+        nof_prbs               = std::get<pucch_info::f3_config>(pucch.format_params).nof_prbs;
+        pi_2_bpsk              = f3.pi_2_bpsk;
+        additional_dmrs        = f3.additional_dmrs;
+        intraslot_freq_hopping = pucch.res->second_hop_prb.has_value();
       } break;
       case pucch_format::FORMAT_4: {
-        const auto& format_4   = std::get<pucch_format_4>(pucch.format_params);
-        pi_2_bpsk              = format_4.pi_2_bpsk;
-        additional_dmrs        = format_4.additional_dmrs;
-        intraslot_freq_hopping = not pucch.resources.second_hop_prbs.empty();
+        const auto& f4         = std::get<pucch_resource::f4_config>(pucch.res->format_params);
+        pi_2_bpsk              = f4.pi_2_bpsk;
+        additional_dmrs        = f4.additional_dmrs;
+        intraslot_freq_hopping = pucch.res->second_hop_prb.has_value();
       } break;
       default:
         break;
@@ -979,8 +964,8 @@ void ue_cell_grid_allocator::post_process_pucch_pw_ctrl_results(slot_point slot)
 
     user->get_pcell().get_pucch_power_controller().update_pucch_pw_ctrl_state(slot_alloc.slot,
                                                                               pucch.format(),
-                                                                              pucch.resources.prbs.length(),
-                                                                              pucch.resources.symbols.length(),
+                                                                              nof_prbs,
+                                                                              pucch.res->syms.length(),
                                                                               pucch_uci_bits,
                                                                               intraslot_freq_hopping,
                                                                               pi_2_bpsk,

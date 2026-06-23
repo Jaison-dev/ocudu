@@ -6,7 +6,7 @@
 #include "../pdu_session_routine_helpers.h"
 #include "handover_reconfiguration_routine.h"
 #include "mobility_helpers.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
+#include "ocudu/ran/cu_cp_types.h"
 
 using namespace ocudu;
 using namespace ocudu::ocucp;
@@ -21,7 +21,7 @@ static bool verify_ho_request(const cu_cp_intra_cu_handover_request& request,
     return false;
   }
 
-  if (request.target_du_index == du_index_t::invalid) {
+  if (request.target_du_index == cu_cp_du_index_t::invalid) {
     logger.warning("Target DU index must not be invalid");
     return false;
   }

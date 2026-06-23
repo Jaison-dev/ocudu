@@ -6,13 +6,12 @@
 
 #include "ocudu/cu_cp/cu_cp_types.h"
 #include "ocudu/ran/gnb_id.h"
+#include "ocudu/ran/qos/five_qi.h"
 #include "ocudu/rrc/rrc_ue_config.h"
 #include "ocudu/security/security.h"
 #include <map>
 
-namespace ocudu {
-
-namespace ocucp {
+namespace ocudu::ocucp {
 
 struct rrc_cfg_t {
   /// The gNodeB identifier to use for measurement configs.
@@ -31,8 +30,10 @@ struct rrc_cfg_t {
   bool force_resume_fallback = false;
   /// Guard time for RRC procedures.
   std::chrono::milliseconds rrc_procedure_guard_time_ms{500};
+  /// Configure rrc reject waitTime
+  /// Default RRC Reject wait time [s], used when none is configured.
+  /// TS 38.331 RejectWaitTime = integer(1..16)
+  std::optional<uint8_t> rrc_reject_wait_time_s;
 };
 
-} // namespace ocucp
-
-} // namespace ocudu
+} // namespace ocudu::ocucp

@@ -72,9 +72,9 @@ pdcp_entity_tx::pdcp_entity_tx(uint32_t                        ue_index,
     }
     if (cfg.header_compression.has_value()) {
       const auto& header_compression = *cfg.header_compression;
-      if (header_compression.rohc_type == rohc::rohc_type_t::uplink_only_rohc) {
-        for (auto profile : rohc::all_rohc_profiles) {
-          if (profile != rohc::rohc_profile::profile0x0006 && header_compression.profiles.is_profile_enabled(profile)) {
+      if (header_compression.rohc_type == rohc_type_t::uplink_only_rohc) {
+        for (auto profile : all_rohc_profiles) {
+          if (profile != rohc_profile::profile0x0006 && header_compression.profiles.is_profile_enabled(profile)) {
             logger.log_error(
                 "Invalid ROHC profile for {}. profiles={}", header_compression.rohc_type, header_compression.profiles);
             break;
@@ -234,6 +234,7 @@ void pdcp_entity_tx::handle_sdu(byte_buffer buf)
       } else {
         logger.log_debug("Dropping SDU. SDU buffer is full");
       }
+      metrics.add_lost_sdus(1);
       return;
     }
     logger.log_debug("Buffered SDU. Entity is paused. buffer_size={}", sdu_buffer.size());
@@ -558,6 +559,59 @@ void pdcp_entity_tx::handle_status_report(byte_buffer_chain status)
   dec.unpack(fmc, 32);
   logger.log_info("Status report. fmc={}", fmc);
 
+  // Validate FMC field.
+  if (fmc > st.tx_next) {
+    logger.log_error("Invalid status report, FMC > TX_NEXT. st={} fmc={}", st, fmc);
+    upper_cn.on_protocol_failure();
+    return;
+  }
+
+  // Validate bitmap length.
+  // > If FMC == TX_NEXT, bitmap must be zero length.
+  unsigned bitmap_length = buf.length() - 5;
+  if (fmc == st.tx_next && bitmap_length != 0) {
+    logger.log_error("Invalid status report, bitmap non-zero for equal FMC and TX_NEXT. st={} fmc={} bitmap_length={}",
+                     st,
+                     fmc,
+                     bitmap_length);
+    upper_cn.on_protocol_failure();
+  }
+
+  // > Compute how many bytes the bitmap length can have in the maximum case.
+  uint32_t delta                   = st.tx_next - fmc - 1;
+  uint32_t max_possible_bithlength = (delta + 7) / 8; // round up division by 8.
+  if (bitmap_length > max_possible_bithlength) {
+    logger.log_error("Invalid status report, bitmap length too large. tx_next={} fmc={} bitmap_length={}",
+                     st.tx_next,
+                     fmc,
+                     bitmap_length);
+    upper_cn.on_protocol_failure();
+    return;
+  }
+
+  // Validate tail of bitmap.
+  if (bitmap_length != 0) {
+    uint8_t bitlength_without_padding = delta % 8;
+    uint8_t tail                      = buf.back();
+    uint8_t res                       = (tail << bitlength_without_padding);
+    if (res) {
+      logger.log_error("Invalid status report, bits set in padding of bitmap. tx_next={} fmc={} tail={:b} "
+                       "bitlength={}",
+                       st.tx_next,
+                       fmc,
+                       tail,
+                       bitlength_without_padding);
+      upper_cn.on_protocol_failure();
+      return;
+    }
+  }
+
+  if (fmc < st.tx_next_ack) {
+    // Do not return if FMC < TX_NEXT_ACK.
+    // Perhaps the PDCP status PDU arrived out-of-order and PDUs were acked in the meanttime.
+    logger.log_warning("Invalid status report, FMC < TX_NEXT_ACK. fmc={} st={}", fmc, st);
+  }
+
   // Discard any SDU with COUNT < FMC.
   for (uint32_t count = st.tx_next_ack; count < fmc; count++) {
     discard_pdu(count);
@@ -758,14 +812,14 @@ security::security_status pdcp_entity_tx::apply_ciphering_and_integrity_protecti
   unsigned                  hdr_size = cfg.sn_size == pdcp_sn_size::size12bits ? 2 : 3;
   security::security_status status   = sec_engine->encrypt_and_protect_integrity(buf, hdr_size, count);
   if (not is_success(status)) {
-    logger.log_warning("Failed to apply security on PDU. count={} status", count, status);
+    logger.log_warning("Failed to apply security on PDU. count={} status={}", count, status);
   }
   return status;
 }
 
 void pdcp_entity_tx::init_header_compression()
 {
-  if (cfg.header_compression.has_value() && cfg.header_compression->rohc_type == rohc::rohc_type_t::rohc) {
+  if (cfg.header_compression.has_value() && cfg.header_compression->rohc_type == rohc_type_t::rohc) {
     rohc_comp = rohc_comp_factory.create_rohc_compressor(*cfg.header_compression);
     if (rohc_comp == nullptr) {
       logger.log_error("Failed to create ROHC compressor. {}", cfg);

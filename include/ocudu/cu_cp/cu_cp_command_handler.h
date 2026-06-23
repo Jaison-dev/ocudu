@@ -5,14 +5,14 @@
 #pragma once
 
 #include "ocudu/adt/span.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
+#include "ocudu/ran/cu_cp_ue_context_release.h"
 #include "ocudu/ran/pci.h"
+#include "ocudu/ran/plmn_identity.h"
 #include "ocudu/ran/rnti.h"
 #include <chrono>
 #include <optional>
 
-namespace ocudu {
-namespace ocucp {
+namespace ocudu::ocucp {
 
 class cu_cp_mobility_command_handler
 {
@@ -23,7 +23,8 @@ public:
   ///
   /// The UE is uniquely identified in the CU-CP through the serving Cell PCI
   /// and RNTI. The target is identified through the Target PCI.
-  virtual void trigger_handover(pci_t source_pci, rnti_t rnti, pci_t target_pci) = 0;
+  virtual void
+  trigger_handover(pci_t source_pci, rnti_t rnti, pci_t target_pci, plmn_identity target_plmn, tac_t target_tac) = 0;
 
   /// \brief Trigger Conditional Handover (CHO) with one or more target cells.
   ///
@@ -75,6 +76,4 @@ public:
   virtual cu_cp_ue_release_command_handler& get_ue_release_command_handler() = 0;
 };
 
-} // namespace ocucp
-
-} // namespace ocudu
+} // namespace ocudu::ocucp

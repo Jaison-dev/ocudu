@@ -27,6 +27,8 @@ struct sched_cell_configuration_request_message {
     scheduler_cell_metrics_notifier* notifier = nullptr;
     /// Maximum number of UE events per report.
     unsigned max_ue_events_per_report = 64;
+    /// Whether per-UE scheduler metrics should be reported. Cell-level metrics are reported regardless.
+    bool report_ue_metrics = true;
   };
 
   /// Cell identifier internal to the DU.
@@ -105,6 +107,8 @@ struct sched_ue_creation_request_message {
   bool starts_in_fallback;
   /// Slot at which UL-CCCH message was received, in case of RA-based UE creation. Invalid, otherwise.
   std::optional<slot_point> ul_ccch_slot_rx;
+  /// Whether the UE is expecting a CFRA.
+  bool cfra_enabled = false;
   /// Configuration to be applied to the new UE.
   sched_ue_config_request cfg;
 };

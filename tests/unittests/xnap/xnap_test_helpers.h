@@ -40,7 +40,10 @@ class dummy_xnc_gateway : public xnc_connection_gateway
 public:
   dummy_xnc_gateway() : logger(ocudulog::fetch_basic_logger("TEST")) {}
 
-  async_task<bool> connect_to_peer(transport_layer_address peer_addr) override { return launch_no_op_task(true); }
+  async_task<bool> connect_to_peer(std::vector<transport_layer_address> peer_addrs) override
+  {
+    return launch_no_op_task(true);
+  }
 
   void attach_cu_cp(cu_cp_xnc_handler& xnc_handler_) override { logger.info("CU-CP attached to XN-C gateway"); }
 
@@ -72,7 +75,7 @@ public:
   cu_cp_ue_index_t request_new_ue_index_allocation(const nr_cell_global_id_t& cgi, const plmn_identity& plmn) override
   {
     if (ho_request_outcome) {
-      cu_cp_ue_index_t ue_index = ue_mng.add_ue(du_index_t::min);
+      cu_cp_ue_index_t ue_index = ue_mng.add_ue(cu_cp_du_index_t::min);
       if (ue_index == cu_cp_ue_index_t::invalid) {
         logger.error("Failed to create UE");
         return cu_cp_ue_index_t::invalid;
@@ -155,6 +158,11 @@ public:
                                 const xnap_handover_target_execution_context& xnap_ho_target_execution_ctxt) override
   {
     logger.info("Requested XN handover execution for UE index {}", ue_index);
+  }
+
+  void on_handover_success_received(cu_cp_ue_index_t source_ue_index, peer_xnap_ue_id_t winner_peer_xnap_ue_id) override
+  {
+    logger.info("HandoverSuccess received for source UE index {}", source_ue_index);
   }
 
   void on_handover_cancel_received(cu_cp_ue_index_t ue_index) override

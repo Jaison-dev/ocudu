@@ -12,10 +12,9 @@
 #include "tests/test_doubles/f1ap/f1ap_test_messages.h"
 #include "tests/test_doubles/rrc/rrc_test_messages.h"
 #include "tests/unittests/cu_cp/test_doubles/mock_xnc_cu_cp.h"
-#include "tests/unittests/xnap/xnap_test_helpers.h"
 #include "ocudu/cu_cp/cu_cp.h"
 #include "ocudu/cu_cp/cu_cp_configuration.h"
-#include "ocudu/cu_cp/cu_cp_location_reporting_types.h"
+#include "ocudu/ran/cu_cp_location_reporting_types.h"
 #include "ocudu/ran/plmn_identity.h"
 #include <optional>
 #include <unordered_map>
@@ -41,13 +40,15 @@ struct cu_cp_test_env_params {
       const std::vector<std::vector<supported_tracking_area>>& amf_config_ = {{default_supported_tracking_area}},
       bool                                                     trigger_ho_from_measurements_ = true,
       bool                                                     enable_rrc_inactive_          = false,
-      bool                                                     enable_xnc_peer_              = false) :
+      bool                                                     enable_xnc_peer_              = false,
+      std::optional<uint8_t>                                   rrc_reject_wait_time_s_       = std::nullopt) :
     max_nof_cu_ups(max_nof_cu_ups_),
     max_nof_dus(max_nof_dus_),
     max_nof_ues(max_nof_ues_),
     max_nof_drbs_per_ue(max_nof_drbs_per_ue_),
     trigger_ho_from_measurements(trigger_ho_from_measurements_),
-    enable_rrc_inactive(enable_rrc_inactive_)
+    enable_rrc_inactive(enable_rrc_inactive_),
+    rrc_reject_wait_time_s(rrc_reject_wait_time_s_)
   {
     uint16_t amf_idx = 0;
     for (const auto& supported_tas : amf_config_) {
@@ -68,6 +69,7 @@ struct cu_cp_test_env_params {
   bool                                                trigger_ho_from_measurements;
   bool                                                enable_rrc_inactive;
   std::map<unsigned, std::unique_ptr<mock_xnc_cu_cp>> peer_xnc_configs;
+  std::optional<uint8_t>                              rrc_reject_wait_time_s;
 };
 
 class cu_cp_test_environment
@@ -142,6 +144,9 @@ public:
       std::optional<ngap_core_network_assist_info_for_inactive> cn_assist_info_for_inactive = std::nullopt,
       bool                                                      rrc_inactive_supported      = true,
       std::optional<location_report_request>                    location_reporting_request  = std::nullopt);
+  /// Get a Location Report, if one is awaited for.
+  std::optional<ngap_message>
+  get_location_report_if_required(std::optional<location_report_request> location_reporting_request);
   /// Finishes the registration for a given UE.
   [[nodiscard]] bool finish_ue_registration(unsigned du_idx, unsigned cu_up_idx, gnb_du_ue_f1ap_id_t du_ue_id);
   /// Requests PDU Session Resource Setup

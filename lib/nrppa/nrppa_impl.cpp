@@ -12,7 +12,7 @@
 #include "procedures/positioning_information_exchange_procedure.h"
 #include "procedures/trp_information_exchange_procedure.h"
 #include "ocudu/asn1/nrppa/common.h"
-#include "ocudu/cu_cp/cu_cp_types.h"
+#include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/support/async/coroutine.h"
 #include "fmt/format.h"
 #include <variant>
@@ -21,30 +21,31 @@ using namespace ocudu;
 using namespace asn1::nrppa;
 using namespace ocucp;
 
-static inline void create_plmn_tac_map(const std::vector<cu_cp_configuration::ngap_config>& ngaps,
-                                       std::map<plmn_identity, tac_t>&                      plmn_tac_map)
+static inline void create_plmn_tac_map(const std::vector<supported_tracking_area>& supported_tas,
+                                       std::map<plmn_identity, tac_t>&             plmn_tac_map)
 {
-  for (const auto& ngap : ngaps) {
-    for (const auto& supported_ta : ngap.supported_tas) {
-      for (const auto& plmn : supported_ta.plmn_list) {
-        plmn_tac_map.emplace(plmn.plmn_id, supported_ta.tac);
-      }
+  for (const auto& supported_ta : supported_tas) {
+    for (const auto& plmn : supported_ta.plmn_list) {
+      plmn_tac_map.emplace(plmn.plmn_id, supported_ta.tac);
     }
   }
 }
 
-nrppa_impl::nrppa_impl(const cu_cp_configuration& cfg,
-                       nrppa_cu_cp_notifier&      cu_cp_notifier_,
-                       common_task_scheduler&     common_task_sched_) :
+nrppa_impl::nrppa_impl(const std::vector<supported_tracking_area>& supported_tas_,
+                       nrppa_cu_cp_notifier&                       cu_cp_notifier_,
+                       async_task_scheduler&                       common_task_sched_,
+                       timer_manager&                              timers_,
+                       task_executor&                              task_exec_) :
   logger(ocudulog::fetch_basic_logger("NRPPA")),
   ue_ctxt_list(logger),
   du_ctxt_list(logger),
   meas_ctxt_list(logger),
-  cu_cp_cfg(cfg),
   cu_cp_notifier(cu_cp_notifier_),
-  common_task_sched(common_task_sched_)
+  common_task_sched(common_task_sched_),
+  timers(timers_),
+  task_exec(task_exec_)
 {
-  create_plmn_tac_map(cfg.ngap.ngaps, plmn_to_tac);
+  create_plmn_tac_map(supported_tas_, plmn_to_tac);
 }
 
 // Note: For fwd declaration of member types, dtor cannot be trivial.
@@ -154,8 +155,8 @@ void nrppa_impl::on_meas_report_timer_expired(cu_cp_ue_index_t ue_index)
   handle_e_cid_meas_result(ue_index, meas_result.value());
 }
 
-void nrppa_impl::handle_new_nrppa_pdu(const byte_buffer&                          nrppa_pdu,
-                                      std::variant<cu_cp_ue_index_t, amf_index_t> ue_or_amf_index)
+void nrppa_impl::handle_new_nrppa_pdu(const byte_buffer&                                nrppa_pdu,
+                                      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t> ue_or_amf_index)
 {
   // Parse NRPPa-PDU.
   asn1::nrppa::nr_ppa_pdu_c nrppa_msg;
@@ -183,8 +184,8 @@ void nrppa_impl::handle_new_nrppa_pdu(const byte_buffer&                        
   }
 }
 
-void nrppa_impl::handle_initiating_message(const init_msg_s&                           msg,
-                                           std::variant<cu_cp_ue_index_t, amf_index_t> ue_or_amf_index)
+void nrppa_impl::handle_initiating_message(const init_msg_s&                                 msg,
+                                           std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t> ue_or_amf_index)
 {
   switch (msg.value.type().value) {
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::e_c_id_meas_initiation_request:
@@ -198,7 +199,7 @@ void nrppa_impl::handle_initiating_message(const init_msg_s&                    
       break;
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::trp_info_request:
       handle_trp_information_request(
-          msg.value.trp_info_request(), std::get<amf_index_t>(ue_or_amf_index), msg.nrppatransaction_id);
+          msg.value.trp_info_request(), std::get<cu_cp_amf_index_t>(ue_or_amf_index), msg.nrppatransaction_id);
       break;
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::positioning_info_request:
       handle_positioning_information_request(
@@ -211,7 +212,7 @@ void nrppa_impl::handle_initiating_message(const init_msg_s&                    
       break;
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::meas_request:
       handle_measurement_request(
-          msg.value.meas_request(), std::get<amf_index_t>(ue_or_amf_index), msg.nrppatransaction_id);
+          msg.value.meas_request(), std::get<cu_cp_amf_index_t>(ue_or_amf_index), msg.nrppatransaction_id);
       break;
     default:
       logger.error("Initiating message of type {} is not supported", msg.value.type().to_string());
@@ -251,12 +252,8 @@ void nrppa_impl::handle_e_cid_meas_initiation_request(const asn1::nrppa::e_c_id_
 
     // Create UE context and store it.
     nrppa_cu_cp_ue_notifier* ue_notifier = cu_cp_notifier.on_new_nrppa_ue(ue_index);
-    ue_ctxt_list.add_ue(ue_index,
-                        ret.value(),
-                        uint_to_lmf_ue_meas_id(msg->lmf_ue_meas_id),
-                        *ue_notifier,
-                        *cu_cp_cfg.services.timers,
-                        *cu_cp_cfg.services.cu_cp_executor);
+    ue_ctxt_list.add_ue(
+        ue_index, ret.value(), uint_to_lmf_ue_meas_id(msg->lmf_ue_meas_id), *ue_notifier, timers, task_exec);
   }
 
   nrppa_ue_context& ue_ctxt = ue_ctxt_list[ue_index];
@@ -300,7 +297,7 @@ void nrppa_impl::handle_e_cid_meas_termination_command(const asn1::nrppa::e_c_id
 }
 
 void nrppa_impl::handle_trp_information_request(const asn1::nrppa::trp_info_request_s& msg,
-                                                amf_index_t                            amf_index,
+                                                cu_cp_amf_index_t                      amf_index,
                                                 uint16_t                               transaction_id)
 {
   logger.debug("Handling TRP Information Request");
@@ -308,7 +305,7 @@ void nrppa_impl::handle_trp_information_request(const asn1::nrppa::trp_info_requ
   trp_information_request_t request;
   fill_trp_information_request(request, msg);
 
-  common_task_sched.schedule_async_task(launch_async<trp_information_exchange_procedure>(
+  common_task_sched.schedule(launch_async<trp_information_exchange_procedure>(
       amf_index, request, transaction_id, cu_cp_notifier, trp_id_to_du_idx, du_ctxt_list, logger));
 }
 
@@ -319,7 +316,7 @@ void nrppa_impl::handle_positioning_information_request(const asn1::nrppa::posit
   logger.debug("Handling positioning information request");
 
   nrppa_cu_cp_ue_notifier* ue_notifier = cu_cp_notifier.on_new_nrppa_ue(ue_index);
-  du_index_t               du_index    = ue_notifier->get_du_index();
+  cu_cp_du_index_t         du_index    = ue_notifier->get_du_index();
 
   positioning_information_request_t request;
   request.ue_index = ue_index;
@@ -336,7 +333,7 @@ void nrppa_impl::handle_positioning_activation_request(const asn1::nrppa::positi
   logger.debug("Handling positioning activation request");
 
   nrppa_cu_cp_ue_notifier* ue_notifier = cu_cp_notifier.on_new_nrppa_ue(ue_index);
-  du_index_t               du_index    = ue_notifier->get_du_index();
+  cu_cp_du_index_t         du_index    = ue_notifier->get_du_index();
 
   positioning_activation_request_t request;
   request.ue_index = ue_index;
@@ -347,7 +344,7 @@ void nrppa_impl::handle_positioning_activation_request(const asn1::nrppa::positi
 }
 
 void nrppa_impl::handle_measurement_request(const asn1::nrppa::meas_request_s& msg,
-                                            amf_index_t                        amf_index,
+                                            cu_cp_amf_index_t                  amf_index,
                                             uint16_t                           transaction_id)
 {
   logger.debug("Handling Measurement Request");
@@ -355,7 +352,7 @@ void nrppa_impl::handle_measurement_request(const asn1::nrppa::meas_request_s& m
   measurement_request_t request;
   fill_measurement_request(request, msg);
 
-  common_task_sched.schedule_async_task(launch_async<measurement_procedure>(
+  common_task_sched.schedule(launch_async<measurement_procedure>(
       amf_index, request, transaction_id, trp_id_to_du_idx, meas_ctxt_list, du_ctxt_list, cu_cp_notifier, logger));
 }
 

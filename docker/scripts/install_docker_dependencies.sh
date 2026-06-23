@@ -15,12 +15,26 @@
 
 set -e
 
+# Return "name=version" if PKG_VERSIONS contains an entry for the given package name,
+# otherwise return the bare name. PKG_VERSIONS is a space-separated list of "name=version" pairs.
+_pkg_ver() {
+    local name="$1"
+    local pair
+    for pair in $PKG_VERSIONS; do
+        case "$pair" in
+            "${name}="*) echo "${pair}"; return ;;
+        esac
+    done
+    echo "$name"
+}
+
 install_docker_dependencies_debian_ubuntu() {
     local mode="${1:?}"
+    local -x DEBIAN_FRONTEND=noninteractive
     local -a pkgs=()
 
     local -a build_pkgs=(git ca-certificates)
-    local -a run_pkgs=(curl ntpdate tini)
+    local -a run_pkgs=(curl tini)
 
     case "$mode" in
         build)
@@ -35,8 +49,17 @@ install_docker_dependencies_debian_ubuntu() {
             ;;
     esac
 
-    DEBIAN_FRONTEND=noninteractive apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}"
+    local -a versioned_pkgs=()
+    for pkg in "${pkgs[@]}"; do versioned_pkgs+=("$(_pkg_ver "$pkg")"); done
+    apt-get update
+    if [[ "$mode" == "run" ]]; then
+        if apt-cache policy ntpdate | awk '$1 == "Candidate:" && $2 != "(none)" { found = 1 } END { exit !found }'; then
+            versioned_pkgs+=(ntpdate)
+        else
+            versioned_pkgs+=(ntpsec-ntpdate)
+        fi
+    fi
+    apt-get install -y --no-install-recommends "${versioned_pkgs[@]}"
     apt-get clean && rm -rf /var/lib/apt/lists/*
 }
 
@@ -44,7 +67,7 @@ install_docker_dependencies_arch() {
     local mode="${1:?}"
     local -a pkgs=()
 
-    local -a build_pkgs=(git ca-certificates)
+    local -a build_pkgs=(git ca-certificates base-devel which)
     local -a run_pkgs=(curl ntp)
 
     case "$mode" in
@@ -60,7 +83,9 @@ install_docker_dependencies_arch() {
             ;;
     esac
 
-    pacman -Syu --noconfirm "${pkgs[@]}"
+    local -a versioned_pkgs=()
+    for pkg in "${pkgs[@]}"; do versioned_pkgs+=("$(_pkg_ver "$pkg")"); done
+    pacman -Syu --noconfirm "${versioned_pkgs[@]}"
     pacman -Scc --noconfirm
 }
 
@@ -68,8 +93,8 @@ install_docker_dependencies_fedora() {
     local mode="${1:?}"
     local -a pkgs=()
 
-    local -a build_pkgs=(git ca-certificates)
-    local -a run_pkgs=(curl ntp)
+    local -a build_pkgs=(git ca-certificates make gcc gcc-c++ pkgconf-pkg-config which)
+    local -a run_pkgs=(curl chrony tini procps-ng)
 
     case "$mode" in
         build)
@@ -84,7 +109,9 @@ install_docker_dependencies_fedora() {
             ;;
     esac
 
-    dnf -y install "${pkgs[@]}"
+    local -a versioned_pkgs=()
+    for pkg in "${pkgs[@]}"; do versioned_pkgs+=("$(_pkg_ver "$pkg")"); done
+    dnf -y install "${versioned_pkgs[@]}"
     dnf clean all
 }
 
@@ -92,8 +119,8 @@ install_docker_dependencies_rhel() {
     local mode="${1:?}"
     local -a pkgs=()
 
-    local -a build_pkgs=(git ca-certificates)
-    local -a run_pkgs=(curl ntp)
+    local -a build_pkgs=(git ca-certificates make gcc gcc-c++ pkgconf-pkg-config which)
+    local -a run_pkgs=(chrony)
 
     case "$mode" in
         build)
@@ -108,7 +135,9 @@ install_docker_dependencies_rhel() {
             ;;
     esac
 
-    dnf -y install "${pkgs[@]}"
+    local -a versioned_pkgs=()
+    for pkg in "${pkgs[@]}"; do versioned_pkgs+=("$(_pkg_ver "$pkg")"); done
+    dnf -y install "${versioned_pkgs[@]}"
     dnf clean all
 }
 
