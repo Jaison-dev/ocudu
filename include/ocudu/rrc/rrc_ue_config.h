@@ -22,7 +22,7 @@ struct rrc_ue_cfg_t {
   std::vector<rrc_meas_timing> meas_timings;
   bool                         force_reestablishment_fallback = false;
   bool                         force_resume_fallback          = false;
-  std::optional<uint8_t>       rrc_reject_wait_time_s         = 16;
+  std::optional<uint8_t>       rrc_reject_wait_time_s         = std::nullopt;
   /// \brief Guard time used for RRC message exchange with UE.
   std::chrono::milliseconds rrc_procedure_guard_time_ms{500};
 };
