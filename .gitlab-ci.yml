@@ -23,6 +23,7 @@ include:
   - local: .gitlab/ci/doxygen/version.yml
   - local: .gitlab/ci/build.yml
   - local: .gitlab/ci/deploy.yml
+  - local: .gitlab/ci/security.yml
 
 stages:
   - ci
@@ -31,6 +32,7 @@ stages:
   - build and unit tests
   - documentation
   - deploy
+  - security
 
 # variables:
 #   SKIP_OCUDU_BUILDING_CONTAINERS_CI: true # set to any value to skip building ocudu containers in CI

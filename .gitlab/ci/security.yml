@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+################################################################################
+# SBOM generation and vulnerability scanning using syft and grype.
+################################################################################
+
+variables:
+  SECURITY_BUILDER_VERSION: "1.0.0"
+
+.sbom_base:
+  stage: security
+  image: ${CI_REGISTRY_IMAGE}/security-scanner:${SECURITY_BUILDER_VERSION}
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Nightly/
+  variables:
+    # Representative variant — all variants share identical OS packages.
+    TARGET_IMAGE: "${OCUDU_REGISTRY_URI}/ocudu_nightly_avx2:latest"
+
+sbom:generate:
+  extends: .sbom_base
+  allow_failure: true
+  script:
+    - |
+      echo "Scanning image: ${TARGET_IMAGE}"
+      SYFT_REGISTRY_AUTH_USERNAME="${CI_REGISTRY_USER}" \
+      SYFT_REGISTRY_AUTH_PASSWORD="${CI_REGISTRY_PASSWORD}" \
+      SYFT_REGISTRY_AUTH_AUTHORITY="${OCUDU_REGISTRY_URI}" \
+      syft "registry:${TARGET_IMAGE}" \
+        --output cyclonedx-json=sbom.cdx.json \
+        --output table
+      echo "SBOM generated: $(wc -c < sbom.cdx.json) bytes"
+  artifacts:
+    name: "sbom-${CI_COMMIT_SHORT_SHA}"
+    when: always
+    paths:
+      - sbom.cdx.json
+    expire_in: 30 days
+    reports:
+      cyclonedx: sbom.cdx.json
+
+sbom:scan:
+  extends: .sbom_base
+  allow_failure: true
+  needs:
+    - job: sbom:generate
+      artifacts: true
+  script:
+    - |
+      echo "Scanning SBOM for vulnerabilities..."
+      grype sbom:sbom.cdx.json \
+        --output json > vulnerability-report.json
+      grype sbom:sbom.cdx.json --output table
+      echo "──────────────────────────────────────────────"
+      echo "Vulnerability summary:"
+      python3 -c "
+      import json
+      from collections import Counter
+      with open('vulnerability-report.json') as f:
+          data = json.load(f)
+      matches = data.get('matches', [])
+      sev = Counter(m['vulnerability']['severity'] for m in matches)
+      for k in ['Critical', 'High', 'Medium', 'Low', 'Negligible', 'Unknown']:
+          print(f'  {k}: {sev.get(k, 0)}')
+      print(f'  Total: {len(matches)}')
+      "
+      echo "──────────────────────────────────────────────"
+  artifacts:
+    name: "vuln-report-${CI_COMMIT_SHORT_SHA}"
+    when: always
+    paths:
+      - vulnerability-report.json
+    expire_in: 30 days
