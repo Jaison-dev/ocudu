@@ -95,16 +95,16 @@ TEST(uci_part2_size_calculator, basic_two_ports)
 // - Wideband CQI for the second TB: not present
 // - Layer Indicator: not present
 // - PMI wideband information fields X1:
-//     - 1 layer: 2 bits
-//     - 2 layer: 3 bits
-//     - 3 and 4 layer: 2 bits
+//     - 1 layer: 3 bits
+//     - 2 layer: 4 bits
+//     - 3 and 4 layer: 3 bits
 // - PMI wideband information fields X2:
 //     - 1 layer: 2 bits
 //     - 2 layer: 1 bits
 //     - 3 and 4 layer: 1 bit
 TEST(uci_part2_size_calculator, basic_four_ports)
 {
-  static constexpr unsigned csi_part1_size = 5;
+  static constexpr unsigned csi_part1_size = 6;
 
   // Create description.
   uci_part2_size_description         description = {};
@@ -116,10 +116,10 @@ TEST(uci_part2_size_calculator, basic_four_ports)
   parameter.offset                                 = 0;
 
   // Push map values of CSI Part 2 sizes in function of the RI.
+  entry.map.push_back(5);
+  entry.map.push_back(5);
   entry.map.push_back(4);
   entry.map.push_back(4);
-  entry.map.push_back(3);
-  entry.map.push_back(3);
 
   // Make sure the description is consistent with the CSI Part 1 size.
   ASSERT_TRUE(description.is_valid(csi_part1_size));
@@ -134,7 +134,7 @@ TEST(uci_part2_size_calculator, basic_four_ports)
 
     unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
 
-    ASSERT_EQ(csi_part2_size, 4);
+    ASSERT_EQ(csi_part2_size, 5);
   }
 
   // Test for RI=2 layer.
@@ -144,7 +144,7 @@ TEST(uci_part2_size_calculator, basic_four_ports)
 
     unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
 
-    ASSERT_EQ(csi_part2_size, 4);
+    ASSERT_EQ(csi_part2_size, 5);
   }
 
   // Test for RI=3 layer.
@@ -154,7 +154,7 @@ TEST(uci_part2_size_calculator, basic_four_ports)
 
     unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
 
-    ASSERT_EQ(csi_part2_size, 3);
+    ASSERT_EQ(csi_part2_size, 4);
   }
 
   // Test for RI=4 layer.
@@ -164,6 +164,238 @@ TEST(uci_part2_size_calculator, basic_four_ports)
 
     unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
 
-    ASSERT_EQ(csi_part2_size, 3);
+    ASSERT_EQ(csi_part2_size, 4);
+  }
+}
+
+// Test eight ports typical CSI report following TS38.212 Tables 6.3.2.1.2-3 and 6.3.2.1.2-4.
+//
+// CSI Part 1 consists of:
+// - CRI: not present
+// - RI: 3 bit
+// - Wideband CQI for first TB: 4 bit
+// - Subband differential CQI for first TB: not present
+//
+// CSI Part 2 consists of:
+// - Wideband CQI for the second TB: not present
+// - Layer Indicator: not present
+// - PMI wideband information fields X1:
+//     - 1 layer: 4 bits
+//     - 2 layer: 6 bits
+//     - 3 and 4 layer: 6 bits
+//     - 5 and 6 layer: 4 bits
+//     - 7 and 8 layer: 3 bits
+// - PMI wideband information fields X2:
+//     - 1 layer: 2 bits
+//     - 2 layer: 1 bits
+//     - 3 and 4 layer: 1 bit
+//     - 5 and 6 layer: 1 bit
+//     - 7 and 8 layer: 1 bit
+TEST(uci_part2_size_calculator, basic_eight_ports)
+{
+  static constexpr unsigned csi_part1_size = 7;
+
+  // Create description.
+  uci_part2_size_description         description = {};
+  uci_part2_size_description::entry& entry       = description.entries.emplace_back();
+
+  // Setup RI parameter.
+  uci_part2_size_description::parameter& parameter = entry.parameters.emplace_back();
+  parameter.width                                  = 3;
+  parameter.offset                                 = 0;
+
+  // Push map values of CSI Part 2 sizes in function of the RI.
+  entry.map.push_back(6);
+  entry.map.push_back(7);
+  entry.map.push_back(7);
+  entry.map.push_back(7);
+  entry.map.push_back(5);
+  entry.map.push_back(5);
+  entry.map.push_back(4);
+  entry.map.push_back(4);
+
+  // Make sure the description is consistent with the CSI Part 1 size.
+  ASSERT_TRUE(description.is_valid(csi_part1_size));
+
+  // Generate random payload with all ones.
+  uci_payload_type csi_part1 = ~uci_payload_type(csi_part1_size);
+
+  // Test for RI=1 layer.
+  {
+    csi_part1.set(0, false);
+    csi_part1.set(1, false);
+    csi_part1.set(2, false);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 6);
+  }
+
+  // Test for RI=2 layer.
+  {
+    csi_part1.set(0, false);
+    csi_part1.set(1, false);
+    csi_part1.set(2, true);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 7);
+  }
+
+  // Test for RI=3 layer.
+  {
+    csi_part1.set(0, false);
+    csi_part1.set(1, true);
+    csi_part1.set(2, false);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 7);
+  }
+
+  // Test for RI=4 layer.
+  {
+    csi_part1.set(0, false);
+    csi_part1.set(1, true);
+    csi_part1.set(2, true);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 7);
+  }
+
+  // Test for RI=5 layer.
+  {
+    csi_part1.set(0, true);
+    csi_part1.set(1, false);
+    csi_part1.set(2, false);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 5);
+  }
+
+  // Test for RI=6 layer.
+  {
+    csi_part1.set(0, true);
+    csi_part1.set(1, false);
+    csi_part1.set(2, true);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 5);
+  }
+
+  // Test for RI=7 layer.
+  {
+    csi_part1.set(0, true);
+    csi_part1.set(1, true);
+    csi_part1.set(2, false);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 4);
+  }
+
+  // Test for RI=8 layer.
+  {
+    csi_part1.set(0, true);
+    csi_part1.set(1, true);
+    csi_part1.set(2, true);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 4);
+  }
+}
+
+// Test eight ports CSI report with two transport blocks following TS38.212 Tables 6.3.2.1.2-3 and 6.3.2.1.2-4.
+//
+// CSI Part 1 consists of:
+// - CRI: not present
+// - RI: 3 bit
+// - Wideband CQI for first TB: 4 bit
+// - Subband differential CQI for first TB: not present
+//
+// CSI Part 2 consists of:
+// - Wideband CQI for the second TB: 4 bits
+// - Layer Indicator: not present
+// - PMI wideband information fields X1:
+//     - 5 and 6 layer: 4 bits
+//     - 7 and 8 layer: 3 bits
+// - PMI wideband information fields X2:
+//     - 5 and 6 layer: 1 bit
+//     - 7 and 8 layer: 1 bit
+TEST(uci_part2_size_calculator, 2tb_eight_ports)
+{
+  static constexpr unsigned csi_part1_size = 7;
+
+  // Create description.
+  uci_part2_size_description         description = {};
+  uci_part2_size_description::entry& entry       = description.entries.emplace_back();
+
+  // Setup RI parameter.
+  uci_part2_size_description::parameter& parameter = entry.parameters.emplace_back();
+  parameter.width                                  = 3;
+  parameter.offset                                 = 0;
+
+  // Push map values of CSI Part 2 sizes in function of the RI.
+  entry.map.push_back(6);
+  entry.map.push_back(7);
+  entry.map.push_back(7);
+  entry.map.push_back(7);
+  entry.map.push_back(9);
+  entry.map.push_back(9);
+  entry.map.push_back(8);
+  entry.map.push_back(8);
+
+  // Make sure the description is consistent with the CSI Part 1 size.
+  ASSERT_TRUE(description.is_valid(csi_part1_size));
+
+  // Generate random payload with all ones.
+  uci_payload_type csi_part1 = ~uci_payload_type(csi_part1_size);
+
+  // Test for RI=5 layer.
+  {
+    csi_part1.set(0, true);
+    csi_part1.set(1, false);
+    csi_part1.set(2, false);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 9);
+  }
+
+  // Test for RI=6 layer.
+  {
+    csi_part1.set(0, true);
+    csi_part1.set(1, false);
+    csi_part1.set(2, true);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 9);
+  }
+
+  // Test for RI=7 layer.
+  {
+    csi_part1.set(0, true);
+    csi_part1.set(1, true);
+    csi_part1.set(2, false);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 8);
+  }
+
+  // Test for RI=8 layer.
+  {
+    csi_part1.set(0, true);
+    csi_part1.set(1, true);
+    csi_part1.set(2, true);
+
+    unsigned csi_part2_size = uci_part2_get_size(csi_part1, description);
+
+    ASSERT_EQ(csi_part2_size, 8);
   }
 }
