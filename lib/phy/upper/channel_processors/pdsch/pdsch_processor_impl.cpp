@@ -34,8 +34,14 @@ void pdsch_processor_impl::process(resource_grid_writer&                        
   // Number of layers from the precoding configuration.
   unsigned nof_layers = pdu.precoding.get_nof_layers();
 
+  // Number of ports from the precoding configuration.
+  unsigned nof_ports = pdu.precoding.get_nof_ports();
+
+  // Half the number of ports.
+  unsigned nof_half_ports = nof_ports / 2;
+
   // Number of codewords.
-  unsigned nof_codewords = (nof_layers > 4) ? 2 : 1;
+  unsigned nof_codewords = data.size();
 
   // Calculate the number of layers codeword 0 is mapped to. It is the number of layers divided by the number of
   // codewords, rounding down (floor).
@@ -47,6 +53,57 @@ void pdsch_processor_impl::process(resource_grid_writer&                        
 
   // Calculate the number of resource elements used to map PDSCH on the grid. Common for all codewords.
   unsigned nof_re_pdsch = pdsch_compute_nof_data_re(pdu);
+
+  // Precoding configuration for each codeword.
+  static_vector<precoding_configuration, pdsch_constants::MAX_NOF_CODEWORDS> codeword_precoding;
+
+  // Adjust the precoding matrix of each codeword with the number of layers it's mapped into.
+  if (nof_codewords > 1) {
+    // Precoding configuration for first codeword.
+    precoding_configuration& precoding0 = codeword_precoding.emplace_back(
+        nof_layers_cw0, nof_ports, pdu.precoding.get_nof_prg(), pdu.precoding.get_prg_size());
+    // Precoding configuration for second codeword.
+    precoding_configuration& precoding1 = codeword_precoding.emplace_back(
+        nof_layers_cw0, nof_ports, pdu.precoding.get_nof_prg(), pdu.precoding.get_prg_size());
+
+    for (unsigned i_prg = 0, i_prg_end = pdu.precoding.get_nof_prg(); i_prg != i_prg_end; ++i_prg) {
+      // Get the PRG precoding weights for each PRG.
+      precoding_weight_matrix prg_weights = pdu.precoding.get_prg_coefficients(i_prg);
+
+      // Precoding weights for each layer of the first codeword.
+      precoding_weight_matrix layer_weights0(nof_layers_cw0, nof_ports);
+      // Precoding weights for each layer of the second codeword.
+      precoding_weight_matrix layer_weights1(nof_layers_cw1, nof_ports);
+
+      // Populate the selected layer weights for each port.
+      for (unsigned i_port = 0, i_port_end = nof_ports; i_port != i_port_end; ++i_port) {
+        // Get a view of the port coefficients from the original full-size precoding matrix.
+        span<cf_t> port_weights_per_layer = prg_weights.get_port_coefficients(i_port);
+        // Get a view of the port coefficients from the destination reduced-size precoding matrix.
+        span<cf_t> layer_weights_coefficients = layer_weights0.get_port_coefficients(i_port);
+        // Copy the corresponding weights.
+        ocuduvec::copy(layer_weights_coefficients, port_weights_per_layer.first(nof_layers_cw0));
+
+        // Same for second codeword.
+        port_weights_per_layer     = prg_weights.get_port_coefficients(i_port);
+        layer_weights_coefficients = layer_weights1.get_port_coefficients(i_port);
+        ocuduvec::copy(layer_weights_coefficients, port_weights_per_layer.subspan(nof_layers_cw0, nof_layers_cw1));
+      }
+
+      precoding0.set_prg_coefficients(layer_weights0, i_prg);
+      precoding1.set_prg_coefficients(layer_weights1, i_prg);
+    }
+  } else {
+    // Otherwise, just copy the codeword precoding configuration.
+    codeword_precoding.push_back(pdu.precoding);
+  }
+
+  static_vector<pdsch_processor_port_list, MAX_NOF_TRANSPORT_BLOCKS> codeword_ports(nof_codewords);
+  for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+    // Determine the codeword mapped to this port.
+    unsigned i_cw = (nof_codewords > 1) ? (i_port / nof_half_ports) : 0;
+    codeword_ports[i_cw].push_back(i_port);
+  }
 
   // Prepare encoded codewords.
   static_vector<bit_buffer, pdsch_constants::MAX_NOF_CODEWORDS> codewords;
@@ -60,7 +117,7 @@ void pdsch_processor_impl::process(resource_grid_writer&                        
   }
 
   // Modulate codewords.
-  modulate(grid, codewords, pdu);
+  modulate(grid, codewords, pdu, codeword_precoding, codeword_ports);
 
   if (pdu.ptrs) {
     // Prepare PT-RS configuration and generate.
@@ -81,13 +138,11 @@ const bit_buffer& pdsch_processor_impl::encode(span<const uint8_t> data,
                                                const pdu_t&        pdu)
 {
   // Select codeword specific parameters.
-  unsigned          rv         = pdu.codewords[codeword_id].rv;
-  modulation_scheme modulation = pdu.codewords[codeword_id].modulation;
+  unsigned             rv              = pdu.codewords[codeword_id].rv;
+  modulation_scheme    modulation      = pdu.codewords[codeword_id].modulation;
+  ldpc_base_graph_type ldpc_base_graph = pdu.codewords[codeword_id].ldpc_base_graph;
 
   span<uint8_t> tmp_codeword = temp_unpacked_codeword;
-
-  // LDPC base graph for the codeword.
-  ldpc_base_graph_type ldpc_base_graph = pdu.codewords.front().ldpc_base_graph;
 
   // Calculate rate match buffer size.
   units::bits Nref =
@@ -116,24 +171,34 @@ const bit_buffer& pdsch_processor_impl::encode(span<const uint8_t> data,
   return temp_packed_codewords[codeword_id];
 }
 
-void pdsch_processor_impl::modulate(resource_grid_writer& grid, span<const bit_buffer> codewords, const pdu_t& pdu)
+void pdsch_processor_impl::modulate(
+    resource_grid_writer&                                                      grid,
+    span<const bit_buffer>                                                     codewords,
+    const pdu_t&                                                               pdu,
+    static_vector<precoding_configuration, pdsch_constants::MAX_NOF_CODEWORDS> codeword_precoding,
+    static_vector<pdsch_processor_port_list, MAX_NOF_TRANSPORT_BLOCKS>         codeword_ports)
 {
-  unsigned nof_codewords = codewords.size();
+  for (unsigned i_cw = 0, nof_codewords = codewords.size(); i_cw != nof_codewords; i_cw++) {
+    // Resource grid port list where the codeword is mapped.
+    pdsch_processor_port_list& ports = codeword_ports[i_cw];
+    // Precoding configuration that the codeword is using.
+    precoding_configuration& precoding = codeword_precoding[i_cw];
 
-  pdsch_modulator::config_t modulator_config;
-  modulator_config.rnti            = pdu.rnti;
-  modulator_config.bwp             = {pdu.bwp_start_rb, pdu.bwp_start_rb + pdu.bwp_size_rb};
-  modulator_config.modulation1     = pdu.codewords[0].modulation;
-  modulator_config.modulation2     = nof_codewords > 1 ? pdu.codewords[1].modulation : modulation_scheme::BPSK;
-  modulator_config.freq_allocation = pdu.freq_alloc;
-  modulator_config.time_alloc      = {pdu.start_symbol_index, pdu.start_symbol_index + pdu.nof_symbols};
-  modulator_config.dmrs_symb_pos   = pdu.dmrs_symbol_mask;
-  modulator_config.dmrs_type       = pdu.dmrs;
-  modulator_config.nof_cdm_groups_without_data = pdu.nof_cdm_groups_without_data;
-  modulator_config.n_id                        = pdu.n_id;
-  modulator_config.scaling                     = convert_dB_to_amplitude(-pdu.ratio_pdsch_data_to_sss_dB);
-  modulator_config.reserved                    = pdu.reserved;
-  modulator_config.precoding                   = pdu.precoding;
+    pdsch_modulator::config_t modulator_config;
+    modulator_config.rnti                        = pdu.rnti;
+    modulator_config.bwp                         = {pdu.bwp_start_rb, pdu.bwp_start_rb + pdu.bwp_size_rb};
+    modulator_config.modulation1                 = pdu.codewords[i_cw].modulation;
+    modulator_config.freq_allocation             = pdu.freq_alloc;
+    modulator_config.time_alloc                  = {pdu.start_symbol_index, pdu.start_symbol_index + pdu.nof_symbols};
+    modulator_config.dmrs_symb_pos               = pdu.dmrs_symbol_mask;
+    modulator_config.dmrs_type                   = pdu.dmrs;
+    modulator_config.nof_cdm_groups_without_data = pdu.nof_cdm_groups_without_data;
+    modulator_config.n_id                        = pdu.n_id;
+    modulator_config.scaling                     = convert_dB_to_amplitude(-pdu.ratio_pdsch_data_to_sss_dB);
+    modulator_config.reserved                    = pdu.reserved;
+    modulator_config.precoding                   = precoding;
+    modulator_config.ports                       = ports;
 
-  modulator->modulate(grid, codewords, modulator_config);
+    modulator->modulate(grid, codewords[i_cw], i_cw, modulator_config);
+  }
 }

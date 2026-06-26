@@ -45,14 +45,6 @@ void pdsch_processor_flexible_impl::process(resource_grid_writer&               
 
     l1_dl_tracer << trace_event("sync_pdsch_cb_processing", process_pdsch_tp);
   } else {
-    // Calculate modulation scaling.
-    float scaling = convert_dB_to_amplitude(-config.ratio_pdsch_data_to_sss_dB);
-
-    // Apply modulation mapper scaling to the precoding matrix.
-    scaling *= modulation_mapper::get_modulation_scaling(config.codewords.front().modulation);
-    precoding = config.precoding;
-    precoding *= scaling;
-
     // Set the number of asynchronous tasks. It counts as CB processing and DM-RS generation.
     async_task_counter = 2;
 
@@ -123,85 +115,191 @@ void pdsch_processor_flexible_impl::initialize_new_transmission(
   using namespace units::literals;
 
   // Save process parameter inputs.
-  grid     = &grid_;
-  notifier = &notifier_;
-  data     = std::move(data_.front());
-  config   = pdu;
+  grid          = &grid_;
+  notifier      = &notifier_;
+  config        = pdu;
+  nof_codewords = data_.size();
 
   // Get the number of layers from the precoding configuration.
   unsigned nof_layers = config.precoding.get_nof_layers();
 
+  // Get the number of ports from the precoding configuration.
+  unsigned nof_ports = config.precoding.get_nof_ports();
+
+  // Number of layers that each codeword is mapped into.
+  std::array<unsigned, MAX_NOF_TRANSPORT_BLOCKS> nof_layers_per_cw = {0, 0};
+
+  // The layer mapping per codeword is defined in TS38.211 Table 7.3.1.3-1.
+  nof_layers_per_cw[0] = nof_layers / nof_codewords.value();
+  nof_layers_per_cw[1] = nof_layers - nof_layers_per_cw[0];
+
   // Calculate the number of resource elements used to map PDSCH on the grid. Common for all codewords.
   unsigned nof_re_pdsch = pdsch_compute_nof_data_re(config);
 
-  // Calculate transport block size.
-  units::bits tbs = units::bytes(data.get_buffer().size()).to_bits();
+  // Half the number of ports.
+  unsigned nof_half_ports = std::max(1u, nof_ports / 2);
 
-  // LDPC base graph for the codeword.
-  ldpc_base_graph_type ldpc_base_graph = config.codewords.front().ldpc_base_graph;
+  // Initialize the processor for each codeword.
+  for (unsigned i_cw = 0; i_cw != nof_codewords; ++i_cw) {
+    // Get the PDSCH processor context for this codeword.
+    pdsch_processor_cw_context& codeword_context = processor_context[i_cw];
 
-  // Calculate number of codeblocks.
-  nof_cb = compute_nof_codeblocks(tbs, ldpc_base_graph);
+    // Set the transport block data.
+    codeword_context.data = std::move(data_[i_cw]);
 
-  modulation_scheme modulation = config.codewords.front().modulation;
+    // Get the codeword LDPC base graph.
+    ldpc_base_graph_type ldpc_base_graph = config.codewords[i_cw].ldpc_base_graph;
 
-  // Calculate rate match buffer size.
-  units::bits Nref = ldpc::compute_N_ref(config.tbs_lbrm, nof_cb);
+    // Calculate transport block size.
+    units::bits tbs = units::bytes(codeword_context.data.get_buffer().size()).to_bits();
 
-  // Derive block processor configuration.
-  block_config = pdsch_block_processor::configuration{.rnti            = config.rnti,
-                                                      .modulation      = config.codewords.front().modulation,
-                                                      .rv              = config.codewords.front().rv,
-                                                      .n_id            = config.n_id,
-                                                      .scrambling_id   = config.scrambling_id,
-                                                      .ldpc_base_graph = ldpc_base_graph,
-                                                      .nof_re_pdsch    = nof_re_pdsch,
-                                                      .Nref            = Nref,
-                                                      .nof_layers      = nof_layers};
+    // Calculate number of codeblocks.
+    codeword_context.nof_cb = compute_nof_codeblocks(tbs, ldpc_base_graph);
 
-  // Initialize the segmenter.
-  segmenter_config segmenter_cfg = {.transport_block_size = units::bytes(data.get_buffer().size()),
-                                    .base_graph           = ldpc_base_graph,
-                                    .rv                   = config.codewords.front().rv,
-                                    .mod                  = modulation,
-                                    .Nref                 = Nref.value(),
-                                    .nof_layers           = nof_layers,
-                                    .nof_ch_symbols       = nof_layers * nof_re_pdsch};
-  segment_buffer                 = &segmenter->new_transmission(segmenter_cfg);
+    // Extract the modulation scheme.
+    modulation_scheme modulation = config.codewords[i_cw].modulation;
 
-  // The processing of this transmission is synchronous if the number of codeblocks is smaller than the batch size.
-  async_proc = (nof_cb > max_nof_codeblocks_per_batch);
+    // Number of layers that this codeword is mapped into.
+    unsigned nof_layers_cw      = nof_layers_per_cw[i_cw];
+    codeword_context.nof_layers = nof_layers_cw;
+
+    // Adjust the precoding matrix of each codeword with the number of layers it's mapped into.
+    if (nof_codewords > 1) {
+      // Set the precoding configuration for this codeword with the adjusted number of layers.
+      codeword_context.precoding = precoding_configuration(
+          nof_layers_cw, nof_ports, config.precoding.get_nof_prg(), config.precoding.get_prg_size());
+
+      for (unsigned i_prg = 0, i_prg_end = config.precoding.get_nof_prg(); i_prg != i_prg_end; ++i_prg) {
+        // Get the PRG precoding weights for each PRG.
+        precoding_weight_matrix prg_weights = config.precoding.get_prg_coefficients(i_prg);
+        // Layer offset at which the codeword is being mapped.
+        unsigned layer_offset = (i_cw == 0) ? 0 : nof_layers_per_cw[0];
+        // Precoding weights for each layer of the codeword.
+        precoding_weight_matrix layer_weights(nof_layers_cw, nof_ports);
+
+        // Populate the selected layer weights for each port.
+        for (unsigned i_port = 0, i_port_end = nof_ports; i_port != i_port_end; ++i_port) {
+          // Get a view of the port coefficients from the original full-size precoding matrix.
+          span<cf_t> port_weights_per_layer = prg_weights.get_port_coefficients(i_port);
+          // Get a view of the port coefficients from the destination reduced-size precoding matrix.
+          span<cf_t> layer_weights_coefficients = layer_weights.get_port_coefficients(i_port);
+          // Copy the corresponding weights.
+          ocuduvec::copy(layer_weights_coefficients, port_weights_per_layer.subspan(layer_offset, nof_layers_cw));
+        }
+
+        codeword_context.precoding.set_prg_coefficients(layer_weights, i_prg);
+      }
+    } else {
+      // Otherwise, just copy the codeword precoding configuration.
+      codeword_context.precoding = config.precoding;
+    }
+
+    // Port offset at which the codeword is being mapped.
+    unsigned port_offset = (i_cw == 0) ? 0 : (nof_half_ports);
+
+    // Resize the port list with the actual number of ports.
+    codeword_context.ports.resize(nof_half_ports);
+
+    // By construction, the first half of ports is associated to the first codeword, and the last half of ports to the
+    // second codeword.
+    for (unsigned i_port = 0; i_port != nof_half_ports; ++i_port) {
+      codeword_context.ports[i_port] = i_port + port_offset;
+    }
+
+    // Calculate modulation scaling.
+    float scaling = convert_dB_to_amplitude(-config.ratio_pdsch_data_to_sss_dB);
+
+    // Apply modulation mapper scaling to the precoding matrix.
+    scaling *= modulation_mapper::get_modulation_scaling(modulation);
+    codeword_context.precoding *= scaling;
+
+    // Set the number of asynchronous tasks that will be spawned for this codeword processing.
+    codeword_context.nof_cb_batches = divide_ceil(codeword_context.nof_cb, nof_cb_per_batch);
+
+    // If the number of codeblocks per batch is very big (e.g., UINT_MAX), the result of the division is zero - ensure
+    // at least one codeblock batch is processed.
+    if (codeword_context.nof_cb_batches == 0) {
+      codeword_context.nof_cb_batches = 1;
+    }
+
+    // Extract redundancy version.
+    unsigned rv = config.codewords[i_cw].rv;
+
+    // Calculate rate match buffer size.
+    units::bits Nref = ldpc::compute_N_ref(config.tbs_lbrm, codeword_context.nof_cb);
+
+    // Derive block processor configuration.
+    codeword_context.block_config = pdsch_block_processor::configuration{.rnti            = config.rnti,
+                                                                         .modulation      = modulation,
+                                                                         .rv              = rv,
+                                                                         .n_id            = config.n_id,
+                                                                         .scrambling_id   = config.scrambling_id,
+                                                                         .ldpc_base_graph = ldpc_base_graph,
+                                                                         .nof_re_pdsch    = nof_re_pdsch,
+                                                                         .Nref            = Nref,
+                                                                         .nof_layers      = nof_layers_cw};
+
+    // Initialize the segmenter.
+    segmenter_config segmenter_cfg = {.transport_block_size = units::bytes(codeword_context.data.get_buffer().size()),
+                                      .base_graph           = ldpc_base_graph,
+                                      .rv                   = config.codewords[i_cw].rv,
+                                      .mod                  = modulation,
+                                      .Nref                 = Nref.value(),
+                                      .nof_layers           = nof_layers_cw,
+                                      .nof_ch_symbols       = nof_layers_cw * nof_re_pdsch};
+
+    const ldpc_segmenter_buffer& segment_buffer = codeword_context.segmenter->new_transmission(segmenter_cfg);
+    codeword_context.segment_buffer             = &segment_buffer;
+  }
+
+  // The processing of this transmission is synchronous if only one codeword is transmitted and the number of codeblocks
+  // is smaller than the batch size.
+  async_proc = ((nof_codewords > 1) || (processor_context.front().nof_cb > max_nof_codeblocks_per_batch));
 
   if (async_proc) {
-    units::bits bits_per_symbol(get_bits_per_symbol(modulation));
+    for (unsigned i_cw = 0; i_cw != nof_codewords; ++i_cw) {
+      // Pick the context of the codeword processing.
+      pdsch_processor_cw_context& context = processor_context[i_cw];
 
-    // Number of segments that will have a short rate-matched length. In TS38.212 Section 5.4.2.1, these correspond to
-    // codeblocks whose length E_r is computed by rounding down - floor. For the remaining codewords, the length is
-    // rounded up.
-    unsigned nof_short_segments = segment_buffer->get_nof_short_segments();
+      // Get the LDPC segmenter buffer configured for the codeword.
+      const ldpc_segmenter_buffer* segment_buffer = context.segment_buffer;
 
-    units::bits cw_length = segment_buffer->get_cw_length();
+      // Number of segments that will have a short rate-matched length. In TS38.212 Section 5.4.2.1, these correspond to
+      // codeblocks whose length E_r is computed by rounding down - floor. For the remaining codewords, the length is
+      // rounded up.
+      unsigned nof_short_segments = segment_buffer->get_nof_short_segments();
 
-    // Calculate RE offset for each codeblock.
-    re_offset.resize(nof_cb);
-    unsigned re_count_sum = 0;
-    for (unsigned i_cb = 0; i_cb != nof_cb; ++i_cb) {
-      // Calculate RM length in RE.
-      unsigned rm_length_re = divide_ceil(nof_re_pdsch, nof_cb);
-      if (i_cb < nof_short_segments) {
-        rm_length_re = nof_re_pdsch / nof_cb;
+      // Get the codeword length in bits.
+      units::bits cw_length = segment_buffer->get_cw_length();
+
+      // Number of layers for the codeword.
+      unsigned nof_layers_cw = context.nof_layers;
+
+      // Calculate RE offset for each codeblock.
+      context.re_offset.resize(context.nof_cb);
+      unsigned re_count_sum = 0;
+      for (unsigned i_cb = 0; i_cb != context.nof_cb; ++i_cb) {
+        // Calculate RM length in RE.
+        unsigned rm_length_re = divide_ceil(nof_re_pdsch, context.nof_cb);
+        if (i_cb < nof_short_segments) {
+          rm_length_re = nof_re_pdsch / context.nof_cb;
+        }
+
+        // Set RE offset for the resource mapper.
+        context.re_offset[i_cb] = re_count_sum;
+
+        // Increment RE count.
+        re_count_sum += rm_length_re;
       }
 
-      // Set RE offset for the resource mapper.
-      re_offset[i_cb] = re_count_sum;
+      // Get the number of bits per modulated symbol in the codeword.
+      units::bits bits_per_symbol(get_bits_per_symbol(config.codewords[i_cw].modulation));
 
-      // Increment RE count.
-      re_count_sum += rm_length_re;
+      ocudu_assert(re_count_sum * nof_layers_cw * bits_per_symbol == cw_length,
+                   "RM length sum (i.e., {}) must be equal to the codeword length (i.e., {}).",
+                   units::bits(re_count_sum * nof_layers_cw * bits_per_symbol),
+                   cw_length);
     }
-    ocudu_assert(re_count_sum * nof_layers * bits_per_symbol == cw_length,
-                 "RM length sum (i.e., {}) must be equal to the codeword length (i.e., {}).",
-                 units::bits(re_count_sum * nof_layers * bits_per_symbol),
-                 cw_length);
   }
 
   // First symbol used in this transmission.
@@ -240,9 +338,19 @@ void pdsch_processor_flexible_impl::initialize_new_transmission(
 
 void pdsch_processor_flexible_impl::sync_pdsch_cb_processing()
 {
+  // Synchronous PDSCH processing is only allowed when only one codeword is transmitted.
+  ocudu_assert(nof_codewords == 1, "Synchronous processing is only allowed for one codeword.");
+
+  // Get codeword processing context and description.
+  pdsch_processor_cw_context& codeword_context = processor_context.front();
+  codeword_description        codeword         = config.codewords.front();
+
+  // Get actual codeword data.
+  shared_transport_block data = codeword_context.data;
+
   auto execute_on_exit = make_scope_exit([this]() {
     // No more code block tasks pending to execute, it is now safe to discard the TB buffer.
-    data.release();
+    processor_context.front().data.release();
 
     // Notify end of the processing.
     notifier->on_finish_processing();
@@ -259,16 +367,24 @@ void pdsch_processor_flexible_impl::sync_pdsch_cb_processing()
   float scaling = convert_dB_to_amplitude(-config.ratio_pdsch_data_to_sss_dB);
 
   // Apply scaling to the precoding matrix.
-  scaling *= modulation_mapper::get_modulation_scaling(config.codewords.front().modulation);
-  precoding = config.precoding;
-  precoding *= scaling;
+  scaling *= modulation_mapper::get_modulation_scaling(codeword.modulation);
+  codeword_context.precoding = config.precoding;
+  codeword_context.precoding *= scaling;
+
+  // Get the LDPC segmenter buffer of the codeword.
+  const ldpc_segmenter_buffer* segmenter_buffer = codeword_context.segment_buffer;
 
   // Configure the new transmission. Codeword index, start CB index and CB batch length are fixed.
-  resource_grid_mapper::symbol_buffer& grid_buffer =
-      block_processor->configure_new_transmission(data.get_buffer(), 0, block_config, *segment_buffer, 0, nof_cb);
+  resource_grid_mapper::symbol_buffer& grid_buffer = block_processor->configure_new_transmission(
+      data.get_buffer(), 0, codeword_context.block_config, *segmenter_buffer, 0, codeword_context.nof_cb);
 
   // Map PDSCH.
-  mapper->map(*grid, grid_buffer, allocation, reserved, precoding);
+  mapper->map(*grid,
+              grid_buffer,
+              allocation,
+              reserved,
+              span<uint8_t>(codeword_context.ports).first(codeword_context.nof_layers),
+              codeword_context.precoding);
 
   // Prepare PT-RS configuration and generate.
   if (config.ptrs) {
@@ -295,74 +411,92 @@ void pdsch_processor_flexible_impl::sync_pdsch_cb_processing()
 
 void pdsch_processor_flexible_impl::fork_cb_batches()
 {
-  // Codeword index is fix.
-  static constexpr unsigned i_cw = 0;
+  // Get the total number of asynchronous tasks to be spawned.
+  for (unsigned i_cw = 0; i_cw != nof_codewords; ++i_cw) {
+    // Get the codeword processing context.
+    pdsch_processor_cw_context& codeword_ctx = processor_context[i_cw];
+    // Add the codeword contribution to the total task counter.
+    cb_task_counter += codeword_ctx.nof_cb_batches;
+  }
 
-  // Homogeneous batches of CBs will be processed per thread, unless otherwise specified.
-  unsigned nof_cb_per_batch = std::max(1U, max_nof_codeblocks_per_batch);
+  // Iterate each codeword in the transmission and spawn asynchronous tasks for codeblock batch processing.
+  for (unsigned i_cw = 0; i_cw != nof_codewords; ++i_cw) {
+    // Get the codeword processing context.
+    pdsch_processor_cw_context& codeword_ctx = processor_context[i_cw];
+    // Get the number of codeblock batches that the codeword is divided into.
+    unsigned nof_cb_batches_cw = codeword_ctx.nof_cb_batches;
 
-  // Limit the number of tasks to the number of codeblock batches.
-  unsigned nof_cb_batches = divide_ceil(nof_cb, nof_cb_per_batch);
+    // Spawn a task for each codeblock batch.
+    for (unsigned i_task = 0; i_task != nof_cb_batches_cw; ++i_task) {
+      unsigned i_batch = nof_cb_batches_cw - 1 - i_task;
 
-  // Set number of codeblock batches.
-  cb_task_counter = nof_cb_batches;
+      // Create asynchronous task for the codeblock batch.
+      auto async_task = [this, i_batch, i_cw, &codeword_ctx]() noexcept OCUDU_RTSAN_NONBLOCKING {
+        // Start PDSCH codeblock batch tracing.
+        trace_point cb_batch_pdsch_tp = l1_dl_tracer.now();
 
-  // Spawn a task for each codeblock bactch.
-  for (unsigned i_task = 0; i_task != nof_cb_batches; ++i_task) {
-    // Queue batches in reverse order.
-    unsigned i_batch = nof_cb_batches - 1 - i_task;
-
-    // Create asynchronous task for the codeblock batch.
-    auto async_task = [this, nof_cb_per_batch, i_batch]() noexcept OCUDU_RTSAN_NONBLOCKING {
-      // Start PDSCH codeblock batch tracing.
-      trace_point cb_batch_pdsch_tp = l1_dl_tracer.now();
-
-      // Code to execute when returning.
-      auto exec_at_exit = make_scope_exit([this]() { // Decrement code block batch counter.
-        if (cb_task_counter.fetch_sub(1) == 1) {
-          // No more code block tasks pending to execute, it is now safe to discard the TB buffer.
-          data.release();
-          // Decrement asynchronous task counter.
-          if (async_task_counter.fetch_sub(1) == 1) {
-            // Notify end of the processing.
-            notifier->on_finish_processing();
+        // Code to execute when returning.
+        auto exec_at_exit = make_scope_exit([this, &codeword_ctx]() {
+          // Decrement code block batch counter.
+          if (cb_task_counter.fetch_sub(1) == 1) {
+            // No more code block tasks pending to execute, it is now safe to discard the TB buffer.
+            codeword_ctx.data.release();
+            // Decrement asynchronous task counter.
+            if (async_task_counter.fetch_sub(1) == 1) {
+              // Notify end of the processing.
+              notifier->on_finish_processing();
+            }
           }
-        }
-      });
+        });
 
-      // Select codeblock processor.
-      auto block_processor = block_processor_pool->get();
-      if (!block_processor) {
-        logger.error("Failed to retrieve PDSCH codeblock processor.");
-        return;
+        // Select codeblock processor.
+        auto block_processor = block_processor_pool->get();
+        if (!block_processor) {
+          logger.error("Failed to retrieve PDSCH codeblock processor.");
+          return;
+        }
+
+        // Calculate the first codeblock index within the batch.
+        unsigned first_cb_index = i_batch * nof_cb_per_batch;
+
+        // Limit batch size for the last batch.
+        unsigned next_cb_batch_length = std::min(codeword_ctx.nof_cb - first_cb_index, nof_cb_per_batch);
+
+        // Get the LDPC segmenter buffer for this codeword.
+        const ldpc_segmenter_buffer* segmenter_buffer = codeword_ctx.segment_buffer;
+
+        // Configure new transmission.
+        resource_grid_mapper::symbol_buffer& grid_buffer =
+            block_processor->configure_new_transmission(codeword_ctx.data.get_buffer(),
+                                                        i_cw,
+                                                        codeword_ctx.block_config,
+                                                        *segmenter_buffer,
+                                                        first_cb_index,
+                                                        next_cb_batch_length);
+
+        // Map PDSCH.
+        mapper->map(*grid,
+                    grid_buffer,
+                    allocation,
+                    reserved,
+                    codeword_ctx.ports,
+                    codeword_ctx.precoding,
+                    codeword_ctx.re_offset[first_cb_index]);
+
+        // Trace PDSCH.
+        l1_dl_tracer << trace_event("CB batch", cb_batch_pdsch_tp);
+      };
+
+      // Try to execute task asynchronously.
+      bool successful = false;
+      if (codeword_ctx.nof_cb_batches > 1) {
+        successful = executor.defer(async_task);
       }
 
-      // Calculate the first codeblock index within the batch.
-      unsigned first_cb_index = i_batch * nof_cb_per_batch;
-
-      // Limit batch size for the last batch.
-      unsigned next_cb_batch_length = std::min(nof_cb - first_cb_index, nof_cb_per_batch);
-
-      // Configure new transmission.
-      resource_grid_mapper::symbol_buffer& grid_buffer = block_processor->configure_new_transmission(
-          data.get_buffer(), i_cw, block_config, *segment_buffer, first_cb_index, next_cb_batch_length);
-
-      // Map PDSCH.
-      mapper->map(*grid, grid_buffer, allocation, reserved, precoding, re_offset[first_cb_index]);
-
-      // Trace PDSCH.
-      l1_dl_tracer << trace_event("CB batch", cb_batch_pdsch_tp);
-    };
-
-    // Try to execute task asynchronously.
-    bool successful = false;
-    if (nof_cb_batches > 1) {
-      successful = executor.defer(async_task);
-    }
-
-    // Execute task locally if it was not enqueued.
-    if (!successful) {
-      async_task();
+      // Execute task locally if it was not enqueued.
+      if (!successful) {
+        async_task();
+      }
     }
   }
 }

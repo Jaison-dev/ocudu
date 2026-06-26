@@ -13,20 +13,27 @@ class pdsch_modulator_spy : public pdsch_modulator
 {
 private:
   struct entry_t {
-    config_t                config;
+    std::vector<config_t>   config;
     std::vector<bit_buffer> codewords;
     resource_grid_writer*   grid;
   };
   std::vector<entry_t> entries;
 
 public:
-  void modulate(resource_grid_writer& grid, span<const bit_buffer> codewords, const config_t& config) override
+  void
+  modulate(resource_grid_writer& grid, const bit_buffer& codeword, unsigned i_codeword, const config_t& config) override
   {
-    entry_t e = {};
-    e.config  = config;
-    for (unsigned cw = 0; cw != codewords.size(); ++cw) {
-      e.codewords.emplace_back(codewords[cw]);
+    // If the codeword index is 1, get the previous entry belonging to the first codeword.
+    if (i_codeword == 1) {
+      entry_t& e = entries.back();
+      e.codewords.emplace_back(codeword);
+      e.config.emplace_back(config);
+      return;
     }
+
+    entry_t e = {};
+    e.config.emplace_back(config);
+    e.codewords.emplace_back(codeword);
     e.grid = &grid;
     entries.emplace_back(e);
   }

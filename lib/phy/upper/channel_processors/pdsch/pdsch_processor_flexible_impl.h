@@ -10,6 +10,7 @@
 #include "ocudu/phy/upper/channel_processors/pdsch/pdsch_block_processor.h"
 #include "ocudu/phy/upper/signal_processors/pdsch/dmrs_pdsch_processor.h"
 #include "ocudu/phy/upper/signal_processors/ptrs/ptrs_pdsch_generator.h"
+#include "ocudu/ran/pdsch/pdsch_constants.h"
 #include "ocudu/support/executors/task_executor.h"
 #include "ocudu/support/memory_pool/bounded_object_pool.h"
 
@@ -38,15 +39,14 @@ public:
   /// \param[in] ptrs_generator_pool_          PT-RS for PDSCH generator.
   /// \param[in] executor_                     Asynchronous task executor.
   /// \param[in] max_nof_codeblocks_per_batch_ Maximum number of codeblocks per processing batch.
-  pdsch_processor_flexible_impl(std::unique_ptr<ldpc_segmenter_tx>          segmenter_,
-                                std::unique_ptr<resource_grid_mapper>       mapper_,
+  pdsch_processor_flexible_impl(std::array<std::unique_ptr<ldpc_segmenter_tx>, MAX_NOF_TRANSPORT_BLOCKS> segmenters,
+                                std::unique_ptr<resource_grid_mapper>                                    mapper_,
                                 std::shared_ptr<pdsch_block_processor_pool> block_processor_pool_,
                                 std::shared_ptr<pdsch_dmrs_generator_pool>  dmrs_generator_pool_,
                                 std::shared_ptr<pdsch_ptrs_generator_pool>  ptrs_generator_pool_,
                                 task_executor&                              executor_,
                                 unsigned                                    max_nof_codeblocks_per_batch_) :
     logger(ocudulog::fetch_basic_logger("PHY")),
-    segmenter(std::move(segmenter_)),
     mapper(std::move(mapper_)),
     block_processor_pool(std::move(block_processor_pool_)),
     dmrs_generator_pool(std::move(dmrs_generator_pool_)),
@@ -54,7 +54,14 @@ public:
     executor(executor_),
     max_nof_codeblocks_per_batch(max_nof_codeblocks_per_batch_)
   {
-    ocudu_assert(segmenter, "Invalid LDPC segmenter pointer.");
+    for (unsigned i_cw = 0; i_cw != MAX_NOF_TRANSPORT_BLOCKS; ++i_cw) {
+      ocudu_assert(segmenters[i_cw], "Invalid LDPC segmenter pointer.");
+      processor_context[i_cw].segmenter = std::move(segmenters[i_cw]);
+    }
+
+    // Homogeneous batches of CBs will be processed per thread, unless otherwise specified.
+    nof_cb_per_batch = std::max(1U, max_nof_codeblocks_per_batch);
+
     ocudu_assert(mapper, "Invalid resource grid mapper pointer.");
     ocudu_assert(block_processor_pool, "Invalid CB processor pool pointer.");
     ocudu_assert(dmrs_generator_pool, "Invalid DM-RS pointer.");
@@ -68,6 +75,31 @@ public:
                const pdu_t&                                                    pdu) override;
 
 private:
+  /// PDSCH processor configuration parameters for each codeword.
+  struct pdsch_processor_cw_context {
+    /// Pointer to an LDPC segmenter.
+    std::unique_ptr<ldpc_segmenter_tx> segmenter;
+    /// Pointer to an LDPC segmenter output buffer interface.
+    const ldpc_segmenter_buffer* segment_buffer = nullptr;
+    /// Transport block data.
+    shared_transport_block data;
+    /// PDSCH block processor configuration.
+    pdsch_block_processor::configuration block_config;
+    /// Number of codeblocks that this codeword is divided into.
+    unsigned nof_cb;
+    /// Number of codeblock batches (asynchronous tasks) spawned for this codeword processing. Set to zero if codeword
+    /// processing is synchronous.
+    unsigned nof_cb_batches;
+    /// Codeblock resource block offset.
+    static_vector<unsigned, MAX_NOF_SEGMENTS> re_offset;
+    /// Precoding configuration scaled.
+    precoding_configuration precoding;
+    /// Port identifiers onto which the codeword is mapped in the resource grid.
+    static_vector<uint8_t, precoding_constants::MAX_NOF_PORTS> ports;
+    /// Number of layers the codeword is mapped into.
+    unsigned nof_layers;
+  };
+
   /// Configures a new transmission and saves process() parameters for future uses during an asynchronous execution.
   void initialize_new_transmission(resource_grid_writer&                                           grid,
                                    pdsch_processor_notifier&                                       notifier,
@@ -80,9 +112,11 @@ private:
   /// Creates code block processing batches and starts the asynchronous processing.
   void fork_cb_batches();
 
+  /// List of PDSCH processor context per codeword in the current transmission.
+  std::array<pdsch_processor_cw_context, MAX_NOF_TRANSPORT_BLOCKS> processor_context;
+
   ocudulog::basic_logger& logger;
-  /// Pointer to an LDPC segmenter.
-  std::unique_ptr<ldpc_segmenter_tx> segmenter;
+
   /// Resource grid mapper.
   std::unique_ptr<resource_grid_mapper> mapper;
   /// Pool of block processors.
@@ -93,29 +127,23 @@ private:
   std::shared_ptr<pdsch_ptrs_generator_pool> ptrs_generator_pool;
   /// Asynchronous task executor.
   task_executor& executor;
-  /// Pointer to an LDPC segmenter output buffer interface.
-  const ldpc_segmenter_buffer* segment_buffer;
 
-  resource_grid_writer*                grid;
-  pdsch_processor_notifier*            notifier;
-  shared_transport_block               data;
-  pdsch_processor::pdu_t               config;
-  pdsch_block_processor::configuration block_config;
+  resource_grid_writer*     grid;
+  pdsch_processor_notifier* notifier;
+  pdsch_processor::pdu_t    config;
 
-  /// Number of codeblocks of the current transmission.
-  unsigned nof_cb = 0;
   /// Maximum number of codeblocks per batch.
   unsigned max_nof_codeblocks_per_batch;
+  /// Actual number of codeblocks per batch.
+  unsigned nof_cb_per_batch;
   /// Indicates whether the current transmission is concurrent (true) or not.
   bool async_proc = false;
+  /// Indicates the number of codewords of the current transmission.
+  bounded_integer<unsigned, 1, 2> nof_codewords;
   /// PDSCH transmission allocation pattern.
   resource_grid_mapper::allocation_configuration allocation;
   /// PDSCH transmission reserved elements pattern.
   re_pattern_list reserved;
-  /// Precoding configuration scaled.
-  precoding_configuration precoding;
-  /// Codeblock resource block offset.
-  static_vector<unsigned, MAX_NOF_SEGMENTS> re_offset;
   /// Pending code block batch counter.
   std::atomic<unsigned> cb_task_counter;
   /// Pending asynchronous task counter (DM-RS and CB processing).

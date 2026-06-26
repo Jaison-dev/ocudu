@@ -110,7 +110,7 @@ void ocudu::dmrs_pdsch_processor_impl::map(resource_grid_writer& grid, const con
   unsigned nof_symbols = config.symbols_mask.size();
 
   // CDM group size in number of DM-RS ports.
-  static constexpr unsigned cdm_group_size = 2;
+  const unsigned cdm_group_size = std::max(1u, nof_dmrs_ports / 2);
 
   // Calculate number of CDM groups.
   unsigned nof_cdm_groups = divide_ceil(nof_dmrs_ports, cdm_group_size);
@@ -145,7 +145,7 @@ void ocudu::dmrs_pdsch_processor_impl::map(resource_grid_writer& grid, const con
     }
 
     ocudu_assert((i_gen_dmrs_symbols == nof_dmrs_re_slot),
-                 "The number of generated DM-RS seymbols (i.e., {}) does not match the expected (i.e., {})",
+                 "The number of generated DM-RS symbols (i.e., {}) does not match the expected (i.e., {})",
                  i_gen_dmrs_symbols,
                  nof_dmrs_re_slot);
 

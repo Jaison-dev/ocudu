@@ -199,7 +199,6 @@ void channel_precoder_avx2::apply_layer_map_and_precoding(re_buffer_writer<cbf16
 {
   unsigned nof_re     = output.get_nof_re();
   unsigned nof_layers = precoding.get_nof_layers();
-  unsigned nof_ports  = precoding.get_nof_ports();
 
   // Registers to load the precoding weights.
   simd_cf_t weights[precoding_constants::MAX_NOF_PORTS][precoding_constants::MAX_NOF_LAYERS];
@@ -207,7 +206,7 @@ void channel_precoder_avx2::apply_layer_map_and_precoding(re_buffer_writer<cbf16
   // Views to store the precoded symbols.
   span<cbf16_t> outputs[precoding_constants::MAX_NOF_PORTS];
 
-  for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+  for (unsigned i_port = 0, nof_ports = precoding.get_nof_ports(); i_port != nof_ports; ++i_port) {
     span<const cf_t> port_coeff = precoding.get_port_coefficients(i_port);
     outputs[i_port]             = output.get_slice(i_port);
     for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
@@ -225,7 +224,7 @@ void channel_precoder_avx2::apply_layer_map_and_precoding(re_buffer_writer<cbf16
       simd_cf_interleaved infp_0, infp_1, infp_2, infp_3;
       from_ci8_to_cf(infp_0, infp_1, infp_2, infp_3, in8);
 
-      for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+      for (unsigned i_port = 0, nof_ports = precoding.get_nof_ports(); i_port != nof_ports; ++i_port) {
         // Apply precoding.
         simd_cf_interleaved result0 = infp_0 * weights[i_port][0];
         simd_cf_interleaved result1 = infp_1 * weights[i_port][0];
@@ -251,7 +250,7 @@ void channel_precoder_avx2::apply_layer_map_and_precoding(re_buffer_writer<cbf16
       simd_cf_interleaved infp0_l0, infp0_l1, infp1_l0, infp1_l1;
       layer2_map_and_ci8_to_cf(infp0_l0, infp0_l1, infp1_l0, infp1_l1, in8);
 
-      for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+      for (unsigned i_port = 0, nof_ports = precoding.get_nof_ports(); i_port != nof_ports; ++i_port) {
         // Apply precoding.
         simd_cf_interleaved result0 = infp0_l0 * weights[i_port][0] + infp0_l1 * weights[i_port][1];
         simd_cf_interleaved result1 = infp1_l0 * weights[i_port][0] + infp1_l1 * weights[i_port][1];
@@ -276,7 +275,7 @@ void channel_precoder_avx2::apply_layer_map_and_precoding(re_buffer_writer<cbf16
       simd_cf_interleaved infp_0, infp_1, infp_2;
       layer3_map_and_ci8_to_cf(infp_0, infp_1, infp_2, in8);
 
-      for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+      for (unsigned i_port = 0, nof_ports = precoding.get_nof_ports(); i_port != nof_ports; ++i_port) {
         // Apply precoding.
         simd_cf_interleaved result =
             infp_0 * weights[i_port][0] + infp_1 * weights[i_port][1] + infp_2 * weights[i_port][2];
@@ -297,7 +296,7 @@ void channel_precoder_avx2::apply_layer_map_and_precoding(re_buffer_writer<cbf16
       simd_cf_interleaved infp_0, infp_1, infp_2, infp_3;
       layer4_map_and_ci8_to_cf(infp_0, infp_1, infp_2, infp_3, in8);
 
-      for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+      for (unsigned i_port = 0, nof_ports = precoding.get_nof_ports(); i_port != nof_ports; ++i_port) {
         // Apply precoding.
         simd_cf_interleaved result = infp_0 * weights[i_port][0] + infp_1 * weights[i_port][1] +
                                      infp_2 * weights[i_port][2] + infp_3 * weights[i_port][3];
@@ -310,7 +309,7 @@ void channel_precoder_avx2::apply_layer_map_and_precoding(re_buffer_writer<cbf16
 
   // Process remaining symbols.
   for (; i_re != nof_re; ++i_re) {
-    for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+    for (unsigned i_port = 0, nof_ports = precoding.get_nof_ports(); i_port != nof_ports; ++i_port) {
       span<const cf_t> port_weights = precoding.get_port_coefficients(i_port);
       span<cbf16_t>    port_re      = output.get_slice(i_port);
 

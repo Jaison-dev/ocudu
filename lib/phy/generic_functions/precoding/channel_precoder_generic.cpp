@@ -36,10 +36,9 @@ void channel_precoder_generic::apply_layer_map_and_precoding(re_buffer_writer<cb
 {
   unsigned nof_re     = output.get_nof_re();
   unsigned nof_layers = precoding.get_nof_layers();
-  unsigned nof_ports  = precoding.get_nof_ports();
 
   for (unsigned i_re = 0; i_re != nof_re; ++i_re) {
-    for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+    for (unsigned i_port = 0, nof_ports = precoding.get_nof_ports(); i_port != nof_ports; ++i_port) {
       span<const cf_t> port_weights = precoding.get_port_coefficients(i_port);
       span<cbf16_t>    port_re      = output.get_slice(i_port);
 

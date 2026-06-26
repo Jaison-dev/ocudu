@@ -65,7 +65,10 @@ public:
   }
 
   // See interface for the documentation.
-  void modulate(resource_grid_writer& grid, ocudu::span<const bit_buffer> codewords, const config_t& config) override;
+  void modulate(resource_grid_writer&            grid,
+                const bit_buffer&                codeword,
+                unsigned                         i_codeword,
+                const pdsch_modulator::config_t& config) override;
 };
 
 } // namespace ocudu

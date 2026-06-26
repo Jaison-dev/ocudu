@@ -38,6 +38,42 @@ static bool operator==(const span<const uint8_t> lhs, const span<const uint8_t> 
   return ocuduvec::equal(lhs, rhs);
 }
 
+static bool adjust_precoding_for_two_codewords(precoding_configuration& precoding)
+{
+  unsigned nof_layers = precoding.get_nof_layers();
+  unsigned nof_ports  = precoding.get_nof_ports();
+
+  // If the number of layers is less than four, only one codeword is transmitted.
+  if (nof_layers <= 4) {
+    return false;
+  }
+
+  // For two codewords, the number of ports must be at least eight to allow more than four layers.
+  if (nof_ports < 8) {
+    return false;
+  }
+
+  // Number of layers for the first codeword as per TS38.211 Table 7.3.1.3-1.
+  unsigned nof_layers_cw0 = nof_layers / 2;
+
+  // Half the number of ports.
+  unsigned nof_half_ports = nof_ports / 2;
+
+  // Check the upper-left diagonal subset of coefficients for the first codeword.
+  for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
+    for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+      bool is_upper_left  = (i_port < nof_half_ports) && (i_layer < nof_layers_cw0);
+      bool is_lower_right = (i_port >= nof_half_ports) && (i_layer >= nof_layers_cw0);
+
+      if (!is_upper_left && !is_lower_right) {
+        precoding.set_coefficient(cf_t(0.0f, 0.0f), i_layer, i_port, 0);
+      }
+    }
+  }
+
+  return true;
+}
+
 } // namespace ocudu
 
 namespace {
@@ -154,6 +190,11 @@ TEST_P(PdschProcessorFixture, UnitTest)
   pdu.ratio_pdsch_dmrs_to_sss_dB = get_power();
   pdu.ratio_pdsch_data_to_sss_dB = get_power();
 
+  if (nof_codewords > 1) {
+    bool succ = adjust_precoding_for_two_codewords(pdu.precoding);
+    ASSERT_TRUE(succ) << fmt::format("Failed to adjust precoding configuration for {}-layer transmission.", nof_layers);
+  }
+
   // Generate reserved element pattern for DM-RS.
   re_pattern dmrs_reserved_pattern = get_dmrs_pattern(
       pdu.dmrs, pdu.bwp_start_rb, pdu.bwp_size_rb, pdu.nof_cdm_groups_without_data, pdu.dmrs_symbol_mask);
@@ -232,20 +273,33 @@ TEST_P(PdschProcessorFixture, UnitTest)
     ASSERT_EQ(modulator_spy->get_nof_entries(), 1);
     const auto& entries = modulator_spy->get_entries();
     const auto& entry   = entries.front();
-    ASSERT_EQ(entry.config.rnti, pdu.rnti);
-    ASSERT_EQ(entry.config.bwp.length(), pdu.bwp_size_rb);
-    ASSERT_EQ(entry.config.bwp.start(), pdu.bwp_start_rb);
-    ASSERT_EQ(entry.config.modulation1, pdu.codewords[0].modulation);
-    if (nof_codewords > 1) {
-      ASSERT_EQ(entry.config.modulation2, pdu.codewords[1].modulation);
+    // The entry configuration vector must contain the PDSCH modulator configuration for each codeword. Since the
+    // modulator configuration is derived from the PDSCH processor PDU, all fields are shared between both codewords
+    // except for the modulation, which is codeword-specific.
+    const auto& config = entry.config.front();
+
+    ASSERT_EQ(config.rnti, pdu.rnti);
+    ASSERT_EQ(config.rnti, pdu.rnti);
+    ASSERT_EQ(config.bwp.length(), pdu.bwp_size_rb);
+    ASSERT_EQ(config.bwp.start(), pdu.bwp_start_rb);
+
+    for (unsigned i_cw = 0; i_cw != nof_codewords; ++i_cw) {
+      ASSERT_EQ(entry.config[i_cw].modulation1, pdu.codewords[i_cw].modulation);
     }
-    ASSERT_EQ(entry.config.freq_allocation, pdu.freq_alloc);
-    ASSERT_EQ(entry.config.time_alloc.start(), pdu.start_symbol_index);
-    ASSERT_EQ(entry.config.time_alloc.length(), pdu.nof_symbols);
-    ASSERT_EQ(entry.config.n_id, pdu.n_id);
-    ASSERT_NEAR(entry.config.scaling, convert_dB_to_amplitude(-pdu.ratio_pdsch_data_to_sss_dB), amplitude_max_error);
-    ASSERT_EQ(entry.config.reserved, pdu.reserved);
-    ASSERT_EQ(entry.config.precoding, pdu.precoding);
+
+    ASSERT_EQ(config.freq_allocation, pdu.freq_alloc);
+    ASSERT_EQ(config.time_alloc.start(), pdu.start_symbol_index);
+    ASSERT_EQ(config.time_alloc.length(), pdu.nof_symbols);
+    ASSERT_EQ(config.n_id, pdu.n_id);
+    ASSERT_NEAR(config.scaling, convert_dB_to_amplitude(-pdu.ratio_pdsch_data_to_sss_dB), amplitude_max_error);
+    ASSERT_EQ(config.reserved, pdu.reserved);
+
+    // For two codewords, the PDU precoding is divided into two separate precoding configurations, one for each
+    // codeword. The modulator precoding is no longer the same as the PDU precoding configuration.
+    if (nof_codewords == 1) {
+      ASSERT_EQ(config.precoding, pdu.precoding);
+    }
+
     ASSERT_EQ(entry.grid, &rg_dummy.get_writer());
     for (unsigned codeword = 0; codeword != nof_codewords; ++codeword) {
       span<const uint8_t> codeword_encoder   = encoder_spy->get_entries()[codeword].codeword;
@@ -282,7 +336,7 @@ TEST_P(PdschProcessorFixture, UnitTest)
 
 INSTANTIATE_TEST_SUITE_P(PdschProcessorUnittest,
                          PdschProcessorFixture,
-                         testing::Combine(testing::Values(1, 2),
+                         testing::Combine(testing::Values(1, 2, 3, 4, 8),
                                           testing::Values(cyclic_prefix::NORMAL, cyclic_prefix::EXTENDED),
                                           testing::Values(dmrs_config_type::type1)));
 

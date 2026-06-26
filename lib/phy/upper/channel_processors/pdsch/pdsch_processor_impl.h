@@ -13,6 +13,8 @@
 
 namespace ocudu {
 
+using pdsch_processor_port_list = static_vector<uint8_t, precoding_constants::MAX_NOF_PORTS>;
+
 /// Implements a generic PDSCH processor.
 class pdsch_processor_impl : public pdsch_processor
 {
@@ -52,7 +54,11 @@ private:
   /// \param[out] grid          Resource grid writer interface.
   /// \param[in] temp_codewords Provides the encoded codewords.
   /// \param[in] pdu            Provides the PDSCH processor PDU.
-  void modulate(resource_grid_writer& grid, span<const bit_buffer> temp_codewords, const pdu_t& pdu);
+  void modulate(resource_grid_writer&                                                      grid,
+                span<const bit_buffer>                                                     temp_codewords,
+                const pdu_t&                                                               pdu,
+                static_vector<precoding_configuration, pdsch_constants::MAX_NOF_CODEWORDS> codeword_precoding,
+                static_vector<pdsch_processor_port_list, MAX_NOF_TRANSPORT_BLOCKS>         codeword_ports);
 
   std::unique_ptr<pdsch_encoder>                                  encoder;
   std::unique_ptr<pdsch_modulator>                                modulator;

@@ -36,7 +36,7 @@ static void check_inputs_tx(const segmenter_config& cfg)
 }
 
 // For the Tx-chain segmenter without using an intermediate buffer.
-ldpc_segmenter_buffer& ldpc_segmenter_tx_impl::new_transmission(const segmenter_config& cfg)
+const ldpc_segmenter_buffer& ldpc_segmenter_tx_impl::new_transmission(const segmenter_config& cfg)
 {
   check_inputs_tx(cfg);
 
@@ -117,7 +117,6 @@ ldpc_segmenter_buffer& ldpc_segmenter_tx_impl::new_transmission(const segmenter_
                "Codeblock offset ({}) must be equal to the codeword size ({}).",
                cw_offset,
                params.cw_length.value());
-
   return *this;
 }
 

@@ -37,8 +37,6 @@ public:
     crb_interval bwp;
     /// Modulation of codeword 1 (q = 0).
     modulation_scheme modulation1;
-    /// Modulation of codeword 2 ( q = 1).
-    modulation_scheme modulation2;
     /// Frequency domain allocation.
     rb_allocation freq_allocation;
     /// \brief Time-domain allocation within a slot.
@@ -62,6 +60,8 @@ public:
     re_pattern_list reserved;
     /// Precoding information for the PDSCH transmission.
     precoding_configuration precoding;
+    /// Resource grid port list where the codeword is being mapped to.
+    span<uint8_t> ports;
   };
 
   /// Default destructor.
@@ -70,12 +70,14 @@ public:
   /// \brief Modulates a PDSCH codeword according to TS38.211 Section 7.3.1 Physical downlink shared channel.
   ///
   /// \param[out] grid     Resource grid writer interface.
-  /// \param[in] codewords The encoded codewords to modulate.
+  /// \param[in] codeword The encoded codeword to modulate.
+  /// \param[in] i_codeword The codeword index (0, 1).
   /// \param[in] config    Configuration parameters required for PDSCH modulation.
   /// \note The number of codewords shall be consistent with the number of layers.
   /// \note The codeword length shall be consistent with the resource mapping, considering the reserved resource
   /// elements.
-  virtual void modulate(resource_grid_writer& grid, span<const bit_buffer> codewords, const config_t& config) = 0;
+  virtual void
+  modulate(resource_grid_writer& grid, const bit_buffer& codeword, unsigned i_codeword, const config_t& config) = 0;
 };
 
 } // namespace ocudu

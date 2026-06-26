@@ -69,24 +69,23 @@ void pdsch_modulator_impl::map(resource_grid_writer& grid,
       .bwp = config.bwp, .freq_alloc = config.freq_allocation, .time_alloc = config.time_alloc};
 
   // Map into the resource grid.
-  mapper->map(grid, buffer_adapter, allocation, reserved, precoding2);
+  mapper->map(grid, buffer_adapter, allocation, reserved, config.ports, precoding2);
 }
 
 void pdsch_modulator_impl::modulate(resource_grid_writer&            grid,
-                                    span<const bit_buffer>           codewords,
+                                    const bit_buffer&                codeword,
+                                    unsigned                         i_codeword,
                                     const pdsch_modulator::config_t& config)
 {
-  ocudu_assert(codewords.size() == 1, "Only one PDSCH codeword is currently supported");
-
   modulation_scheme mod = config.modulation1;
   unsigned          Qm  = get_bits_per_symbol(mod);
 
   // Calculate number of REs.
-  unsigned nof_bits = codewords[0].size();
+  unsigned nof_bits = codeword.size();
   unsigned nof_re   = nof_bits / Qm;
 
   // Scramble.
-  const bit_buffer& b_hat = scramble(codewords[0], 0, config);
+  const bit_buffer& b_hat = scramble(codeword, i_codeword, config);
 
   // View over the PDSCH symbols buffer. For a single layer, skip layer mapping and use the final destination RE buffer.
   span<ci8_t> pdsch_symbols = span<ci8_t>(temp_pdsch_symbols).first(nof_re);
