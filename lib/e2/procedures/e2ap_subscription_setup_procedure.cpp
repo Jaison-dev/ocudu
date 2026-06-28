@@ -25,45 +25,30 @@ e2ap_subscription_setup_procedure::e2ap_subscription_setup_procedure(const asn1:
 void e2ap_subscription_setup_procedure::operator()(coro_context<async_task<void>>& ctx)
 {
   CORO_BEGIN(ctx);
-  
-  // Wrap in a scope block to protect local variable lifetimes from coroutine jumps
+
+  // Wrap in a scope block to protect local variable lifetimes from coroutine jumps.
   {
     logger.debug("\"{}\" initialized", name());
     logger.info("E2AP: Received subscription request");
 
-    // FIX 1: Prevent duplicate subscription requests
-    bool is_duplicate = event_manager.sub_del_reqs.count(
-        {request->ric_request_id.ric_requestor_id, request->ric_request_id.ric_instance_id}) > 0;
-
-    if (is_duplicate) {
-      logger.error("E2AP: Duplicate Subscription Request (Requestor: {}, Instance: {}). Rejecting to prevent state corruption.",
-                   request->ric_request_id.ric_requestor_id, request->ric_request_id.ric_instance_id);
-      
-      e2_subscribe_reponse_message failure;
-      failure.success = false;
-      failure.request_id = request->ric_request_id;
-      failure.ran_function_id = request->ran_function_id;
-      send_e2_subscription_setup_failure(failure);
-      
-      // Removed the early CORO_RETURN(). Control will now drop to the end safely.
-      
-    } else {
-      // Normal processing for non-duplicate requests
-      e2_subscribe_reponse_message response;
-      response = subscription_mngr.handle_subscription_setup(request);
-      
-      if (response.success) {
-        event_manager.add_sub_del_req(request->ric_request_id, timers);
-        subscription_mngr.start_subscription(response.request_id, request->ran_function_id, event_manager, ric_notif);
+    // Duplicate subscription requests are detected and rejected by the subscription manager, which owns the
+    // subscriptions map (the single source of truth for active subscriptions).
+    e2_subscribe_reponse_message response = subscription_mngr.handle_subscription_setup(request);
+    if (response.success) {
+      if (subscription_mngr.start_subscription(
+              response.request_id, request->ran_function_id, event_manager, ric_notif, timers)) {
         send_e2_subscription_setup_response(response);
       } else {
+        response.success = false;
         send_e2_subscription_setup_failure(response);
       }
+    } else {
+      send_e2_subscription_setup_failure(response);
     }
-  } // All local variables (is_duplicate, response, failure) safely destroyed here
+  } // Local variables safely destroyed here.
 
   logger.debug("\"{}\" finalized", name());
-  CORO_RETURN(); // Single, safe exit point for the macro
+  CORO_RETURN(); // Single, safe exit point for the macro.
 }
 
 void e2ap_subscription_setup_procedure::send_e2_subscription_setup_response(

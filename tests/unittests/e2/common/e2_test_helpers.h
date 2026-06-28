@@ -608,11 +608,13 @@ public:
     return outcome;
   }
 
-  void start_subscription(const asn1::e2ap::ric_request_id_s& ric_request_id,
+  bool start_subscription(const asn1::e2ap::ric_request_id_s& ric_request_id,
                           uint16_t                            ran_func_id,
                           e2_event_manager&                   ev_mng,
-                          e2_message_notifier&                tx_pdu_notifier) override
+                          e2_message_notifier&                tx_pdu_notifier,
+                          timer_factory                       timers) override
   {
+    return true;
   }
 
   void stop_subscription(const asn1::e2ap::ric_request_id_s&         ric_request_id,

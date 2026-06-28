@@ -57,6 +57,7 @@ bool e2sm_kpm_impl::process_action_def_meas_info_list(const meas_info_list_l&   
                                                       const e2sm_kpm_metric_level_enum& level,
                                                       const bool&                       cell_scope)
 {
+  // Process meas_info_list, if at least one metric is not supported do not admit action.
   std::map<std::string, e2sm_kpm_label_enum> admitted_value_type_labels;
 
   for (uint32_t i = 0; i < meas_info_list.size(); i++) {

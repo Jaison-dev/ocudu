@@ -4,7 +4,6 @@
 
 #include <gtest/gtest.h>
 
-#define private public
 #include "lib/e2/common/e2_impl.h"
 #include "common/e2ap_asn1_packer.h"
 #include "tests/unittests/e2/common/e2_test_helpers.h"
@@ -29,12 +28,16 @@ TEST_F(e2_test_subscriber, when_start_subscription_called_twice_on_active_ric_re
     tick();
   }
 
-  auto*                         e2_impl_ptr = static_cast<e2_impl*>(e2.get());
-  const ric_sub_resp_s&         sub_resp    = e2_client->last_tx_e2_pdu.pdu.successful_outcome().value.ric_sub_resp();
+  const ric_sub_resp_s&              sub_resp = e2_client->last_tx_e2_pdu.pdu.successful_outcome().value.ric_sub_resp();
   const asn1::e2ap::ric_request_id_s request_id  = sub_resp->ric_request_id;
-  const uint16_t                ran_func_id = sub_resp->ran_function_id;
+  const uint16_t                     ran_func_id = sub_resp->ran_function_id;
 
-  e2_subscription_mngr->start_subscription(request_id, ran_func_id, *e2_impl_ptr->events, *e2_impl_ptr->tx_pdu_notifier);
+  // A second start_subscription() for an already-active RIC request ID must be rejected. The event manager and notifier
+  // passed here are never used, since the call is rejected before they are accessed.
+  e2_event_manager      duplicate_ev_mng(factory);
+  dummy_e2_pdu_notifier duplicate_notifier(nullptr);
+  ASSERT_FALSE(
+      e2_subscription_mngr->start_subscription(request_id, ran_func_id, duplicate_ev_mng, duplicate_notifier, factory));
 
   for (int i = 0; i < 5; ++i) {
     tick();

@@ -45,10 +45,20 @@ e2_subscription_manager_impl::handle_subscription_setup(const asn1::e2ap::ric_su
     outcome.request_id.ric_requestor_id          = subscription.subscription_info.request_id.ric_requestor_id;
     outcome.request_id.ric_instance_id           = subscription.subscription_info.request_id.ric_instance_id;
     outcome.ran_function_id                      = subscription.subscription_info.ran_function_id;
-    subscriptions.insert(std::pair<e2_subscription_key_t, e2_subscription_t>(
+    auto insert_result = subscriptions.insert(std::pair<e2_subscription_key_t, e2_subscription_t>(
         std::make_tuple(subscription.subscription_info.request_id.ric_requestor_id,
                         subscription.subscription_info.request_id.ric_instance_id),
         std::move(subscription)));
+    if (not insert_result.second) {
+      // A subscription with this RIC request ID already exists. The subscriptions map is the source of truth for
+      // duplicate detection, so reject the request instead of corrupting the running subscription state.
+      logger.error("Duplicate RIC Subscription Request (Requestor: {}, Instance: {})",
+                   outcome.request_id.ric_requestor_id,
+                   outcome.request_id.ric_instance_id);
+      outcome.success = false;
+      outcome.cause.set_misc();
+      return outcome;
+    }
     get_subscription_result(msg->ran_function_id,
                             outcome,
                             subscriptions[{outcome.request_id.ric_requestor_id, outcome.request_id.ric_instance_id}],
@@ -85,17 +95,18 @@ e2_subscription_manager_impl::handle_subscription_delete(const asn1::e2ap::ric_s
   return outcome;
 }
 
-void e2_subscription_manager_impl::start_subscription(const asn1::e2ap::ric_request_id_s& ric_request_id,
+bool e2_subscription_manager_impl::start_subscription(const asn1::e2ap::ric_request_id_s& ric_request_id,
                                                       uint16_t                            ran_func_id,
                                                       e2_event_manager&                   ev_mng,
-                                                      e2_message_notifier&                tx_pdu_notifier)
+                                                      e2_message_notifier&                tx_pdu_notifier,
+                                                      timer_factory                       timers)
 {
   auto& subscription = subscriptions[{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id}];
   if (not subscription.indication_task.empty() and not subscription.indication_task.ready()) {
     logger.error("Indication procedure already active for Requestor ID: {}, Instance ID: {}",
                  ric_request_id.ric_requestor_id,
                  ric_request_id.ric_instance_id);
-    return;
+    return false;
   }
 
   e2sm_interface* e2sm = e2sm_mngr.get_e2sm_interface(ran_func_id);
@@ -105,22 +116,23 @@ void e2_subscription_manager_impl::start_subscription(const asn1::e2ap::ric_requ
       action.report_service = e2sm->get_e2sm_report_service(action_def);
       if (action.report_service == nullptr) {
         logger.error("Failed to get E2SM report service for RAN function ID {}", ran_func_id);
-        return;
+        return false;
       }
     }
   }
 
+  // Register the subscription delete event source before launching the indication procedure, which subscribes to it.
+  ev_mng.add_sub_del_req(ric_request_id, timers);
   subscriptions[{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id}].indication_task =
-      launch_async<e2ap_indication_procedure>(
-          tx_pdu_notifier, ev_mng, subscription.subscription_info, logger);
+      launch_async<e2ap_indication_procedure>(tx_pdu_notifier, ev_mng, subscription.subscription_info, logger);
+  return true;
 }
 
 void e2_subscription_manager_impl::stop_subscription(const asn1::e2ap::ric_request_id_s&         ric_request_id,
                                                      e2_event_manager&                           ev_mng,
                                                      const asn1::e2ap::ric_sub_delete_request_s& msg)
 {
-  using key_type = decltype(subscriptions)::key_type;
-  key_type key{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id};
+  e2_subscription_key_t key{ric_request_id.ric_requestor_id, ric_request_id.ric_instance_id};
 
   if (subscriptions.count(key)) {
     auto it = ev_mng.sub_del_reqs.find(key);

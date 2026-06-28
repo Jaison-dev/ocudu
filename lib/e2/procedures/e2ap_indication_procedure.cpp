@@ -9,6 +9,21 @@
 using namespace ocudu;
 using namespace asn1::e2ap;
 
+namespace {
+
+// The E2SM report period is carried as an unsigned integer of milliseconds (INTEGER (1..4294967295) in the E2SM-KPM
+// event trigger definition). The specs do not define an upper bound near one hour; the values below are
+// implementation-defined safety limits to keep the indication timer within a sane range and avoid a CPU lockup on a
+// zero/negative period.
+
+// Period applied when a subscription requests a non-positive (invalid) report period.
+constexpr std::chrono::milliseconds default_report_period{1000};
+
+// Upper bound applied to the requested report period.
+constexpr std::chrono::milliseconds max_report_period = std::chrono::hours(1);
+
+} // namespace
+
 e2ap_indication_procedure::e2ap_indication_procedure(e2_message_notifier&    notif_,
                                                      e2_event_manager&       ev_mng_,
                                                      e2_subscription_info_t& subscription_info_,
@@ -30,16 +45,18 @@ void e2ap_indication_procedure::operator()(coro_context<eager_async_task<void>>&
     }
 
     {
-      auto raw_period = std::chrono::milliseconds(subscription.report_period);
+      auto                      raw_period = std::chrono::milliseconds(subscription.report_period);
       std::chrono::milliseconds safe_report_period;
       if (raw_period.count() <= 0) {
-        logger.warning("E2AP: Invalid report period ({}ms). Defaulting to 1000ms to prevent CPU lockup.", 
-                       raw_period.count());
-        safe_report_period = std::chrono::milliseconds(1000);
-      } else if (raw_period > std::chrono::hours(1)) {
-        logger.warning("E2AP: Report period ({}ms) exceeds maximum safe duration. Clamping to 1 hour.", 
-                       raw_period.count());
-        safe_report_period = std::chrono::hours(1);
+        logger.warning("E2AP: Invalid report period ({}ms). Defaulting to {}ms to prevent CPU lockup.",
+                       raw_period.count(),
+                       default_report_period.count());
+        safe_report_period = default_report_period;
+      } else if (raw_period > max_report_period) {
+        logger.warning("E2AP: Report period ({}ms) exceeds maximum safe duration. Clamping to {}ms.",
+                       raw_period.count(),
+                       max_report_period.count());
+        safe_report_period = max_report_period;
       } else {
         safe_report_period = raw_period;
       }
