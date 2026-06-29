@@ -1221,3 +1221,78 @@ TEST_F(cg_harq_reservation_test, when_no_harq_id_specified_then_reserved_ids_are
     ASSERT_EQ(h_ul->id(), to_harq_id(id));
   }
 }
+
+// Tests for CG (Configured Grant) HARQ-ID reservation.
+// After reconfigure(nof_harqs, nof_harqs, {}, {}, nof_cg_reserved):
+//   - HARQ IDs [0, nof_cg_reserved)  are reserved for CG use (requested by harq_id argument).
+//   - HARQ IDs [nof_cg_reserved, nof_harqs) are available for regular UL scheduling (harq_id = nullopt).
+
+class cg_harq_reservation_test : public base_harq_manager_test, public ::testing::Test
+{
+protected:
+  cg_harq_reservation_test() : base_harq_manager_test(1)
+  {
+    harq_ent.reconfigure(nof_harqs, nof_harqs, {}, {}, nof_cg_reserved);
+    // NOTE: in CG, there is no concept of "k2"; in the following, k2 is used to reuse the base class test code.
+    pusch_slot = current_slot + k2;
+  }
+
+  const du_ue_index_t ue_index  = to_du_ue_index(0);
+  const rnti_t        rnti      = to_rnti(0x4601);
+  const unsigned      nof_harqs = 8;
+  // IDs 0-3 reserved for CG; IDs 4-7 for regular scheduling.
+  const unsigned        nof_cg_reserved = 4;
+  const unsigned        k2              = 6;
+  const unsigned        max_retxs       = 4;
+  slot_point            pusch_slot;
+  unique_ue_harq_entity harq_ent = cell_harqs.add_ue(ue_index, rnti, nof_harqs, nof_harqs);
+};
+
+TEST_F(cg_harq_reservation_test, when_cg_harq_id_requested_then_returns_process_with_exact_id)
+{
+  // Request a specific HARQ-ID from the CG-reserved range [0, nof_cg_reserved).
+  constexpr harq_id_t requested_id = to_harq_id(2);
+  auto                h_ul         = harq_ent.alloc_ul_harq(pusch_slot, max_retxs, requested_id);
+
+  ASSERT_TRUE(h_ul.has_value());
+  ASSERT_EQ(h_ul->id(), requested_id);
+}
+
+TEST_F(cg_harq_reservation_test, when_cg_harq_id_outside_reserved_range_then_alloc_fails)
+{
+  // Request a HARQ-ID that falls in the non-reserved range (>= nof_cg_reserved). This should be rejected.
+  const harq_id_t non_reserved_id = to_harq_id(nof_cg_reserved);
+  const auto      h_ul            = harq_ent.alloc_ul_harq(pusch_slot, max_retxs, non_reserved_id);
+
+  ASSERT_FALSE(h_ul.has_value());
+}
+
+TEST_F(cg_harq_reservation_test, when_no_harq_id_specified_then_returns_non_reserved_id)
+{
+  // Without a specific HARQ-ID, allocation must pick from the non-reserved range.
+  auto h_ul = harq_ent.alloc_ul_harq(pusch_slot, max_retxs);
+
+  ASSERT_TRUE(h_ul.has_value());
+  ASSERT_GE(h_ul->id(), to_harq_id(nof_cg_reserved));
+}
+
+TEST_F(cg_harq_reservation_test, when_no_harq_id_specified_then_reserved_ids_are_never_allocated)
+{
+  // Drain all non-reserved HARQ slots via regular scheduling.
+  const unsigned nof_non_reserved = nof_harqs - nof_cg_reserved;
+  for (unsigned i = 0; i != nof_non_reserved; ++i) {
+    auto h_ul = harq_ent.alloc_ul_harq(pusch_slot, max_retxs);
+    ASSERT_TRUE(h_ul.has_value());
+    ASSERT_GE(h_ul->id(), to_harq_id(nof_cg_reserved));
+  }
+
+  // Non-reserved pool is exhausted; further allocations without a specific ID must fail.
+  ASSERT_FALSE(harq_ent.alloc_ul_harq(pusch_slot, max_retxs).has_value());
+
+  // Reserved IDs are still free and can be allocated individually.
+  for (unsigned id = 0; id != nof_cg_reserved; ++id) {
+    auto h_ul = harq_ent.alloc_ul_harq(pusch_slot, max_retxs, to_harq_id(id));
+    ASSERT_TRUE(h_ul.has_value());
+    ASSERT_EQ(h_ul->id(), to_harq_id(id));
+  }
+}

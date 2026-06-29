@@ -19,8 +19,6 @@ struct pucch_resource;
 /// \param[in] ded_pucch_resources Span of dedicated PUCCH resources configured for the cell.
 /// \return A CRB bitmap of size \c ul_bwp_crbs.length() with bits set for every CRB used by PUCCH.
 crb_bitmap
-compute_pucch_crbs(crb_interval               ul_bwp_crbs,
-                              unsigned                   pucch_res_common,
-                              span<const pucch_resource> ded_pucch_resources);
+compute_pucch_crbs(crb_interval ul_bwp_crbs, unsigned pucch_res_common, span<const pucch_resource> ded_pucch_resources);
 
 } // namespace ocudu

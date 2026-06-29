@@ -24,6 +24,7 @@ ue_cell_scheduler* ue_scheduler_impl::do_add_cell(const ue_cell_scheduler_creati
                                                        cell.uci_sched,
                                                        cell.slice_sched,
                                                        cell.srs_sched,
+                                                       cell.cg_sched,
                                                        cell.uci_selector,
                                                        *params.cell_metrics,
                                                        *params.ev_logger});
@@ -139,6 +140,9 @@ void ue_scheduler_impl::run_slot_impl(slot_point sl_tx)
     // Schedule periodic SRS before any UE grants.
     group_cell.srs_sched.run_slot(*group_cell.cell_res_alloc);
 
+    // Schedule configured grant PUSCH opportunities.
+    group_cell.cg_sched.run_slot(*group_cell.cell_res_alloc);
+
     // Run cell-specific SRB0 scheduler.
     group_cell.fallback_sched.run_slot(*group_cell.cell_res_alloc);
 
@@ -162,6 +166,7 @@ void ue_scheduler_impl::run_slot_impl(slot_point sl_tx)
 
     // Update the UCI indication handler after the slot scheduling.
     group_cell.uci_selector.handle_result(sl_tx, (*group_cell.cell_res_alloc)[0].result);
+
 
     ocudu_sanity_check(puxch_grant_sanitizer(*group_cell.cell_res_alloc, logger),
                        "PUCCH and PUSCH found for the same UE in the same slot");
@@ -191,6 +196,7 @@ ue_scheduler_impl::cell_context::cell_context(ue_scheduler_impl&                
                     *params.cell_metrics,
                     ocudulog::fetch_basic_logger("SCHED")),
   srs_sched(params.cell_res_alloc->cfg, parent.ue_db),
+  cg_sched(params.cell_res_alloc->cfg, *params.uci_alloc, parent.ue_db),
   trig_ul_sched(parent.ue_db, params.cell_res_alloc->cfg.cell_index),
   uci_selector(*this)
 {
