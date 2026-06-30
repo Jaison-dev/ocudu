@@ -22,10 +22,11 @@ install_dpdk_dependencies_debian_ubuntu() {
         libatomic1 iproute2
     )
     local -a run_pkgs=(
-        python3-pip libnuma-dev pciutils libfdt-dev libatomic1 iproute2
+        libnuma1 pciutils libfdt1 libatomic1 iproute2
+        rdma-core ibverbs-providers
     )
     local -a pip_build_pkgs=(meson pyelftools)
-    local -a pip_run_pkgs=(pyelftools)
+    local -a pip_run_pkgs=()
 
     case "$mode" in
         all)

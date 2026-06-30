@@ -40,6 +40,7 @@ install_docker_dependencies_debian_ubuntu() {
     esac
 
     local -a extra_pkgs=()
+    local -a install_pkgs=()
     if [[ "$mode" == "run" ]]; then
         apt-get update
         if apt-cache policy ntpdate | awk '$1 == "Candidate:" && $2 != "(none)" { found = 1 } END { exit !found }'; then
@@ -47,8 +48,12 @@ install_docker_dependencies_debian_ubuntu() {
         else
             extra_pkgs+=(ntpsec-ntpdate)
         fi
+        install_pkgs=("${pkgs[@]}" "${extra_pkgs[@]}")
+        mapfile -t install_pkgs < <(_trim_ubuntu_runtime_packages "${install_pkgs[@]}")
+    else
+        install_pkgs=("${pkgs[@]}")
     fi
-    install_ubuntu_pkgs "${pkgs[@]}" "${extra_pkgs[@]}"
+    install_ubuntu_pkgs "${install_pkgs[@]}"
 }
 
 install_docker_dependencies_arch() {
