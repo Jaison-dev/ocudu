@@ -101,27 +101,20 @@ private:
   /// \brief Defines a PUCCH grant (and its relevant information) currently allocated to a given UE.
   /// It is used internally to keep track of the UEs' allocations of the PUCCH grants with dedicated resources.
   struct pucch_grant {
-    pucch_grant_type type;
-    pucch_format     format = pucch_format::NOF_FORMATS;
+    pucch_grant_type      type;
+    const pucch_resource* res = nullptr;
     // Only relevant for HARQ-ACK resources.
-    harq_res_id       harq_id;
-    pucch_uci_bits    bits;
-    ofdm_symbol_range symbols = {NOF_OFDM_SYM_PER_SLOT_NORMAL_CP + 1, NOF_OFDM_SYM_PER_SLOT_NORMAL_CP + 1};
-    // NOTE: The pointer to the PUCCH resource configuration can only be used within the same slot; this is to prevent
-    // the possibility that the re-configurations can null the pointer before an allocation and the next.
-    const pucch_resource* pucch_res_cfg = nullptr;
-
-    // Set format and symbols given the configuration.
-    void set_res_config(const pucch_resource& res_cfg);
+    harq_res_id    harq_id;
+    pucch_uci_bits bits;
   };
 
   /// \brief List of possible PUCCH grants that allocated to a UE, at a given slot.
   class pucch_grant_list
   {
   public:
-    std::optional<pucch_grant> harq_resource;
-    std::optional<pucch_grant> sr_resource;
-    std::optional<pucch_grant> csi_resource;
+    std::optional<pucch_grant> harq_ack;
+    std::optional<pucch_grant> sr;
+    std::optional<pucch_grant> csi;
 
     [[nodiscard]] pucch_uci_bits get_uci_bits() const;
     [[nodiscard]] bool           is_empty() const;
@@ -161,7 +154,8 @@ private:
 
   // Allocates the PUCCH (common) resource for HARQ-(N)-ACK.
   std::optional<pucch_common_params> alloc_pucch_common_res_harq(cell_slot_resource_allocator&  pucch_slot_alloc,
-                                                                 const dci_context_information& dci_info);
+                                                                 const dci_context_information& dci_info,
+                                                                 rnti_t                         rnti);
 
   void compute_pucch_common_params_and_alloc(cell_slot_resource_allocator& pucch_alloc,
                                              rnti_t                        rnti,
@@ -174,28 +168,7 @@ private:
                                          const dci_context_information& dci_info,
                                          const alloc_context&           alloc_ctx);
 
-  // Helper that allocates a NEW PUCCH HARQ grant (Format 0 or 1).
-  std::optional<unsigned> allocate_harq_grant(cell_slot_resource_allocator& pucch_slot_alloc,
-                                              const ue_cell_configuration&  ue_cell_cfg,
-                                              const alloc_context&          alloc_ctx);
-
-  // Helper that allocates a new PUCCH HARQ grant (Format 2/3/4) for CSI.
-  void allocate_csi_grant(cell_slot_resource_allocator& pucch_slot_alloc,
-                          const ue_cell_configuration&  ue_cell_cfg,
-                          unsigned                      csi_part1_bits,
-                          const alloc_context&          alloc_ctx);
-
-  // Update the grants data for the case in which multiplexing is not needed.
-  std::optional<unsigned> allocate_without_multiplexing(cell_slot_resource_allocator& pucch_slot_alloc,
-                                                        const pucch_uci_bits&         new_bits,
-                                                        ue_grants&                    current_grants,
-                                                        const ue_cell_configuration&  ue_cell_cfg,
-                                                        const alloc_context&          alloc_ctx);
-
   // Implements the main steps of the multiplexing procedure as defined in TS 38.213, Section 9.2.5.
-  // Note: If \c common_grants is set, it means that the function is called while allocating common and dedicated
-  // resources together. In this case, the allocation will fail if the multiplexed resources collide with it or with any
-  // other UL grant.
   std::optional<unsigned> multiplex_and_allocate_pucch(cell_slot_resource_allocator& pucch_slot_alloc,
                                                        const pucch_uci_bits&         new_bits,
                                                        ue_grants&                    current_grants,
