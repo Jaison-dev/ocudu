@@ -17,6 +17,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include <iostream>
+#include "ocudu/support/memory_pool/huge_page_allocator.h"
+
 namespace ocudu {
 
 /**
@@ -107,6 +110,7 @@ class fixed_size_memory_block_pool
       }
       report_fatal_error_if_not(central_mem_cache.enqueue(batch), "Failed to push batch to central cache");
     }
+    std::cout << "[MEMPOOL-HP]" << ' ' << "Called fixed_size_memory_block_pool C-tor" << std::endl;
   }
 
 public:
@@ -134,6 +138,7 @@ public:
       }
       report_fatal_error_if_not(not central_mem_cache.try_dequeue(list), "more batches than when initialized");
     }
+    std::cout << "[MEMPOOL-HP]" << ' ' << "Called fixed_size_memory_block_pool D-tor" << std::endl;
   }
 
   /// \brief Get instance of a memory pool singleton.
@@ -362,7 +367,11 @@ private:
   const size_t nof_blocks;
   const size_t max_local_batches;
 
+#ifndef ENABLE_HUGE_PAGE_BACKING
+  std::vector<uint8_t, huge_page_allocator<uint8_t>> allocated_memory;
+#else
   std::vector<uint8_t> allocated_memory;
+#endif
 
   moodycamel::ConcurrentQueue<free_memory_block_list> central_mem_cache;
 

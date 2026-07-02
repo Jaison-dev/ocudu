@@ -1,0 +1,90 @@
+------------------------------------------------------------------------------------------
+DONE
+------------------------------------------------------------------------------------------
+* Tested with 1GB huge page (3 reserved) - gNB logs, ping and iperf3 - all fine
+  Log (from gNB):
+    Alloc: 2147483648 bytes at 0x75b700000000
+    [MEMPOOL-HP] Called fixed_size_memory_block_pool C-tor
+    ...
+    [MEMPOOL-HP] Called fixed_size_memory_block_pool D-tor
+    Dealloc: 2147483648 bytes at 0x75b700000000
+
+  cat /proc/meminfo:
+    HugePages_Total:       3
+    HugePages_Free:        1
+
+  Upon Ctrl + C HugePages_Free return to 3.
+
+  Result from iperf3:
+    [ ID] Interval           Transfer     Bitrate         Retr
+    [  5]   0.00-10.00  sec  8.25 MBytes  6.92 Mbits/sec   39             sender
+    [  5]   0.00-10.48  sec  7.38 MBytes  5.90 Mbits/sec                  receiver
+
+* Tested with 2MB huge page (0 reserved)
+  Log (from gNB):
+    OCUDU ERROR: Failed to map to huge page(s)
+    ... <gNB exits> ...
+
+* Tested with 2MB huge page (2048 reserved)
+  Log (from gNB):
+    Alloc: 2147483648 bytes at 0x7d4b30000000
+    [MEMPOOL-HP] Called fixed_size_memory_block_pool C-tor
+    ...
+    [MEMPOOL-HP] Called fixed_size_memory_block_pool D-tor
+    Dealloc: 2147483648 bytes at 0x7d4b30000000
+
+  cat /proc/meminfo:
+    HugePages_Total:    2048
+    HugePages_Free:     1024
+
+  Upon Ctrl + C HugePages_Free return to 2048.
+
+  Result from iperf3:
+    [ ID] Interval           Transfer     Bitrate         Retr
+    [  5]   0.00-10.00  sec  8.62 MBytes  7.23 Mbits/sec   37             sender
+    [  5]   0.00-10.44  sec  7.38 MBytes  5.93 Mbits/sec                  receiver
+
+------------------------------------------------------------------------------------------
+TODO
+------------------------------------------------------------------------------------------
+* Unit tests
+* YAML configuration for the huge page size (Default 2MB)
+* Remove the std:cout logs and report method from the allocator
+* ifndef --> ifdef; macro for the ENABLE_HUGE_PAGE_SIZE_1GB ; CMake setters
+* Build instructions
+  cd build
+  cmake ../ -DENABLE_EXPORT=ON -DENABLE_ZEROMQ=ON
+  make -j`nproc`
+
+* iperf3 tests
+* perf tests
+* ru_dummy
+
+------------------------------------------------------------------------------------------
+MISC
+------------------------------------------------------------------------------------------
+GLIBC_TUNABLES=glibc.malloc.hugetlb=2 ./memory
+
+Test performance of OCUDU
+|---> No HP
+|     #
+|
+|---> 2MB HP
+|     echo '1024' | sudo tee -a /sys/devices/system/node/node0/hugepages/hugepages-2048kB/nr_hugepages
+|     sudo GLIBC_TUNABLES=glibc.malloc.hugetlb=2 perf stat -e dTLB-load-misses,iTLB-load-misses ./gnb -c gnb_zmq_10MHz.yaml
+|
+|---> 1GB HP
+|     sudo vim /etc/default/grub
+|     GRUB_CMDLINE_LINUX_DEFAULT="quiet splash default_hugepagesz=1G hugepagesz=1G hugepages=3"
+|     sudo update-grub
+|     sudo GLIBC_TUNABLES=glibc.malloc.hugetlb=2 perf stat -e dTLB-load-misses,iTLB-load-misses ./gnb -c gnb_zmq_10MHz.yaml
+
+------------------------------------------------------------------------------------------
+
+Alpine (musl, by default no glibc)
+
+------------------------------------------------------------------------------------------
+
+https://en.cppreference.com/cpp/named_req/Allocator
+
+------------------------------------------------------------------------------------------

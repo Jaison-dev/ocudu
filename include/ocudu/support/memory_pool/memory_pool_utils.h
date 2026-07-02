@@ -5,6 +5,10 @@
 
 #include <cstdint>
 
+#ifndef ENABLE_HUGE_PAGE_BACKING
+#include <sys/mman.h>
+#endif
+
 namespace ocudu {
 
 /// Checks if alignment is power of 2.
@@ -29,14 +33,55 @@ constexpr void* advance_ptr(void* pos, std::size_t sz)
   return static_cast<char*>(pos) + sz;
 }
 
-/// Moves the pointer to the next aligned position.
-constexpr std::uintptr_t align_next(std::uintptr_t pos, std::size_t alignment)
+/// Rounds the requested size in bytes to the next alignment boundary.
+constexpr std::uintptr_t align_next(std::uintptr_t size, std::size_t alignment)
 {
-  return (pos + (alignment - 1)) & ~(alignment - 1);
+  return (size + (alignment - 1)) & ~(alignment - 1);
 }
+
+/// Moves the pointer to the next aligned position.
 inline void* align_next(void* pos, std::size_t alignment)
 {
   return reinterpret_cast<void*>(align_next(reinterpret_cast<std::uintptr_t>(pos), alignment));
 }
 
+#ifndef ENABLE_HUGE_PAGE_BACKING
+/// Huge page related constants
+inline constexpr std::size_t OCUDU_HUGE_PAGE_2MB  =    2ULL * 1024 * 1024;
+inline constexpr std::size_t OCUDU_HUGE_PAGE_1GB  = 1024ULL * 1024 * 1024;
+
+/// Default huge page size
+inline constexpr std::size_t OCUDU_HUGE_PAGE_SIZE = OCUDU_HUGE_PAGE_2MB;
+
+/// Aligns the requested size in bytes to the configured huge page boundary.
+constexpr std::size_t align_to_huge_page(std::size_t size)
+{
+  return align_next(size, OCUDU_HUGE_PAGE_SIZE);
+}
+
+/// Maps the requested size in bytes to the reserved huge page region.
+inline void* map_to_huge_page_region(std::size_t size)
+{
+  size_t aligned_size = align_to_huge_page(size);
+
+  void *ptr = mmap(nullptr, aligned_size, 
+                   PROT_READ | PROT_WRITE, 
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, 
+                   -1, 0);
+
+  if (ptr != MAP_FAILED) {
+    return ptr;
+  }
+
+  return nullptr;
+}
+
+/// Unmaps the requested size in bytes from the reserved huge page region.
+inline int unmap_from_huge_page_region(void *ptr, size_t size)
+{
+  size_t aligned_size = align_to_huge_page(size);
+
+  return munmap(ptr, aligned_size);
+}
+#endif
 } // namespace ocudu
