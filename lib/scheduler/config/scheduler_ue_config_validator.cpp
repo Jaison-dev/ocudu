@@ -4,11 +4,23 @@
 
 #include "ocudu/scheduler/config/scheduler_ue_config_validator.h"
 #include "cell_configuration.h"
+#include "ocudu/ran/configured_grant/cg_configuration.h"
 #include "ocudu/scheduler/config/serving_cell_config_validator.h"
 #include "ocudu/support/config/validator_helpers.h"
 
 using namespace ocudu;
 using namespace config_validators;
+
+static validator_result validate_cg_cfg(const cg_configuration& cg_cfg)
+{
+  // NOTE: the actual HARQ timeout (in slots) is the configured_grant_timer multiplied by the CG period in slot.
+  VERIFY(cg_configuration::configured_grant_timer <= cg_cfg.nof_harq_processes,
+         "configured_grant_timer ({}) must be <= nof_harq_processes ({}) so the CG HARQ timeout expires before the "
+         "next CG occasion for the same HARQ ID",
+         cg_configuration::configured_grant_timer,
+         cg_cfg.nof_harq_processes);
+  return {};
+}
 
 validator_result validate_bwp_ded_cfg(const serving_cell_config& ue_cell_cfg, const cell_configuration& cell_cfg)
 {
@@ -55,6 +67,10 @@ ocudu::config_validators::validate_sched_ue_creation_request_message(const sched
       }
 
       HANDLE_ERROR(validate_pusch_cfg(serv_cell_cfg.ul_config.value(), serv_cell_cfg.csi_meas_cfg.has_value()));
+
+      if (serv_cell_cfg.ul_config->init_ul_bwp.cg_cfg.has_value()) {
+        HANDLE_ERROR(validate_cg_cfg(serv_cell_cfg.ul_config->init_ul_bwp.cg_cfg.value()));
+      }
     }
 
     HANDLE_ERROR(validate_csi_meas_cfg(serv_cell_cfg, cell_cfg.params.tdd_cfg, cell_cfg.params.ul_cfg_common));
