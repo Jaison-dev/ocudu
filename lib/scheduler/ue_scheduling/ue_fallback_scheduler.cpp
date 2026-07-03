@@ -1024,6 +1024,11 @@ ue_fallback_scheduler::ul_srb_sched_outcome ue_fallback_scheduler::schedule_ul_u
     cell_slot_resource_allocator& pusch_alloc = res_alloc[pusch_td.k2 + cell_cfg.ntn_cs_koffset];
     const slot_point              pusch_slot  = pusch_alloc.slot;
 
+    // Skip PUSCH allocation if this is a Configured Grant slot, to avoid collision with CG PUSCH.
+    if (u.get_pcell().is_cg_slot(pusch_slot)) {
+      continue;
+    }
+
     // If it is a retx, we need to ensure we use a time_domain_resource with the same number of symbols as used for
     // the first transmission.
     if (is_retx and pusch_td.symbols.length() != h_ul_retx->get_grant_params().nof_symbols) {
@@ -1139,8 +1144,8 @@ ue_fallback_scheduler::schedule_ul_srb(ue&                                      
   }
 
   // In fallback, we do not multiplex any HARQ-ACK or CSI within the PUSCH.
-  const unsigned      uci_bits_overallocation = 0U;
-  const bool          is_csi_report_slot      = false;
+  constexpr unsigned  uci_bits_overallocation = 0U;
+  constexpr bool      is_csi_report_slot      = false;
   pusch_config_params pusch_cfg               = get_pusch_config_f0_0_c_rnti(cell_cfg,
                                                                nullptr,
                                                                cell_cfg.params.ul_cfg_common.init_ul_bwp,
@@ -1185,8 +1190,8 @@ ue_fallback_scheduler::schedule_ul_srb(ue&                                      
     // [Implementation-defined] In our tests, we have seen that MCS 5 with 1 PRB can lead (depending on the
     // configuration) to a non-valid MCS-PRB allocation; therefore, we set 6 as minimum value for 1 PRB.
     // TODO: Remove this part and handle the problem with a loop that is general for any configuration.
-    const sch_mcs_index min_mcs_for_1_prb  = static_cast<sch_mcs_index>(6U);
-    const unsigned      min_allocable_prbs = 1U;
+    constexpr sch_mcs_index min_mcs_for_1_prb  = static_cast<sch_mcs_index>(6U);
+    constexpr unsigned      min_allocable_prbs = 1U;
     if (mcs < min_mcs_for_1_prb and prbs_tbs.nof_prbs <= min_allocable_prbs) {
       ++prbs_tbs.nof_prbs;
     }
