@@ -111,8 +111,8 @@ TEST(fapi_to_phy_pdsch_conversion_test, valid_pdu_conversion_success)
   std::uniform_int_distribution<unsigned> sfn_dist(0, 1023);
   std::uniform_int_distribution<unsigned> slot_dist(0, 159);
   std::uniform_int_distribution<unsigned> rnti_dist(1, 65535);
-  std::uniform_int_distribution<unsigned> bwp_size_dist(1, 275);
-  std::uniform_int_distribution<unsigned> bwp_start_dist(0, 274);
+  std::uniform_int_distribution<unsigned> bwp_size_dist(1, MAX_NOF_PRBS);
+  std::uniform_int_distribution<unsigned> bwp_start_dist(0, MAX_NOF_PRBS - 1);
   std::uniform_int_distribution<unsigned> nid_pdsch_dist(0, 1023);
   std::uniform_int_distribution<unsigned> dmrs_scrambling_dist(0, 65535);
   std::uniform_int_distribution<unsigned> binary_dist(0, 1);
@@ -120,7 +120,7 @@ TEST(fapi_to_phy_pdsch_conversion_test, valid_pdu_conversion_success)
   std::uniform_int_distribution<unsigned> nr_of_symbols_dist(1, 14);
   std::uniform_int_distribution<unsigned> start_symbol_index_dist(0, 13);
 
-  auto                               pm_tools = generate_precoding_matrix_tables(1, 0);
+  auto                               pm_tools = generate_precoding_matrix_tables(pmi_codebook_one_port{}, 0);
   const precoding_matrix_repository& pm_repo  = *std::get<std::unique_ptr<precoding_matrix_repository>>(pm_tools);
 
   for (auto cyclic_p : {cyclic_prefix::NORMAL, cyclic_prefix::EXTENDED}) {
@@ -209,7 +209,7 @@ TEST(fapi_to_phy_pdsch_conversion_test, valid_pdu_conversion_success)
                     ASSERT_EQ(slot, proc_pdu.slot);
                     ASSERT_EQ(static_cast<unsigned>(cyclic_p), static_cast<unsigned>(proc_pdu.cp.value));
 
-                    ASSERT_EQ(to_value(rnti), proc_pdu.rnti);
+                    ASSERT_EQ(rnti, proc_pdu.rnti);
                     ASSERT_EQ(bwp_size, proc_pdu.bwp_size_rb);
                     ASSERT_EQ(bwp_start, proc_pdu.bwp_start_rb);
 

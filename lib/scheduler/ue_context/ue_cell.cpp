@@ -73,10 +73,13 @@ void ue_cell::handle_reconfiguration_request(const ue_cell_configuration& ue_cel
                               ? static_cast<unsigned>(ue_cell_cfg.pusch_serving_cell_cfg()->nof_harq_proc)
                               : harqs.nof_ul_harqs();
 
+  // TODO: when CG is supported, pass the number of requested HARQ processes for CG use.
+  constexpr unsigned nof_cg_reserved_harq = 0;
   harqs.reconfigure(new_dl_harqs,
                     new_ul_harqs,
                     ue_cell_cfg.pdsch_serving_cell_cfg()->dl_harq_feedback_disabled,
-                    ue_cell_cfg.pusch_serving_cell_cfg()->ul_harq_mode);
+                    ue_cell_cfg.pusch_serving_cell_cfg()->ul_harq_mode,
+                    nof_cg_reserved_harq);
 
   get_pusch_power_controller().reconfigure(ue_cell_cfg);
 }
@@ -147,7 +150,8 @@ expected<units::bytes> ue_cell::handle_crc_pdu(slot_point pusch_slot, const ul_c
     components.ue_mcs_calculator->handle_ul_crc_info(crc_pdu.tb_crc_success,
                                                      h_ul->get_grant_params().mcs,
                                                      h_ul->get_grant_params().mcs_table,
-                                                     h_ul->get_grant_params().olla_mcs);
+                                                     h_ul->get_grant_params().olla_mcs,
+                                                     crc_pdu.ul_sinr_dB);
 
     // Update PUSCH SNR reported from PHY.
     if (crc_pdu.ul_sinr_dB.has_value()) {

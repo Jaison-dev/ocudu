@@ -3,7 +3,6 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pucch_allocator_impl.h"
-#include "../support/pucch/pucch_default_resource.h"
 #include "pucch_allocator_helpers.h"
 #include "pucch_resource_manager.h"
 #include "ocudu/ocudulog/log_channel.h"
@@ -13,7 +12,9 @@
 #include "ocudu/ran/pucch/pucch_info.h"
 #include "ocudu/ran/pucch/pucch_uci_bits.h"
 #include "ocudu/ran/resource_allocation/ofdm_symbol_range.h"
+#include "ocudu/scheduler/config/pucch_default_resource.h"
 #include "ocudu/scheduler/config/serving_cell_config_factory.h"
+#include "ocudu/scheduler/resource_grid_util.h"
 #include "ocudu/scheduler/result/sched_result.h"
 #include "ocudu/support/ocudu_assert.h"
 #include "fmt/std.h"
@@ -211,7 +212,8 @@ std::optional<unsigned> pucch_allocator_impl::alloc_common_harq_ack(cell_resourc
   }
 
   // Try to get an available PUCCH common resource for HARQ-ACK.
-  std::optional<pucch_common_params> pucch_res = alloc_pucch_common_res_harq(pucch_slot_alloc, dci_info.ctx);
+  std::optional<pucch_common_params> pucch_res =
+      alloc_pucch_common_res_harq(pucch_slot_alloc, dci_info.ctx, alloc_ctx.rnti);
 
   if (not pucch_res.has_value()) {
     alloc_ctx.log_skipped_alloc(logger.debug, "no resources available");
@@ -298,41 +300,30 @@ std::optional<unsigned> pucch_allocator_impl::alloc_ded_harq_ack(cell_resource_a
     return std::nullopt;
   }
 
-  // Allocate PUCCH HARQ-ACK grant depending on whether there are existing PUCCH grants.
-  if (existing_ue_grants != nullptr) {
-    // As per Section 9.2.1, TS 38.213:
-    // - If a UE is not provided pdsch-HARQ-ACK-Codebook, the UE generates at most one HARQ-ACK information bit.
-    // Multiplexing of multiple HARQ-ACK bits in a PUCCH common grant is not allowed.
-    if (existing_ue_grants->has_common_pucch) {
-      alloc_ctx.log_skipped_alloc(logger.debug, "existing common PUCCH grant for the same UE");
-      return std::nullopt;
-    }
-
-    const pucch_uci_bits current_bits = existing_ue_grants->pucch_grants.get_uci_bits();
-    pucch_uci_bits       new_bits     = current_bits;
-    ++new_bits.harq_ack_nof_bits;
-
-    // From TS 38.213, Section 9.2.1:
-    // > "If the UE transmits O_UCI UCI information bits, that include HARQ-ACK information bits, the UE determines a
-    //    PUCCH resource set to be ..."
-    // We can infer that we only need to run the multiplexing algorithm in the following cases:
-    // - the first allocated HARQ-ACK bit (to multiplex the new HARQ-ACK resource with the existing grants)
-    // - the third allocated HARQ-ACK bit (to promote from Resource Set ID 0 to Resource Set ID 1)
-    // In all other cases, the multiplexing algorithm would yield the same result as in the previous allocation of this
-    // UE, so we skip it.
-    // \remark This function is always called to allocate an additional HARQ-ACK bit at a time, therefore we don't need
-    // to check current_bits.harq_ack_nof_bits.
-    const bool is_multiplexing_needed = new_bits.harq_ack_nof_bits == 1U or new_bits.harq_ack_nof_bits == 3U;
-
-    std::optional<unsigned> pucch_res_ind =
-        is_multiplexing_needed
-            ? multiplex_and_allocate_pucch(
-                  pucch_slot_alloc, new_bits, *existing_ue_grants, ue_cell_cfg, std::nullopt, alloc_ctx)
-            : allocate_without_multiplexing(pucch_slot_alloc, new_bits, *existing_ue_grants, ue_cell_cfg, alloc_ctx);
-
-    return pucch_res_ind;
+  // As per Section 9.2.1, TS 38.213:
+  // - If a UE is not provided pdsch-HARQ-ACK-Codebook, the UE generates at most one HARQ-ACK information bit.
+  // Multiplexing of multiple HARQ-ACK bits in a PUCCH common grant is not allowed.
+  if (existing_ue_grants != nullptr and existing_ue_grants->has_common_pucch) {
+    alloc_ctx.log_skipped_alloc(logger.debug, "existing common PUCCH grant for the same UE");
+    return std::nullopt;
   }
-  return allocate_harq_grant(pucch_slot_alloc, ue_cell_cfg, alloc_ctx);
+
+  // Multiplex the HARQ-ACK bit with the existing grants, if any. When the UE has no existing grants, use a local empty
+  // grant and only add it to the scheduler list if the allocation succeeds.
+  ue_grants  fresh_grants{.rnti = crnti};
+  ue_grants& grants = existing_ue_grants != nullptr ? *existing_ue_grants : fresh_grants;
+
+  const pucch_uci_bits current_bits = grants.pucch_grants.get_uci_bits();
+  pucch_uci_bits       new_bits     = current_bits;
+  ++new_bits.harq_ack_nof_bits;
+
+  std::optional<unsigned> pucch_res_ind =
+      multiplex_and_allocate_pucch(pucch_slot_alloc, new_bits, grants, ue_cell_cfg, std::nullopt, alloc_ctx);
+
+  if (pucch_res_ind.has_value() and existing_ue_grants == nullptr) {
+    slot_ctx.ue_grants_list.emplace_back(fresh_grants);
+  }
+  return pucch_res_ind;
 }
 
 void pucch_allocator_impl::alloc_sr_opportunity(cell_slot_resource_allocator& pucch_slot_alloc,
@@ -387,9 +378,9 @@ void pucch_allocator_impl::alloc_sr_opportunity(cell_slot_resource_allocator& pu
 
   // Save the info in the scheduler list of PUCCH grants.
   auto& sr_pucch_grant = slot_ctx.ue_grants_list.emplace_back(ue_grants{.rnti = crnti});
-  sr_pucch_grant.pucch_grants.sr_resource.emplace(pucch_grant{.type = pucch_grant_type::sr});
-  sr_pucch_grant.pucch_grants.sr_resource.value().set_res_config(*sr_res);
-  sr_pucch_grant.pucch_grants.sr_resource.value().bits.sr_bits = sr_nof_bits::one;
+  sr_pucch_grant.pucch_grants.sr.emplace(pucch_grant{.type = pucch_grant_type::sr});
+  sr_pucch_grant.pucch_grants.sr.value().res          = sr_res;
+  sr_pucch_grant.pucch_grants.sr.value().bits.sr_bits = sr_nof_bits::one;
 
   // Finalize the reservation of the resources.
   guard.commit();
@@ -408,25 +399,27 @@ void pucch_allocator_impl::alloc_csi_opportunity(cell_slot_resource_allocator& p
     return;
   }
 
-  // Handle case of no existing PUCCH grant.
-  if (existing_ue_grants == nullptr) {
-    allocate_csi_grant(pucch_slot_alloc, ue_cell_cfg, csi_part1_nof_bits, alloc_ctx);
-    return;
-  }
-
-  if (existing_ue_grants->has_common_pucch) {
+  if (existing_ue_grants != nullptr and existing_ue_grants->has_common_pucch) {
     // Allocation of dedicated + common resources are handled by allocating PUCCH common on existing CSI, not the
     // other way around. If the function enters the path, it means it too early to start scheduling the CSI.
     alloc_ctx.log_skipped_alloc(logger.info, "existing common PUCCH grant for the same UE");
     return;
   }
 
-  // Handle case of existing PUCCHs with possible multiplexing.
-  pucch_uci_bits bits_for_uci = existing_ue_grants->pucch_grants.get_uci_bits();
+  // Multiplex the CSI bits with the existing grants, if any. When the UE has no existing grants, use a local empty
+  // grant and only add it to the scheduler list if the allocation succeeds.
+  ue_grants  fresh_grants{.rnti = crnti};
+  ue_grants& grants = existing_ue_grants != nullptr ? *existing_ue_grants : fresh_grants;
+
+  pucch_uci_bits bits_for_uci = grants.pucch_grants.get_uci_bits();
   ocudu_assert(bits_for_uci.csi_part1_nof_bits == 0, "PUCCH grant for CSI has already been allocated");
   bits_for_uci.csi_part1_nof_bits = csi_part1_nof_bits;
-  multiplex_and_allocate_pucch(
-      pucch_slot_alloc, bits_for_uci, *existing_ue_grants, ue_cell_cfg, std::nullopt, alloc_ctx);
+  const std::optional<unsigned> alloc_result =
+      multiplex_and_allocate_pucch(pucch_slot_alloc, bits_for_uci, grants, ue_cell_cfg, std::nullopt, alloc_ctx);
+
+  if (alloc_result.has_value() and existing_ue_grants == nullptr) {
+    slot_ctx.ue_grants_list.emplace_back(fresh_grants);
+  }
 }
 
 pucch_uci_bits pucch_allocator_impl::remove_ue_uci_from_pucch(cell_slot_resource_allocator& slot_alloc,
@@ -459,17 +452,17 @@ pucch_uci_bits pucch_allocator_impl::remove_ue_uci_from_pucch(cell_slot_resource
 
     // Release the resources used in the PUCCH resource manager first.
     pucch_resource_manager::ue_reservation_guard guard(&resource_manager, slot_alloc, crnti, ue_cell_cfg);
-    if (existing_ue_grants->pucch_grants.harq_resource.has_value()) {
-      if (existing_ue_grants->pucch_grants.harq_resource.value().harq_id.pucch_set_idx == pucch_res_set_id::set_0) {
+    if (existing_ue_grants->pucch_grants.harq_ack.has_value()) {
+      if (existing_ue_grants->pucch_grants.harq_ack.value().harq_id.pucch_set_idx == pucch_res_set_id::set_0) {
         guard.release_harq_set_0_resource();
       } else {
         guard.release_harq_set_1_resource();
       }
     }
-    if (existing_ue_grants->pucch_grants.sr_resource.has_value()) {
+    if (existing_ue_grants->pucch_grants.sr.has_value()) {
       guard.release_sr_resource();
     }
-    if (existing_ue_grants->pucch_grants.csi_resource.has_value()) {
+    if (existing_ue_grants->pucch_grants.csi.has_value()) {
       guard.release_csi_resource();
     }
     // Finalize the release of the resources.
@@ -500,48 +493,41 @@ bool pucch_allocator_impl::has_common_pucch_grant(rnti_t rnti, slot_point sl_tx)
 
 //////////////     Sub-class definitions       //////////////
 
-void pucch_allocator_impl::pucch_grant::set_res_config(const pucch_resource& res_cfg)
-{
-  pucch_res_cfg = &res_cfg;
-  format        = res_cfg.format();
-  symbols       = res_cfg.syms;
-}
-
 pucch_uci_bits pucch_allocator_impl::pucch_grant_list::get_uci_bits() const
 {
   pucch_uci_bits bits;
 
   // If there is an SR grant, then the SR bits are retrieved from it. Otherwise, the SR bits are retrieved from the
   // HARQ or CSI grants; as HARQ and CSI grants can separate, we need to take the SR value that is non-zero, if any.
-  if (sr_resource.has_value()) {
-    bits.sr_bits = sr_resource->bits.sr_bits;
+  if (sr.has_value()) {
+    bits.sr_bits = sr->bits.sr_bits;
   } else {
-    if (harq_resource.has_value()) {
-      bits.sr_bits = harq_resource->bits.sr_bits;
+    if (harq_ack.has_value()) {
+      bits.sr_bits = harq_ack->bits.sr_bits;
     }
-    if (csi_resource.has_value() and bits.sr_bits == sr_nof_bits::no_sr) {
-      bits.sr_bits = csi_resource->bits.sr_bits;
+    if (csi.has_value() and bits.sr_bits == sr_nof_bits::no_sr) {
+      bits.sr_bits = csi->bits.sr_bits;
     }
   }
 
   // If there is a CSI grant, then the CSI part 1 bits are retrieved from it. Otherwise, the HARQ bits are retrieved
   // from the HARQ grant (it can be zero).
-  if (csi_resource.has_value()) {
-    bits.csi_part1_nof_bits = csi_resource.value().bits.csi_part1_nof_bits;
-  } else if (harq_resource.has_value()) {
-    bits.csi_part1_nof_bits = harq_resource.value().bits.csi_part1_nof_bits;
+  if (csi.has_value()) {
+    bits.csi_part1_nof_bits = csi.value().bits.csi_part1_nof_bits;
+  } else if (harq_ack.has_value()) {
+    bits.csi_part1_nof_bits = harq_ack.value().bits.csi_part1_nof_bits;
   }
 
   // If there is an HARQ grant, then the HARQ bits are retrieved from it. Otherwise, they are retrieved from the
   // SR or CSI grants; as SR and CSI grants can separate, we need to take the HARQ bits value that is non-zero, if any.
-  if (harq_resource.has_value()) {
-    bits.harq_ack_nof_bits = harq_resource.value().bits.harq_ack_nof_bits;
+  if (harq_ack.has_value()) {
+    bits.harq_ack_nof_bits = harq_ack.value().bits.harq_ack_nof_bits;
   } else {
-    if (sr_resource.has_value()) {
-      bits.harq_ack_nof_bits = sr_resource.value().bits.harq_ack_nof_bits;
+    if (sr.has_value()) {
+      bits.harq_ack_nof_bits = sr.value().bits.harq_ack_nof_bits;
     }
-    if (csi_resource.has_value() and bits.harq_ack_nof_bits == 0U) {
-      bits.harq_ack_nof_bits = csi_resource.value().bits.harq_ack_nof_bits;
+    if (csi.has_value() and bits.harq_ack_nof_bits == 0U) {
+      bits.harq_ack_nof_bits = csi.value().bits.harq_ack_nof_bits;
     }
   }
 
@@ -550,19 +536,19 @@ pucch_uci_bits pucch_allocator_impl::pucch_grant_list::get_uci_bits() const
 
 bool pucch_allocator_impl::pucch_grant_list::is_empty() const
 {
-  return not sr_resource.has_value() and not harq_resource.has_value() and not csi_resource.has_value();
+  return not sr.has_value() and not harq_ack.has_value() and not csi.has_value();
 }
 
 unsigned pucch_allocator_impl::pucch_grant_list::get_nof_grants() const
 {
   unsigned nof_grants = 0;
-  if (harq_resource.has_value()) {
+  if (harq_ack.has_value()) {
     ++nof_grants;
   }
-  if (sr_resource.has_value()) {
+  if (sr.has_value()) {
     ++nof_grants;
   }
-  if (csi_resource.has_value()) {
+  if (csi.has_value()) {
     ++nof_grants;
   }
   return nof_grants;
@@ -574,7 +560,8 @@ unsigned pucch_allocator_impl::pucch_grant_list::get_nof_grants() const
 // if no resource is available.
 std::optional<pucch_allocator_impl::pucch_common_params>
 pucch_allocator_impl::alloc_pucch_common_res_harq(cell_slot_resource_allocator&  pucch_slot_alloc,
-                                                  const dci_context_information& dci_info)
+                                                  const dci_context_information& dci_info,
+                                                  rnti_t                         rnti)
 {
   // Get N_CCE (nof_coreset_cces) and n_{CCE,0} (start_cce_idx), as per TS 38.213, Section 9.2.1.
   const unsigned nof_coreset_cces = dci_info.coreset_cfg->get_nof_cces();
@@ -589,8 +576,7 @@ pucch_allocator_impl::alloc_pucch_common_res_harq(cell_slot_resource_allocator& 
     ocudu_assert(r_pucch < 16, "r_PUCCH must be less than 16");
 
     // Look for an available PUCCH common resource.
-    if (not resource_manager.reserve_harq_common_resource(
-            pucch_slot_alloc.ul_res_grid, pucch_slot_alloc.slot, r_pucch)) {
+    if (not resource_manager.reserve_harq_common_resource(pucch_slot_alloc, r_pucch, rnti)) {
       continue;
     }
 
@@ -648,26 +634,23 @@ pucch_allocator_impl::find_common_and_ded_harq_res_available(cell_slot_resource_
 
     // Look for an available PUCCH common resource.
     // TODO: allow collisions between common and dedicated resources for the same UE, since it will never send both.
-    if (not resource_manager.reserve_harq_common_resource(
-            pucch_slot_alloc.ul_res_grid, pucch_slot_alloc.slot, r_pucch)) {
+    if (not resource_manager.reserve_harq_common_resource(pucch_slot_alloc, r_pucch, alloc_ctx.rnti)) {
       continue;
     }
 
     // Look for an available PUCCH dedicated resource with the same PUCCH resource indicator as the common's.
     const pucch_resource* ded_res = guard.reserve_harq_set_0_resource_by_res_indicator(d_pri);
     if (ded_res == nullptr) {
-      resource_manager.release_harq_common_resource(pucch_slot_alloc.ul_res_grid, pucch_slot_alloc.slot, r_pucch);
+      resource_manager.release_harq_common_resource(pucch_slot_alloc, r_pucch, alloc_ctx.rnti);
       continue;
     }
 
     // In the bit to transmit, we have 1 HARQ-ACK bit, plus the SR and CSI bits if any existing grants.
     pucch_uci_bits bits_for_uci{.harq_ack_nof_bits = 1U};
-    bits_for_uci.sr_bits            = current_grants.pucch_grants.sr_resource.has_value()
-                                          ? current_grants.pucch_grants.sr_resource->bits.sr_bits
-                                          : sr_nof_bits::no_sr;
-    bits_for_uci.csi_part1_nof_bits = current_grants.pucch_grants.csi_resource.has_value()
-                                          ? current_grants.pucch_grants.csi_resource->bits.csi_part1_nof_bits
-                                          : 0U;
+    bits_for_uci.sr_bits =
+        current_grants.pucch_grants.sr.has_value() ? current_grants.pucch_grants.sr->bits.sr_bits : sr_nof_bits::no_sr;
+    bits_for_uci.csi_part1_nof_bits =
+        current_grants.pucch_grants.csi.has_value() ? current_grants.pucch_grants.csi->bits.csi_part1_nof_bits : 0U;
 
     // The PUCCH resource indicator must match the one used for the common resource.
     std::optional<unsigned> d_pri_ded =
@@ -677,7 +660,7 @@ pucch_allocator_impl::find_common_and_ded_harq_res_available(cell_slot_resource_
     // pre-allocated are constrained in the PUCCH resource indicator. Therefore, the \ref multiplex_and_allocate_pucch
     // function might not preserve the requested PUCCH resource indicator \ref d_pri.
     if (not d_pri_ded.has_value() or (cell_cfg.is_pucch_f0_and_f2() and *d_pri_ded != d_pri)) {
-      resource_manager.release_harq_common_resource(pucch_slot_alloc.ul_res_grid, pucch_slot_alloc.slot, r_pucch);
+      resource_manager.release_harq_common_resource(pucch_slot_alloc, r_pucch, alloc_ctx.rnti);
       continue;
     }
     ocudu_assert(*d_pri_ded == d_pri, "The PUCCH resource indicator must match for common and ded. resources");
@@ -687,100 +670,6 @@ pucch_allocator_impl::find_common_and_ded_harq_res_available(cell_slot_resource_
     return pucch_common_params{.pucch_res_indicator = d_pri, .r_pucch = r_pucch};
   };
   return std::nullopt;
-}
-
-std::optional<unsigned> pucch_allocator_impl::allocate_harq_grant(cell_slot_resource_allocator& pucch_slot_alloc,
-                                                                  const ue_cell_configuration&  ue_cell_cfg,
-                                                                  const alloc_context&          alloc_ctx)
-{
-  slot_point sl_tx = pucch_slot_alloc.slot;
-
-  // [Implementation-defined] We only allow a max number of PUCCH + PUSCH grants per slot.
-  if (not is_there_space_for_new_pucch_grants(pucch_slot_alloc.result, 1U)) {
-    alloc_ctx.log_skipped_alloc(logger.info, "max number of UL/PUCCH grants reached");
-    return std::nullopt;
-  }
-
-  // The guard will release the resources reserved through it unless commit() is called (i.e., on success).
-  pucch_resource_manager::ue_reservation_guard guard(&resource_manager, pucch_slot_alloc, alloc_ctx.rnti, ue_cell_cfg);
-
-  const pucch_harq_resource_alloc_record harq_res = guard.reserve_harq_set_0_resource_next_available();
-  if (harq_res.resource == nullptr) {
-    alloc_ctx.log_skipped_alloc(logger.debug, "Resource Set ID 0 resource not available");
-    return std::nullopt;
-  }
-  ocudu_assert(harq_res.resource->format() == pucch_format::FORMAT_0 or
-                   harq_res.resource->format() == pucch_format::FORMAT_1,
-               "Invalid PUCCH Format for Resource Set ID 0 resource (should be 0 or 1)");
-
-  // Allocate the new grant on PUCCH F1 resources for HARQ-ACK bits (without SR).
-  pucch_info&               pucch_pdu         = pucch_slot_alloc.result.ul.pucchs.emplace_back();
-  static constexpr unsigned harq_ack_nof_bits = 1U;
-  fill_ded_pdu(
-      pucch_pdu, *harq_res.resource, pucch_uci_bits{.harq_ack_nof_bits = harq_ack_nof_bits}, alloc_ctx.rnti, false);
-
-  // Save the info in the scheduler list of PUCCH grants.
-  auto& grants = slots_ctx[sl_tx.to_uint()].ue_grants_list.emplace_back(ue_grants{.rnti = alloc_ctx.rnti});
-  grants.pucch_grants.harq_resource.emplace(pucch_grant{.type = pucch_grant_type::harq_ack});
-  grants.pucch_grants.harq_resource.value().set_res_config(*harq_res.resource);
-  grants.pucch_grants.harq_resource.value().harq_id.pucch_set_idx  = pucch_res_set_id::set_0;
-  grants.pucch_grants.harq_resource.value().harq_id.pucch_res_ind  = harq_res.pucch_res_indicator;
-  grants.pucch_grants.harq_resource.value().bits.harq_ack_nof_bits = harq_ack_nof_bits;
-
-  // Finalize the reservation of the resources.
-  guard.commit();
-  return harq_res.pucch_res_indicator;
-}
-
-void pucch_allocator_impl::allocate_csi_grant(cell_slot_resource_allocator& pucch_slot_alloc,
-                                              const ue_cell_configuration&  ue_cell_cfg,
-                                              unsigned                      csi_part1_bits,
-                                              const alloc_context&          alloc_ctx)
-{
-  ocudu_assert(csi_part1_bits != 0, "This function can only be called to allocate a PUCCH F2/F3/F4 resource for CSI");
-  const slot_point sl_tx = pucch_slot_alloc.slot;
-
-  // [Implementation-defined] We only allow a max number of PUCCH + PUSCH grants per slot.
-  if (not is_there_space_for_new_pucch_grants(pucch_slot_alloc.result, 1U)) {
-    alloc_ctx.log_skipped_alloc(logger.info, "max number of UL/PUCCH grants reached");
-    return;
-  }
-
-  // The guard will release the resources reserved through it unless commit() is called (i.e., on success).
-  pucch_resource_manager::ue_reservation_guard guard(&resource_manager, pucch_slot_alloc, alloc_ctx.rnti, ue_cell_cfg);
-
-  // Get the F2/F3/F4 resource specific for with CSI.
-  const pucch_resource* csi_res = guard.reserve_csi_resource();
-  if (csi_res == nullptr) {
-    alloc_ctx.log_skipped_alloc(logger.warning, "CSI resource not available");
-    return;
-  }
-  ocudu_assert(csi_res->format() == pucch_format::FORMAT_2 or csi_res->format() == pucch_format::FORMAT_3 or
-                   csi_res->format() == pucch_format::FORMAT_4,
-               "Invalid PUCCH Format for CSI resource (should be 2, 3, or 4)");
-
-  // When this function is called, it means that there are no SR grants to be multiplexed with CSI; thus, the CSI bits
-  // are the only UCI bits to be considered.
-  // It's the validator that should make sure the CSI bits fit into a PUCCH Format 2/3/4 resource.
-  const unsigned max_payload = get_max_payload(csi_res->format());
-  ocudu_assert(csi_part1_bits <= max_payload,
-               "rnti={}: PUCCH F2/F3/F4 max payload {} is insufficient for {} candidate UCI bits",
-               alloc_ctx.rnti,
-               max_payload,
-               csi_part1_bits);
-
-  // Allocate a PUCCH PDU in the list and fill it with the parameters.
-  pucch_info& pucch_pdu = pucch_slot_alloc.result.ul.pucchs.emplace_back();
-  fill_ded_pdu(pucch_pdu, *csi_res, pucch_uci_bits{.csi_part1_nof_bits = csi_part1_bits}, alloc_ctx.rnti, false);
-
-  // Save the info in the scheduler list of PUCCH grants.
-  auto& grants = slots_ctx[sl_tx.to_uint()].ue_grants_list.emplace_back(ue_grants{.rnti = alloc_ctx.rnti});
-  grants.pucch_grants.csi_resource.emplace(pucch_grant{.type = pucch_grant_type::csi});
-  grants.pucch_grants.csi_resource.value().set_res_config(*csi_res);
-  grants.pucch_grants.csi_resource.value().bits.csi_part1_nof_bits = csi_part1_bits;
-
-  // Finalize the reservation of the resources.
-  guard.commit();
 }
 
 std::optional<unsigned>
@@ -813,14 +702,14 @@ pucch_allocator_impl::multiplex_and_allocate_pucch(cell_slot_resource_allocator&
   }
 
   // Reserve the resources needed for the multiplexed grants.
-  if (grants_to_tx.sr_resource.has_value()) {
+  if (grants_to_tx.sr.has_value()) {
     const auto* sr_res = guard.reserve_sr_resource();
     if (sr_res == nullptr) {
       alloc_ctx.log_skipped_alloc(logger.error, "SR resource not available after multiplexing");
       return std::nullopt;
     }
   }
-  if (grants_to_tx.csi_resource.has_value()) {
+  if (grants_to_tx.csi.has_value()) {
     const auto* csi_res = guard.reserve_csi_resource();
     if (csi_res == nullptr) {
       alloc_ctx.log_skipped_alloc(logger.error, "CSI resource not available after multiplexing");
@@ -866,15 +755,15 @@ pucch_allocator_impl::get_pucch_res_pre_multiplexing(pucch_resource_manager::ue_
   pucch_grant_list candidate_resources;
 
   if (new_bits.sr_bits != sr_nof_bits::no_sr) {
-    candidate_resources.sr_resource.emplace(pucch_grant{.type = pucch_grant_type::sr});
-    pucch_grant& sr_candidate_grant = candidate_resources.sr_resource.value();
+    candidate_resources.sr.emplace(pucch_grant{.type = pucch_grant_type::sr});
+    pucch_grant& sr_candidate_grant = candidate_resources.sr.value();
 
     // Get the resource from the resource manager; the UCI bits will be added later.
     // NOTE: if the SR resource was already assigned to this UE, the resource manager will only return the PUCCH
     // config that was reserved previously.
     const pucch_resource* sr_res = guard.peek_sr_resource();
     ocudu_assert(sr_res != nullptr, "rnti={}: Peeking a PUCCH SR resource returned nullptr", ue_current_grants.rnti);
-    sr_candidate_grant.set_res_config(*sr_res);
+    sr_candidate_grant.res = sr_res;
     // Only copy the SR bits, as at this stage we only need to consider the UCI bits assuming the resources still
     // need to be multiplexed.
     sr_candidate_grant.bits.harq_ack_nof_bits  = 0U;
@@ -883,15 +772,15 @@ pucch_allocator_impl::get_pucch_res_pre_multiplexing(pucch_resource_manager::ue_
   }
 
   if (new_bits.csi_part1_nof_bits != 0U) {
-    candidate_resources.csi_resource.emplace(pucch_grant{.type = pucch_grant_type::csi});
-    pucch_grant& csi_candidate_grant = candidate_resources.csi_resource.value();
+    candidate_resources.csi.emplace(pucch_grant{.type = pucch_grant_type::csi});
+    pucch_grant& csi_candidate_grant = candidate_resources.csi.value();
 
     // Get the resource from the resource manager; the UCI bits will be added later.
     // NOTE: if the CSI resource was already assigned to this UE, the resource manager will only return the PUCCH
     // config that was reserved previously.
     const pucch_resource* csi_res = guard.peek_csi_resource();
     ocudu_assert(csi_res != nullptr, "rnti={}: Peeking a PUCCH CSI resource returned nullptr", ue_current_grants.rnti);
-    csi_candidate_grant.set_res_config(*csi_res);
+    csi_candidate_grant.res = csi_res;
     // Only copy the HARQ-ACK bits, as at this stage we only need to consider the UCI bits assuming the resources
     // still need to be multiplexed.
     csi_candidate_grant.bits.harq_ack_nof_bits  = 0U;
@@ -914,14 +803,14 @@ pucch_allocator_impl::get_pucch_res_pre_multiplexing(pucch_resource_manager::ue_
     const bool f0_and_f2_and_ue_with_sr_or_csi =
         cell_cfg.is_pucch_f0_and_f2() and (new_bits.sr_bits != sr_nof_bits::no_sr or new_bits.csi_part1_nof_bits != 0U);
 
-    candidate_resources.harq_resource.emplace(pucch_grant{.type = pucch_grant_type::harq_ack});
-    pucch_grant& harq_candidate_grant = candidate_resources.harq_resource.value();
+    candidate_resources.harq_ack.emplace(pucch_grant{.type = pucch_grant_type::harq_ack});
+    pucch_grant& harq_candidate_grant = candidate_resources.harq_ack.value();
 
     // Handle these 2 cases: (i) There is already a PUCCH resource for HARQ-ACK; if so, we use the info and
     // configuration from this resource; (ii) the UE has Format 0 resources, and it needs to transmit HARQ-ACK bits +
     // SR or CSI in the same slot.
-    if ((ue_current_grants.pucch_grants.harq_resource.has_value() and
-         ue_current_grants.pucch_grants.harq_resource->harq_id.pucch_set_idx == pucch_set_idx) or
+    if ((ue_current_grants.pucch_grants.harq_ack.has_value() and
+         ue_current_grants.pucch_grants.harq_ack->harq_id.pucch_set_idx == pucch_set_idx) or
         f0_and_f2_and_ue_with_sr_or_csi) {
       // NOTE: If the UE has Format 0 resources, and it needs to transmit HARQ-ACK bits + SR or CSI in the same slot,
       // use the HARQ-ACK resource that has highest PUCCH resource indicator; the UE's dedicated PUCCH config has been
@@ -929,7 +818,7 @@ pucch_allocator_impl::get_pucch_res_pre_multiplexing(pucch_resource_manager::ue_
       const unsigned pucch_res_ind =
           f0_and_f2_and_ue_with_sr_or_csi
               ? get_pucch_resource_ind_f0_sr_csi(new_bits, cell_cfg.params.init_bwp.pucch.resources)
-              : ue_current_grants.pucch_grants.harq_resource.value().harq_id.pucch_res_ind;
+              : ue_current_grants.pucch_grants.harq_ack.value().harq_id.pucch_res_ind;
 
       const pucch_resource* harq_res = pucch_set_idx == pucch_res_set_id::set_0
                                            ? guard.reserve_harq_set_0_resource_by_res_indicator(pucch_res_ind)
@@ -947,7 +836,7 @@ pucch_allocator_impl::get_pucch_res_pre_multiplexing(pucch_resource_manager::ue_
       }
       harq_candidate_grant.harq_id.pucch_set_idx = pucch_set_idx;
       harq_candidate_grant.harq_id.pucch_res_ind = static_cast<uint8_t>(pucch_res_ind);
-      harq_candidate_grant.set_res_config(*harq_res);
+      harq_candidate_grant.res                   = harq_res;
     }
     // Get a new PUCCH resource for HARQ-ACK from the correct PUCCH resource set.
     else {
@@ -960,7 +849,7 @@ pucch_allocator_impl::get_pucch_res_pre_multiplexing(pucch_resource_manager::ue_
       }
       harq_candidate_grant.harq_id.pucch_set_idx = pucch_set_idx;
       harq_candidate_grant.harq_id.pucch_res_ind = harq_res.pucch_res_indicator;
-      harq_candidate_grant.set_res_config(*harq_res.resource);
+      harq_candidate_grant.res                   = harq_res.resource;
     }
     // Only copy the HARQ-ACK bits, as at this stage we only need to consider the UCI bits assuming the resources
     // still need to be multiplexed.
@@ -970,89 +859,6 @@ pucch_allocator_impl::get_pucch_res_pre_multiplexing(pucch_resource_manager::ue_
   }
 
   return candidate_resources;
-}
-
-std::optional<unsigned>
-pucch_allocator_impl::allocate_without_multiplexing(cell_slot_resource_allocator& pucch_slot_alloc,
-                                                    const pucch_uci_bits&         new_bits,
-                                                    ue_grants&                    current_grants,
-                                                    const ue_cell_configuration&  ue_cell_cfg,
-                                                    const alloc_context&          alloc_ctx)
-{
-  auto& pucch_pdus = pucch_slot_alloc.result.ul.pucchs;
-
-  // Retrieve the existing PUCCH PDUs.
-  pucch_existing_pdus_handler existing_pdus(current_grants.rnti, pucch_pdus, cell_cfg.params.init_bwp.pucch.resources);
-
-  ocudu_assert(existing_pdus.harq_pdu != nullptr and current_grants.pucch_grants.harq_resource.has_value(),
-               "rnti={}: expected HARQ-ACK PUCCH grant and PDU not found",
-               current_grants.rnti);
-
-  pucch_uci_bits current_bits = current_grants.pucch_grants.get_uci_bits();
-
-  // The guard will release the resources reserved through it unless commit() is called (i.e., on success).
-  pucch_resource_manager::ue_reservation_guard guard(
-      &resource_manager, pucch_slot_alloc, current_grants.rnti, ue_cell_cfg);
-
-  // If the HARQ PDU uses F0, there can be 1 HARQ PDU + an optional SR (F0) or CSI (F2). In any case, we only need to
-  // update the HARQ-ACK bits in the HARQ-ACK PDU.
-  // TODO: handle F0+F3/F4.
-  static constexpr unsigned csi_bits_f0_and_f1 = 0U;
-  const auto&               harq_pdu           = *existing_pdus.harq_pdu;
-  if (existing_pdus.harq_pdu->format() == pucch_format::FORMAT_0) {
-    const pucch_resource* harq_res = guard.reserve_harq_set_0_resource_by_res_indicator(
-        current_grants.pucch_grants.harq_resource.value().harq_id.pucch_res_ind);
-    ocudu_assert(harq_res != nullptr, "rnti={}: PUCCH expected resource not available", current_grants.rnti);
-    existing_pdus.update_harq_pdu_bits(new_bits.harq_ack_nof_bits,
-                                       current_grants.pucch_grants.harq_resource.value().bits.sr_bits,
-                                       csi_bits_f0_and_f1,
-                                       res_params,
-                                       *harq_res);
-    // Update the current grant with the new UCI (HARQ) bits.
-    current_grants.pucch_grants.harq_resource.value().bits.harq_ack_nof_bits = new_bits.harq_ack_nof_bits;
-  }
-  // If the HARQ PDU uses F1, there can be 1 HARQ PDU + an optional SR (F1). In the latter case, we need to update the
-  // HARQ-ACK bits in the SR PDU as well.
-  else if (existing_pdus.harq_pdu->format() == pucch_format::FORMAT_1) {
-    const pucch_resource* harq_res = guard.reserve_harq_set_0_resource_by_res_indicator(
-        current_grants.pucch_grants.harq_resource.value().harq_id.pucch_res_ind);
-    ocudu_assert(harq_res != nullptr, "rnti={}: PUCCH expected resource not available", current_grants.rnti);
-    existing_pdus.update_harq_pdu_bits(
-        new_bits.harq_ack_nof_bits, sr_nof_bits::no_sr, csi_bits_f0_and_f1, res_params, *harq_res);
-    // Update the current grants with the new UCI (HARQ) bits.
-    current_grants.pucch_grants.harq_resource.value().bits.harq_ack_nof_bits = new_bits.harq_ack_nof_bits;
-    if (existing_pdus.sr_pdu != nullptr) {
-      const auto& sr_pdu = *existing_pdus.sr_pdu;
-      existing_pdus.update_sr_pdu_bits(current_bits.sr_bits, new_bits.harq_ack_nof_bits);
-      alloc_ctx.log_pdu_alloc(logger.debug, sr_pdu, "SR", true);
-      // Update the current grants with the new UCI (HARQ) bits.
-      current_grants.pucch_grants.sr_resource.value().bits.harq_ack_nof_bits = new_bits.harq_ack_nof_bits;
-    }
-  }
-  // If the HARQ PDU uses F2/F3/F4, there can be 1 HARQ PDU + an optional CSI (F2/F3/F4).
-  // In any case, we only need to update the HARQ-ACK bits in the HARQ-ACK PDU.
-  else {
-    if (current_grants.pucch_grants.get_uci_bits().get_total_bits() >=
-        get_max_payload(existing_pdus.harq_pdu->format())) {
-      alloc_ctx.log_skipped_alloc(logger.debug, "UCI bits exceed PUCCH payload");
-      return std::nullopt;
-    }
-    const pucch_resource* harq_res = guard.reserve_harq_set_1_resource_by_res_indicator(
-        current_grants.pucch_grants.harq_resource.value().harq_id.pucch_res_ind);
-    ocudu_assert(harq_res != nullptr, "rnti={}: PUCCH expected resource not available", current_grants.rnti);
-
-    existing_pdus.update_harq_pdu_bits(new_bits.harq_ack_nof_bits,
-                                       current_grants.pucch_grants.harq_resource.value().bits.sr_bits,
-                                       current_grants.pucch_grants.harq_resource.value().bits.csi_part1_nof_bits,
-                                       res_params,
-                                       *harq_res);
-    current_grants.pucch_grants.harq_resource.value().bits.harq_ack_nof_bits = new_bits.harq_ack_nof_bits;
-  }
-  alloc_ctx.log_pdu_alloc(logger.debug, harq_pdu, "HARQ-ACK", true);
-
-  // Finalize the reservation of the resources.
-  guard.commit();
-  return current_grants.pucch_grants.harq_resource.value().harq_id.pucch_res_ind;
 }
 
 pucch_allocator_impl::pucch_grant_list
@@ -1070,22 +876,22 @@ pucch_allocator_impl::multiplex_resources(pucch_resource_manager::ue_reservation
   static_vector<pucch_grant, max_nof_grant> resource_set_q;
 
   // Build the resource set Q. Refer to Section 9.2.5, TS 38.213.
-  if (candidate_grants.harq_resource.has_value()) {
-    resource_set_q.emplace_back(candidate_grants.harq_resource.value());
+  if (candidate_grants.harq_ack.has_value()) {
+    resource_set_q.emplace_back(candidate_grants.harq_ack.value());
   }
-  if (candidate_grants.sr_resource.has_value()) {
-    resource_set_q.emplace_back(candidate_grants.sr_resource.value());
+  if (candidate_grants.sr.has_value()) {
+    resource_set_q.emplace_back(candidate_grants.sr.value());
   }
-  if (candidate_grants.csi_resource.has_value()) {
-    resource_set_q.emplace_back(candidate_grants.csi_resource.value());
+  if (candidate_grants.csi.has_value()) {
+    resource_set_q.emplace_back(candidate_grants.csi.value());
   }
 
   // Sort the resources in the set based on the number of symbols.
   auto sort_res_set_q = [&resource_set_q]() {
     std::sort(resource_set_q.begin(), resource_set_q.end(), [](const pucch_grant& lhs_res, const pucch_grant& rhs_res) {
-      return lhs_res.symbols.start() < rhs_res.symbols.start() or
-             (lhs_res.symbols.start() == rhs_res.symbols.start() and
-              lhs_res.symbols.length() > rhs_res.symbols.length());
+      return lhs_res.res->syms.start() < rhs_res.res->syms.start() or
+             (lhs_res.res->syms.start() == rhs_res.res->syms.start() and
+              lhs_res.res->syms.length() > rhs_res.res->syms.length());
     });
   };
 
@@ -1097,7 +903,7 @@ pucch_allocator_impl::multiplex_resources(pucch_resource_manager::ue_reservation
   unsigned j_cnt = 0;
   while (j_cnt < resource_set_q.size()) {
     if (j_cnt < resource_set_q.size() - 1 and
-        resource_set_q[j_cnt - o_cnt].symbols.overlaps(resource_set_q[j_cnt + 1].symbols)) {
+        resource_set_q[j_cnt - o_cnt].res->syms.overlaps(resource_set_q[j_cnt + 1].res->syms)) {
       ++j_cnt;
       ++o_cnt;
     } else {
@@ -1113,7 +919,6 @@ pucch_allocator_impl::multiplex_resources(pucch_resource_manager::ue_reservation
         resource_set_q.erase(resource_set_q.begin() + j_cnt - o_cnt, resource_set_q.begin() + j_cnt + 1);
 
         // Add the new resource (resulting from the previous merge) to the set.
-        ocudu_assert(not resource_set_q.full(), "PUCCH resource_set_q is full before adding a new resource");
         resource_set_q.push_back(new_res.value());
 
         // Sort the resources in the set based on the first symbol position and number of symbols.
@@ -1131,7 +936,7 @@ pucch_allocator_impl::multiplex_resources(pucch_resource_manager::ue_reservation
   // The PUCCH resource multiplexing algorithm above is specified from the UE's perspective. In the GNB, we need to
   // add an extra resource Format 1 if slot there is a SR opportunity and HARQ bits to be reported with PUCCH
   // Format 1.
-  if (resource_set_q.size() == 1 and resource_set_q.front().format == pucch_format::FORMAT_1 and
+  if (resource_set_q.size() == 1 and resource_set_q.front().res->format() == pucch_format::FORMAT_1 and
       resource_set_q.front().bits.harq_ack_nof_bits != 0 and
       resource_set_q.front().bits.sr_bits != sr_nof_bits::no_sr) {
     const pucch_resource* sr_res = guard.reserve_sr_resource();
@@ -1143,18 +948,24 @@ pucch_allocator_impl::multiplex_resources(pucch_resource_manager::ue_reservation
                                   .sr_bits            = resource_set_q.front().bits.sr_bits,
                                   .csi_part1_nof_bits = 0};
     auto&          sr_grant_f1 = resource_set_q.emplace_back(pucch_grant{.type = pucch_grant_type::sr, .bits = bits});
-    sr_grant_f1.set_res_config(*sr_res);
+    sr_grant_f1.res            = sr_res;
     resource_set_q.front().bits.sr_bits = sr_nof_bits::no_sr;
   }
 
   // Build the final list of PUCCH resources that need to be transmitted.
   for (const auto& mplex_res : resource_set_q) {
+    // Check if the UCI payload fits in the PUCCH resource. For Format 0/1 the payload is structurally bounded, so the
+    // check only applies to Format 2/3/4 resources.
+    if (mplex_res.res->format() >= pucch_format::FORMAT_2 and
+        mplex_res.bits.get_total_bits() > get_max_payload(mplex_res.res->format())) {
+      return {};
+    }
     if (mplex_res.type == pucch_grant_type::harq_ack) {
-      mplexed_grants.harq_resource.emplace(mplex_res);
+      mplexed_grants.harq_ack.emplace(mplex_res);
     } else if (mplex_res.type == pucch_grant_type::sr) {
-      mplexed_grants.sr_resource.emplace(mplex_res);
+      mplexed_grants.sr.emplace(mplex_res);
     } else if (mplex_res.type == pucch_grant_type::csi) {
-      mplexed_grants.csi_resource.emplace(mplex_res);
+      mplexed_grants.csi.emplace(mplex_res);
     }
   }
   return mplexed_grants;
@@ -1190,8 +1001,8 @@ pucch_allocator_impl::merge_pucch_resources(pucch_resource_manager::ue_reservati
       // there can be either a resource with positive SR or a resource with negative SR; in this algorithm we assume
       // the positive SR; we'll add the resource for negative SR later on (the algorithm specified in Section 9.2.5
       // would not work with both resources).
-      if (r_harq.format == pucch_format::FORMAT_0 or r_harq.format == pucch_format::FORMAT_1) {
-        ocudu_assert(r_sr.format == r_harq.format, "The two resources must have the same format");
+      if (r_harq.res->format() == pucch_format::FORMAT_0 or r_harq.res->format() == pucch_format::FORMAT_1) {
+        ocudu_assert(r_sr.res->format() == r_harq.res->format(), "The two resources must have the same format");
         // TODO: Multiplexing of SR + HARQ on F0 needs to be checked, as the TS is not clear about it.
         new_resource              = r_harq;
         new_resource.bits.sr_bits = r_sr.bits.sr_bits;
@@ -1201,7 +1012,7 @@ pucch_allocator_impl::merge_pucch_resources(pucch_resource_manager::ue_reservati
       // PUCCH res set 1. NOTE: This rule is defined in Section 9.2.5.1 or 9.2.5.2 (if any CSI bits), TS 38.213.
       // NOTE: For the case of HARQ-ACK with Format >= 2, the HARQ-ACK resource has HARQ-ACK bits and optionally CSI
       // bits.
-      ocudu_assert(r_sr.format == pucch_format::FORMAT_0 or r_sr.format == pucch_format::FORMAT_1,
+      ocudu_assert(r_sr.res->format() == pucch_format::FORMAT_0 or r_sr.res->format() == pucch_format::FORMAT_1,
                    "The two resources must have the same format");
       // Apply F2 CSI merging rule: SR and CSI PUCCH resources will be multiplexed in the CSI PUCCH resource.
       // A HARQ resource from PUCCH resource set idx 1 already exits. Use that one.
@@ -1214,29 +1025,29 @@ pucch_allocator_impl::merge_pucch_resources(pucch_resource_manager::ue_reservati
       else if (preserve_res_indicator.has_value()) {
         const pucch_resource* harq_res =
             guard.reserve_harq_set_1_resource_by_res_indicator(preserve_res_indicator.value());
-        if (harq_res != nullptr) {
+        if (harq_res == nullptr) {
           return std::nullopt;
         }
         new_resource.harq_id.pucch_set_idx = pucch_res_set_id::set_1;
         new_resource.harq_id.pucch_res_ind = r_harq.harq_id.pucch_res_ind;
-        new_resource.set_res_config(*harq_res);
+        new_resource.res                   = harq_res;
       }
       // Get a new HARQ resource (from PUCCH resource set idx 1) from the resource manager.
       else {
         pucch_harq_resource_alloc_record harq_res = guard.reserve_harq_set_1_resource_next_available();
-        if (harq_res.resource != nullptr) {
+        if (harq_res.resource == nullptr) {
           return std::nullopt;
         }
         new_resource.harq_id.pucch_set_idx = pucch_res_set_id::set_1;
         new_resource.harq_id.pucch_res_ind = harq_res.pucch_res_indicator;
-        new_resource.set_res_config(*harq_res.resource);
+        new_resource.res                   = harq_res.resource;
       }
       // If any CSI bits, these are contained in the HARQ-ACK resource.
       new_resource.bits.harq_ack_nof_bits  = r_harq.bits.harq_ack_nof_bits;
       new_resource.bits.csi_part1_nof_bits = r_harq.bits.csi_part1_nof_bits;
       new_resource.bits.sr_bits            = r_sr.bits.sr_bits;
       // Check if the UCI payload fits in the PUCCH resource.
-      if (new_resource.bits.get_total_bits() > get_max_payload(new_resource.format)) {
+      if (new_resource.bits.get_total_bits() > get_max_payload(new_resource.res->format())) {
         return std::nullopt;
       }
       return new_resource;
@@ -1251,13 +1062,14 @@ pucch_allocator_impl::merge_pucch_resources(pucch_resource_manager::ue_reservati
       const pucch_grant& r_csi = r_0.type == pucch_grant_type::csi ? r_0 : r_1;
       const pucch_grant& r_sr  = r_0.type == pucch_grant_type::sr ? r_0 : r_1;
       //  We don't support SR with Format 0 on the same slot as CSI.
-      ocudu_assert(r_sr.format != pucch_format::FORMAT_0, "SR with Format 0 is not supported on the same slot as CSI");
+      ocudu_assert(r_sr.res->format() != pucch_format::FORMAT_0,
+                   "SR with Format 0 is not supported on the same slot as CSI");
       // Copy the SR bits in the CSI resource.
       new_resource              = r_csi;
       new_resource.bits.sr_bits = r_sr.bits.sr_bits;
 
       // Check if the UCI payload fits in the PUCCH resource.
-      if (new_resource.bits.get_total_bits() > get_max_payload(new_resource.format)) {
+      if (new_resource.bits.get_total_bits() > get_max_payload(new_resource.res->format())) {
         return std::nullopt;
       }
       return new_resource;
@@ -1292,7 +1104,7 @@ pucch_allocator_impl::merge_pucch_resources(pucch_resource_manager::ue_reservati
         }
         new_resource.harq_id.pucch_set_idx = pucch_res_set_id::set_1;
         new_resource.harq_id.pucch_res_ind = r_harq.harq_id.pucch_res_ind;
-        new_resource.set_res_config(*harq_res);
+        new_resource.res                   = harq_res;
       }
 
       new_resource.bits.harq_ack_nof_bits  = r_harq.bits.harq_ack_nof_bits;
@@ -1305,7 +1117,7 @@ pucch_allocator_impl::merge_pucch_resources(pucch_resource_manager::ue_reservati
       }
 
       // Check if the UCI payload fits in the PUCCH resource.
-      if (new_resource.bits.get_total_bits() > get_max_payload(new_resource.format)) {
+      if (new_resource.bits.get_total_bits() > get_max_payload(new_resource.res->format())) {
         return std::nullopt;
       }
       return new_resource;
@@ -1332,13 +1144,13 @@ pucch_allocator_impl::merge_pucch_resources(pucch_resource_manager::ue_reservati
     }
 
     ocudu_assert(r_harq != nullptr and r_sr != nullptr and r_csi != nullptr, "The three resources must be present");
-    if (r_sr->format == pucch_format::FORMAT_0) {
+    if (r_sr->res->format() == pucch_format::FORMAT_0) {
       ocudu_assertion_failure("This case is not yet supported");
       // SR and CSI are not supported on the same slot if SR uses Format 0.
       return std::nullopt;
     }
 
-    if (r_harq->format != pucch_format::FORMAT_0 and r_harq->format != pucch_format::FORMAT_1) {
+    if (r_harq->res->format() != pucch_format::FORMAT_0 and r_harq->res->format() != pucch_format::FORMAT_1) {
       new_resource = *r_harq;
     }
     // NOTE: In this case, the PUCCH resource before merging is from PUCCH resource set 0.
@@ -1353,14 +1165,14 @@ pucch_allocator_impl::merge_pucch_resources(pucch_resource_manager::ue_reservati
       }
       new_resource.harq_id.pucch_set_idx = pucch_res_set_id::set_1;
       new_resource.harq_id.pucch_res_ind = r_harq->harq_id.pucch_res_ind;
-      new_resource.set_res_config(*harq_res);
+      new_resource.res                   = harq_res;
     }
     new_resource.bits.harq_ack_nof_bits  = r_harq->bits.harq_ack_nof_bits;
     new_resource.bits.sr_bits            = r_sr->bits.sr_bits;
     new_resource.bits.csi_part1_nof_bits = r_csi->bits.csi_part1_nof_bits;
 
     // Check if the UCI payload fits in the PUCCH resource.
-    if (new_resource.bits.get_total_bits() > get_max_payload(new_resource.format)) {
+    if (new_resource.bits.get_total_bits() > get_max_payload(new_resource.res->format())) {
       return std::nullopt;
     }
     return new_resource;
@@ -1395,12 +1207,12 @@ std::optional<unsigned> pucch_allocator_impl::allocate_grants(pucch_resource_man
   bool existing_csi_grant_updated = false;
 
   // If there was a CSI grant, re-use the previous one and update the UCI bits with SR.
-  if (grants_to_tx.csi_resource.has_value() and existing_pucchs.pucch_grants.csi_resource.has_value() and
+  if (grants_to_tx.csi.has_value() and existing_pucchs.pucch_grants.csi.has_value() and
       existing_pdus.csi_pdu != nullptr) {
     const auto& csi_pdu = *existing_pdus.csi_pdu;
-    const auto& csi_res = grants_to_tx.csi_resource.value();
-    ocudu_assert(csi_res.format == pucch_format::FORMAT_2 or csi_res.format == pucch_format::FORMAT_3 or
-                     csi_res.format == pucch_format::FORMAT_4,
+    const auto& csi_res = grants_to_tx.csi.value();
+    ocudu_assert(csi_res.res->format() == pucch_format::FORMAT_2 or csi_res.res->format() == pucch_format::FORMAT_3 or
+                     csi_res.res->format() == pucch_format::FORMAT_4,
                  "Invalid PUCCH Format for CSI resource (should be 2, 3 or 4)");
 
     existing_pdus.update_csi_pdu_bits(csi_res.bits.csi_part1_nof_bits, csi_res.bits.sr_bits);
@@ -1408,11 +1220,11 @@ std::optional<unsigned> pucch_allocator_impl::allocate_grants(pucch_resource_man
     existing_csi_grant_updated = true;
   }
   // If there was a SR grant, re-use the previous one and update UCI bits with HARQ bits.
-  else if (grants_to_tx.sr_resource.has_value() and existing_pucchs.pucch_grants.sr_resource.has_value() and
+  else if (grants_to_tx.sr.has_value() and existing_pucchs.pucch_grants.sr.has_value() and
            existing_pdus.sr_pdu != nullptr) {
     const auto& sr_pdu = *existing_pdus.sr_pdu;
-    const auto& sr_res = grants_to_tx.sr_resource.value();
-    ocudu_assert(sr_res.format == pucch_format::FORMAT_0 or sr_res.format == pucch_format::FORMAT_1,
+    const auto& sr_res = grants_to_tx.sr.value();
+    ocudu_assert(sr_res.res->format() == pucch_format::FORMAT_0 or sr_res.res->format() == pucch_format::FORMAT_1,
                  "Invalid PUCCH Format for SR resource (should be 0 or 1)");
 
     existing_pdus.update_sr_pdu_bits(sr_res.bits.sr_bits, sr_res.bits.harq_ack_nof_bits);
@@ -1420,39 +1232,39 @@ std::optional<unsigned> pucch_allocator_impl::allocate_grants(pucch_resource_man
     existing_sr_grant_updated = true;
   }
 
-  if (grants_to_tx.csi_resource.has_value() and not existing_csi_grant_updated) {
-    const auto& csi_res = grants_to_tx.csi_resource.value();
-    ocudu_assert(csi_res.format == pucch_format::FORMAT_2 or csi_res.format == pucch_format::FORMAT_3 or
-                     csi_res.format == pucch_format::FORMAT_4,
+  if (grants_to_tx.csi.has_value() and not existing_csi_grant_updated) {
+    const auto& csi_res = grants_to_tx.csi.value();
+    ocudu_assert(csi_res.res->format() == pucch_format::FORMAT_2 or csi_res.res->format() == pucch_format::FORMAT_3 or
+                     csi_res.res->format() == pucch_format::FORMAT_4,
                  "Invalid PUCCH Format for CSI resource (should be 2, 3, or 4)");
     ocudu_assert(csi_res.bits.harq_ack_nof_bits == 0, "CSI grant cannot contain HARQ-ACK bits");
 
     pucch_info* csi_pdu = existing_pdus.get_next_pdu(pucch_pdus);
-    ocudu_assert(csi_pdu != nullptr and csi_res.pucch_res_cfg != nullptr,
+    ocudu_assert(csi_pdu != nullptr and csi_res.res != nullptr,
                  "Neither the (CSI) return grant nor the PUCCH res configuration can be nullptr");
-    fill_ded_pdu(*csi_pdu, *csi_res.pucch_res_cfg, csi_res.bits, crnti, false);
+    fill_ded_pdu(*csi_pdu, *csi_res.res, csi_res.bits, crnti, false);
     alloc_ctx.log_pdu_alloc(logger.debug, *csi_pdu, "CSI", false);
   }
 
-  if (grants_to_tx.sr_resource.has_value() and not existing_sr_grant_updated) {
-    const auto& sr_res = grants_to_tx.sr_resource.value();
-    ocudu_assert(sr_res.format == pucch_format::FORMAT_0 or sr_res.format == pucch_format::FORMAT_1,
+  if (grants_to_tx.sr.has_value() and not existing_sr_grant_updated) {
+    const auto& sr_res = grants_to_tx.sr.value();
+    ocudu_assert(sr_res.res->format() == pucch_format::FORMAT_0 or sr_res.res->format() == pucch_format::FORMAT_1,
                  "Invalid PUCCH Format for SR resource (should be 0 or 1)");
 
     pucch_info* sr_pdu = existing_pdus.get_next_pdu(pucch_pdus);
-    ocudu_assert(sr_pdu != nullptr and sr_res.pucch_res_cfg != nullptr,
+    ocudu_assert(sr_pdu != nullptr and sr_res.res != nullptr,
                  "Neither the (SR) return grant nor the PUCCH resource configuration can be nullptr");
-    fill_ded_pdu(*sr_pdu, *sr_res.pucch_res_cfg, sr_res.bits, crnti, false);
+    fill_ded_pdu(*sr_pdu, *sr_res.res, sr_res.bits, crnti, false);
     alloc_ctx.log_pdu_alloc(logger.debug, *sr_pdu, "SR", false);
   }
 
-  if (grants_to_tx.harq_resource.has_value()) {
-    const auto& harq_res = grants_to_tx.harq_resource.value();
+  if (grants_to_tx.harq_ack.has_value()) {
+    const auto& harq_res = grants_to_tx.harq_ack.value();
 
     pucch_info* harq_pdu = existing_pdus.get_next_pdu(pucch_pdus);
-    ocudu_assert(harq_pdu != nullptr and harq_res.pucch_res_cfg != nullptr,
+    ocudu_assert(harq_pdu != nullptr and harq_res.res != nullptr,
                  "Neither the (HARQ-ACK) return grant nor the PUCCH resource configuration can be nullptr");
-    fill_ded_pdu(*harq_pdu, *harq_res.pucch_res_cfg, harq_res.bits, crnti, true);
+    fill_ded_pdu(*harq_pdu, *harq_res.res, harq_res.bits, crnti, true);
     alloc_ctx.log_pdu_alloc(logger.debug, *harq_pdu, "HARQ-ACK", false);
   }
 
@@ -1469,7 +1281,7 @@ std::optional<unsigned> pucch_allocator_impl::allocate_grants(pucch_resource_man
   guard.commit();
 
   // The return value is only relevant if the allocation was called for a HARQ-ACK grant.
-  return grants_to_tx.harq_resource.has_value() ? grants_to_tx.harq_resource.value().harq_id.pucch_res_ind : 0U;
+  return grants_to_tx.harq_ack.has_value() ? grants_to_tx.harq_ack.value().harq_id.pucch_res_ind : 0U;
 }
 
 ///////////////  Private helpers   ///////////////
@@ -1514,7 +1326,7 @@ bool pucch_allocator_impl::can_allocate_fallback_pucch(const cell_slot_resource_
     // - If a UE is not provided pdsch-HARQ-ACK-Codebook, the UE generates at most one HARQ-ACK information bit.
     // Since we don't ever expect to have multiple HARQ-ACK bits to be sent in the same slot during fallback, there
     // shouldn't be any existing HARQ-ACK PUCCH grants for this UE. This is a defensive check for possible bugs.
-    const bool has_existing_ded_harq_ack_grant = existing_ue_grants->pucch_grants.harq_resource.has_value();
+    const bool has_existing_ded_harq_ack_grant = existing_ue_grants->pucch_grants.harq_ack.has_value();
     const bool has_existing_common_grant       = existing_ue_grants->has_common_pucch;
     if (has_existing_common_grant or has_existing_ded_harq_ack_grant) {
       alloc_ctx.log_skipped_alloc(
@@ -1522,9 +1334,9 @@ bool pucch_allocator_impl::can_allocate_fallback_pucch(const cell_slot_resource_
       return false;
     }
 
-    ocudu_assert(not(existing_ue_grants->pucch_grants.sr_resource.has_value() and
-                     existing_ue_grants->pucch_grants.csi_resource.has_value()),
-                 "It is expected that there are either no grants, or at most 1 PUCCH grant (SR grant or CSI grant)");
+    ocudu_assert(
+        not(existing_ue_grants->pucch_grants.sr.has_value() and existing_ue_grants->pucch_grants.csi.has_value()),
+        "It is expected that there are either no grants, or at most 1 PUCCH grant (SR grant or CSI grant)");
   }
 
   return true;
@@ -1714,23 +1526,23 @@ void pucch_allocator_impl::remove_unused_pucch_res(pucch_resource_manager::ue_re
   // they were already allocated in the collision manager when reserving the SR and CSI resources.
   // Therefore, after multiplexing HARQ with SR/CSI in this case, we need to take care not to release the SR/CSI
   // resources, or we will risk collisions of the PUCCHs with other UL grants.
-  if (existing_pucchs.pucch_grants.csi_resource.has_value() and not grants_to_tx.csi_resource.has_value()) {
+  if (existing_pucchs.pucch_grants.csi.has_value() and not grants_to_tx.csi.has_value()) {
     // TODO: If using Formats 0 and 2 and HARQ+CSI+SR are all multiplexed together, we should release the CSI resource,
     // since the UE will use SR_F0 or SR_F2. However, this case is not yet supported.
-    if (not(cell_cfg.is_pucch_f0_and_f2() and grants_to_tx.harq_resource.has_value())) {
+    if (not(cell_cfg.is_pucch_f0_and_f2() and grants_to_tx.harq_ack.has_value())) {
       guard.release_csi_resource();
     }
   }
-  if (existing_pucchs.pucch_grants.sr_resource.has_value() and not grants_to_tx.sr_resource.has_value()) {
-    if (not(cell_cfg.is_pucch_f0_and_f2() and grants_to_tx.harq_resource.has_value())) {
+  if (existing_pucchs.pucch_grants.sr.has_value() and not grants_to_tx.sr.has_value()) {
+    if (not(cell_cfg.is_pucch_f0_and_f2() and grants_to_tx.harq_ack.has_value())) {
       guard.release_sr_resource();
     }
   }
 
-  if (existing_pucchs.pucch_grants.harq_resource.has_value() and
-      (not grants_to_tx.harq_resource.has_value() or
-       existing_pucchs.pucch_grants.harq_resource->format != grants_to_tx.harq_resource->format)) {
-    if (existing_pucchs.pucch_grants.harq_resource.value().harq_id.pucch_set_idx == pucch_res_set_id::set_0) {
+  if (existing_pucchs.pucch_grants.harq_ack.has_value() and
+      (not grants_to_tx.harq_ack.has_value() or
+       existing_pucchs.pucch_grants.harq_ack->res->format() != grants_to_tx.harq_ack->res->format())) {
+    if (existing_pucchs.pucch_grants.harq_ack.value().harq_id.pucch_set_idx == pucch_res_set_id::set_0) {
       guard.release_harq_set_0_resource();
     } else {
       guard.release_harq_set_1_resource();

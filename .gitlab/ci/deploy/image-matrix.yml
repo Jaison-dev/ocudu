@@ -7,11 +7,13 @@
 
 .image-build-common:
   extends: .docker-builder
-  stage: build
+  stage: publish
+  timeout: 3 hours
+  retry: 1 # self-retry because they are long jobs that run in the nightly
   variables:
-    UHD_VERSION: "4.6.0.0"
-    DPDK_VERSION: "25.11.2"
-    ROHC_VERSION: "2.3.1"
+    DOCKER_UHD_VERSION: "4.6.0.0"
+    DOCKER_DPDK_VERSION: "25.11.2"
+    DOCKER_ROHC_VERSION: "2.3.1"
     PKG_VERSIONS: ""
     EXTRA_CMAKE_ARGS: "-DCMAKE_BUILD_TYPE=Release"
     REGISTRY_URI: ${CI_REGISTRY}/${CI_PROJECT_PATH}/images
@@ -54,7 +56,7 @@
       if [ -n "${PROMOTE_IMAGE_TAG:-}" ]; then
         VERSION="${PROMOTE_IMAGE_TAG}-${TAG_OS}-${OS_VERSION}${TAG_DRIVER}-${SIMD}"
       else
-        VERSION="${TAG_OS}-${OS_VERSION}${TAG_DRIVER}-${SIMD}-${DATE}"
+        VERSION="${TAG_OS}-${OS_VERSION}${TAG_DRIVER}-${SIMD}-${DATE}_${CI_COMMIT_SHORT_SHA}"
       fi
       export VERSION
     - export PLATFORM="${TARGETARCH}"
@@ -86,9 +88,9 @@
       export BUILD_ARGS="\
       OS=${OS};\
       OS_VERSION=${OS_VERSION};\
-      UHD_VERSION=${UHD_VERSION};\
-      DPDK_VERSION=${DPDK_VERSION};\
-      ROHC_VERSION=${ROHC_VERSION};\
+      UHD_VERSION=${DOCKER_UHD_VERSION};\
+      DPDK_VERSION=${DOCKER_DPDK_VERSION};\
+      ROHC_VERSION=${DOCKER_ROHC_VERSION};\
       OCUDU_IMAGE_VERSION=${VERSION};\
       OCUDU_IMAGE_RELEASE=${CI_COMMIT_SHORT_SHA};\
       MARCH=${MARCH};\
@@ -109,8 +111,17 @@
     reports:
       dotenv: build.env
   rules:
-    - if: $CI_PIPELINE_SOURCE == "parent_pipeline"
+    - if: $ON_MR
+      when: manual
+      allow_failure: true
+    - if: $ON_WEB
+      when: manual
+      allow_failure: true
+    - if: $ON_API
+      when: manual
+      allow_failure: true
     - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Nightly/
+    - if: $ON_MAIN
 
 .matrix-legacy-image:
   parallel:

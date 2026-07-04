@@ -4,11 +4,12 @@
 
 #pragma once
 
-#include "../../config/cell_configuration.h"
-#include "ocudu/ran/resource_allocation/rb_bitmap.h"
+#include "ocudu/ran/antenna_topology.h"
+#include "ocudu/ran/beamforming/beam_weights_codebook.h"
 
 namespace ocudu {
 
-crb_bitmap compute_pucch_crbs(const cell_configuration& cell_cfg);
+/// Generates the beamforming weights codebook for a certain antenna topology.
+beam_weights_codebook generate_beam_weights_codebook(antenna_topology antenna_topology);
 
 } // namespace ocudu

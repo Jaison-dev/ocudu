@@ -66,7 +66,7 @@ void rrc_ue_impl::handle_rrc_setup_request(const asn1::rrc_nr::rrc_setup_request
 
   // Perform various checks to make sure we can serve the RRC Setup Request.
   if (not cu_cp_notifier.on_ue_setup_request()) {
-    logger.log_error("Sending Connection Reject. Cause: RRC connections not allowed");
+    logger.log_warning("Sending Connection Reject. Cause: RRC connections not allowed");
     metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::network_reject);
     on_ue_release_required(ngap_cause_radio_network_t::unspecified);
     return;
@@ -75,7 +75,7 @@ void rrc_ue_impl::handle_rrc_setup_request(const asn1::rrc_nr::rrc_setup_request
   if (du_to_cu_container.empty()) {
     // If the DU to CU container is missing, assume the DU can't serve the UE, so the CU-CP should reject the UE, see
     // TS 38.473 section 8.4.1.2.
-    logger.log_debug("Sending rrcReject. Cause: DU is not able to serve the UE");
+    logger.log_warning("Sending rrcReject. Cause: DU is not able to serve the UE");
     metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::network_reject);
     on_ue_release_required(ngap_cause_radio_network_t::unspecified);
     return;
@@ -131,7 +131,7 @@ void rrc_ue_impl::handle_rrc_reest_request(const asn1::rrc_nr::rrc_reest_request
         {.ue_index = old_ue_reest_context.ue_index, .cause = ngap_cause_radio_network_t::unspecified});
 
     // Reject and release the new UE.
-    logger.log_debug("Sending rrcReject. Cause: DU is not able to serve the UE");
+    logger.log_warning("Sending rrcReject. Cause: DU is not able to serve the UE");
     on_ue_release_required(ngap_cause_radio_network_t::unspecified);
     return;
   }
@@ -158,7 +158,7 @@ void rrc_ue_impl::handle_rrc_resume_request(const asn1::rrc_nr::rrc_resume_reque
   // TS 38.473 section 8.4.1.2.
   if (du_to_cu_container.empty()) {
     // Reject and release the UE.
-    logger.log_debug("Sending rrcReject. Cause: DU is not able to serve the UE");
+    logger.log_warning("Sending rrcReject. Cause: DU is not able to serve the UE");
     // Notify metrics about RRC connection resume followed by network release.
     metrics_notifier.on_rrc_connection_resume_followed_by_network_release(
         asn1_to_resume_cause(msg.rrc_resume_request.resume_cause));
@@ -302,46 +302,27 @@ void rrc_ue_impl::handle_illegal_pdu_integrity(const char* msg, bool integrity_v
   on_ue_release_required(cause_protocol_t::unspecified);
 }
 
-void rrc_ue_impl::handle_ul_dcch_pdu(const srb_id_t srb_id, byte_buffer pdcp_pdu)
+void rrc_ue_impl::handle_ul_dcch_pdu(srb_id_t srb_id, byte_buffer rrc_pdu, bool integrity_verified)
 {
-  logger.log_debug(pdcp_pdu.begin(), pdcp_pdu.end(), "Rx {} PDCP PDU", srb_id);
+  logger.log_debug(rrc_pdu.begin(), rrc_pdu.end(), "Rx {} RRC PDU", srb_id);
 
-  if (context.srbs.find(srb_id) == context.srbs.end()) {
-    logger.log_error(pdcp_pdu.begin(), pdcp_pdu.end(), "Dropping UL-DCCH PDU. Rx {} is not set up", srb_id);
+  if (!context.pdcp_manager.has_srb(srb_id)) {
+    logger.log_error(rrc_pdu.begin(), rrc_pdu.end(), "Dropping UL-DCCH PDU. Rx {} is not set up", srb_id);
     return;
   }
 
-  // Unpack PDCP PDU.
-  pdcp_rx_result pdcp_unpacking_result = context.srbs.at(srb_id).unpack_pdcp_pdu(std::move(pdcp_pdu));
-  if (!pdcp_unpacking_result.is_successful()) {
-    logger.log_info("Requesting UE release. Cause: PDCP unpacking failed with {}",
-                    pdcp_unpacking_result.get_failure_cause());
-    on_ue_release_required(pdcp_unpacking_result.get_failure_cause());
-    return;
-  }
-
-  std::vector<rrc_ue_rx_pdu_info> rrc_pdus = pdcp_unpacking_result.pop_pdus();
-  if (rrc_pdus.empty()) {
-    logger.log_debug(
-        "PDCP did not provide any SDU. PDU could be out-of-order, failed integrity or be outside of the RX window");
-    return;
-  }
-  for (rrc_ue_rx_pdu_info& pdu_info : rrc_pdus) {
-    handle_pdu(srb_id, std::move(pdu_info.rrc_pdu), pdu_info.integrity_verified);
-  }
+  handle_pdu(srb_id, std::move(rrc_pdu), integrity_verified);
 }
 
 void rrc_ue_impl::handle_security_mode_complete(const asn1::rrc_nr::security_mode_complete_s& msg)
 {
-  ocudu_sanity_check(context.srbs.find(srb_id_t::srb1) != context.srbs.end(),
+  ocudu_sanity_check(context.pdcp_manager.has_srb(srb_id_t::srb1),
                      "Attempted to configure security, but there is no interface to PDCP");
 
-  context.srbs.at(srb_id_t::srb1)
-      .enable_rx_security(
-          security::integrity_enabled::on, security::ciphering_enabled::on, cu_cp_ue_notifier.get_rrc_128_as_config());
-  context.srbs.at(srb_id_t::srb1)
-      .enable_tx_security(
-          security::integrity_enabled::on, security::ciphering_enabled::on, cu_cp_ue_notifier.get_rrc_128_as_config());
+  security::sec_128_as_config sec_cfg = cu_cp_ue_notifier.get_rrc_128_as_config();
+  rrc_ue_pdcp_notifier&       srb1    = *context.get_pdcp_notifier(srb_id_t::srb1);
+  srb1.enable_rx_security(security::integrity_enabled::on, security::ciphering_enabled::on, sec_cfg);
+  srb1.enable_tx_security(security::integrity_enabled::on, security::ciphering_enabled::on, sec_cfg);
 }
 
 void rrc_ue_impl::handle_ul_info_transfer(const ul_info_transfer_ies_s& ul_info_transfer)
@@ -386,7 +367,7 @@ void rrc_ue_impl::handle_dl_nas_transport_message(byte_buffer nas_pdu)
       dl_dcch_msg.msg.set_c1().set_dl_info_transfer().crit_exts.set_dl_info_transfer();
   dl_info_transfer.ded_nas_msg = nas_pdu.copy();
 
-  if (context.srbs.find(srb_id_t::srb2) != context.srbs.end()) {
+  if (context.pdcp_manager.has_srb(srb_id_t::srb2)) {
     send_dl_dcch(srb_id_t::srb2, dl_dcch_msg);
   } else {
     send_dl_dcch(srb_id_t::srb1, dl_dcch_msg);
@@ -420,7 +401,7 @@ rrc_ue_security_mode_command_context rrc_ue_impl::get_security_mode_command_cont
 
   rrc_ue_security_mode_command_context smc_ctxt;
 
-  if (context.srbs.find(srb_id_t::srb1) == context.srbs.end()) {
+  if (!context.pdcp_manager.has_srb(srb_id_t::srb1)) {
     logger.log_error("Can't get security mode command. {} is not set up", srb_id_t::srb1);
     return smc_ctxt;
   }
@@ -442,7 +423,7 @@ rrc_ue_security_mode_command_context rrc_ue_impl::get_security_mode_command_cont
 
   // Pack DL DCCH msg.
   pdcp_tx_result pdcp_packing_result =
-      context.srbs.at(srb_id_t::srb1).pack_rrc_pdu(pack_into_pdu(dl_dcch_msg, "SecurityModeCommand"));
+      context.get_pdcp_notifier(srb_id_t::srb1)->on_new_pdu(pack_into_pdu(dl_dcch_msg, "SecurityModeCommand"));
   if (!pdcp_packing_result.is_successful()) {
     logger.log_info("Requesting UE release. Cause: PDCP packing failed with {}",
                     pdcp_packing_result.get_failure_cause());
@@ -567,7 +548,7 @@ rrc_ue_impl::get_rrc_ue_handover_reconfiguration_context(const rrc_reconfigurati
 {
   rrc_ue_handover_reconfiguration_context ho_reconf_ctxt;
 
-  if (context.srbs.find(srb_id_t::srb1) == context.srbs.end()) {
+  if (!context.pdcp_manager.has_srb(srb_id_t::srb1)) {
     logger.log_error("Can't get handover reconfiguration context. {} is not set up", srb_id_t::srb1);
     return ho_reconf_ctxt;
   }
@@ -602,7 +583,7 @@ rrc_ue_impl::get_rrc_ue_handover_reconfiguration_context(const rrc_reconfigurati
     dl_dcch_msg.msg.set_c1().set_rrc_recfg().crit_exts.set_rrc_recfg();
     fill_asn1_rrc_reconfiguration_msg(dl_dcch_msg.msg.c1().rrc_recfg(), ho_reconf_ctxt.transaction_id, request);
     pdcp_tx_result result =
-        context.srbs.at(srb_id_t::srb1).pack_rrc_pdu(pack_into_pdu(dl_dcch_msg, "RRCReconfiguration"));
+        context.get_pdcp_notifier(srb_id_t::srb1)->on_new_pdu(pack_into_pdu(dl_dcch_msg, "RRCReconfiguration"));
     if (!result.is_successful()) {
       logger.log_info("Requesting UE release. Cause: PDCP packing failed with {}", result.get_failure_cause());
       on_ue_release_required(result.get_failure_cause());
@@ -620,7 +601,7 @@ rrc_ue_impl::get_rrc_ue_cond_reconfiguration_context(const rrc_reconfiguration_p
 {
   rrc_ue_cond_reconfiguration_context cond_reconf_ctxt;
 
-  if (context.srbs.find(srb_id_t::srb1) == context.srbs.end()) {
+  if (!context.pdcp_manager.has_srb(srb_id_t::srb1)) {
     logger.log_error("Can't get CHO reconfiguration context. {} is not set up", srb_id_t::srb1);
     return cond_reconf_ctxt;
   }
@@ -747,7 +728,7 @@ rrc_ue_impl::get_rrc_ue_cond_reconfiguration_context(const rrc_reconfiguration_p
 
   // Pack DL DCCH message.
   pdcp_tx_result pdcp_packing_result =
-      context.srbs.at(srb_id_t::srb1).pack_rrc_pdu(pack_into_pdu(dl_dcch_msg, "CHO RRCReconfiguration"));
+      context.get_pdcp_notifier(srb_id_t::srb1)->on_new_pdu(pack_into_pdu(dl_dcch_msg, "CHO RRCReconfiguration"));
 
   if (!pdcp_packing_result.is_successful()) {
     logger.log_info("Requesting UE release. Cause: PDCP packing failed with {}",
@@ -823,6 +804,7 @@ bool rrc_ue_impl::store_ue_capabilities(byte_buffer ue_capabilities)
   asn1::cbit_ref                            bref2(
       {ue_radio_access_cap_info.crit_exts.c1().ue_radio_access_cap_info().ue_radio_access_cap_info.begin(),
                                   ue_radio_access_cap_info.crit_exts.c1().ue_radio_access_cap_info().ue_radio_access_cap_info.end()});
+
   if (asn1::unpack_dyn_seq_of(ue_cap_rat_container_list, bref2, 0, 8) != asn1::OCUDUASN_SUCCESS) {
     logger.log_error("Couldn't unpack UE Capability RAT Container List RRC container");
     return false;
@@ -860,7 +842,7 @@ rrc_ue_impl::get_rrc_ue_release_context(bool                                    
   release_context.user_location_info.tai    = {context.plmn_id, context.cell.tac};
 
   if (requires_rrc_message) {
-    if (context.srbs.empty()) {
+    if (context.pdcp_manager.get_srb_ids().empty()) {
       // SRB1 was not created, so we need to reject the UE.
       // Create and RRCReject container, see section 5.3.15 in TS 38.331.
       dl_ccch_msg_s dl_ccch_msg;
@@ -879,7 +861,7 @@ rrc_ue_impl::get_rrc_ue_release_context(bool                                    
       log_rrc_message(logger, Tx, release_context.rrc_pdu, dl_ccch_msg, srb_id_t::srb0, "CCCH DL");
     } else {
       // Prepare SRB1 RRC Release PDU to return.
-      if (context.srbs.find(srb_id_t::srb1) == context.srbs.end()) {
+      if (!context.pdcp_manager.has_srb(srb_id_t::srb1)) {
         logger.log_error("Can't create RRCRelease PDU. Rx {} is not set up", srb_id_t::srb1);
         return release_context;
       }
@@ -923,9 +905,9 @@ rrc_ue_impl::get_rrc_ue_release_context(bool                                    
         nr_info.ssb_subcarrier_spacing          = subcarrier_spacing_to_rrc_asn1(redirect_nr_info->ssb_scs);
       }
 
-      // Pack DL CCCH msg.
+      // Pack DL DCCH msg.
       pdcp_tx_result pdcp_packing_result =
-          context.srbs.at(srb_id_t::srb1).pack_rrc_pdu(pack_into_pdu(dl_dcch_msg, "RRCRelease"));
+          context.get_pdcp_notifier(srb_id_t::srb1)->on_new_pdu(pack_into_pdu(dl_dcch_msg, "RRCRelease"));
       if (!pdcp_packing_result.is_successful()) {
         logger.log_info("Requesting UE release. Cause: PDCP packing failed with {}",
                         pdcp_packing_result.get_failure_cause());
@@ -1108,9 +1090,13 @@ byte_buffer rrc_ue_impl::handle_rrc_handover_command(byte_buffer cmd)
     return ho_reconf_pdu;
   }
 
-  // Pack DL CCCH msg.
-  pdcp_tx_result pdcp_packing_result =
-      context.srbs.at(srb_id_t::srb1).pack_rrc_pdu(pack_into_pdu(dl_dcch_msg, "RRCReconfiguration"));
+  // Pack DL DCCH msg.
+  rrc_ue_pdcp_notifier* srb1_notifier = context.get_pdcp_notifier(srb_id_t::srb1);
+  if (srb1_notifier == nullptr) {
+    logger.log_error("Can't pack handover command. {} is not set up", srb_id_t::srb1);
+    return ho_reconf_pdu;
+  }
+  pdcp_tx_result pdcp_packing_result = srb1_notifier->on_new_pdu(pack_into_pdu(dl_dcch_msg, "RRCReconfiguration"));
   if (!pdcp_packing_result.is_successful()) {
     logger.log_info("Requesting UE release. Cause: PDCP packing failed with {}",
                     pdcp_packing_result.get_failure_cause());

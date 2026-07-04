@@ -12,14 +12,14 @@
 #include "../support/mcs_calculator.h"
 #include "../support/pdsch/pdsch_resource_allocation.h"
 #include "../support/prbs_calculator.h"
-#include "../support/pucch/pucch_guardbands.h"
-#include "../support/rb_helper.h"
 #include "../uci_scheduling/uci_allocator.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/sch/tbs_calculator.h"
 #include "ocudu/ran/transform_precoding/transform_precoding_helpers.h"
+#include "ocudu/scheduler/config/pucch_guardbands.h"
 #include "ocudu/scheduler/config/pusch_td_resource_indices.h"
 #include "ocudu/scheduler/result/pusch_info.h"
+#include "ocudu/scheduler/support/rb_helper.h"
 #include "ocudu/support/format/custom_formattable.h"
 #include <algorithm>
 
@@ -43,7 +43,10 @@ ue_fallback_scheduler::ue_fallback_scheduler(const scheduler_ue_expert_config& e
   ss_cfg(cell_cfg.params.dl_cfg_common.init_dl_bwp.pdcch_common
              .search_spaces[cell_cfg.params.dl_cfg_common.init_dl_bwp.pdcch_common.ra_search_space_id]),
   cs_cfg(cell_cfg.get_common_coreset(ss_cfg.get_coreset_id())),
-  pucch_crbs(ocudu::compute_pucch_crbs(cell_cfg)),
+  pucch_crbs(
+      ocudu::compute_pucch_crbs(cell_cfg.params.ul_cfg_common.init_ul_bwp.generic_params.crbs,
+                                cell_cfg.params.ul_cfg_common.init_ul_bwp.pucch_cfg_common->pucch_resource_common,
+                                cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated)),
   logger(ocudulog::fetch_basic_logger("SCHED"))
 {
   // Pre-reserve memory to avoid allocations in RT.
@@ -235,7 +238,13 @@ void ue_fallback_scheduler::schedule_ul_new_tx_and_retx(cell_resource_allocator&
 {
   // Processes all the UL UEs at once, including UEs with new transmissions and UEs with retransmissions.
   for (auto next_ue = pending_ul_ues.begin(); next_ue != pending_ul_ues.end();) {
-    auto&                u       = ues[*next_ue];
+    auto& u = ues[*next_ue];
+    // While the UE is in pending_cfra state, its UL HARQ process 0 (Msg3) is owned by the RA scheduler until Msg3 is
+    // ACKed. Scheduling a UL grant here would collide with the RA scheduler on the same HARQ process, so skip it.
+    if (u.get_pcell().get_pcell_state().conres_st == ue_conres_state::pending_cfra) {
+      ++next_ue;
+      continue;
+    }
     ul_srb_sched_outcome outcome = schedule_ul_ue(res_alloc, u);
     if (outcome == ul_srb_sched_outcome::stop_ul_scheduling) {
       // If there is no PDCCH space, then stop the scheduling for all UL UEs.
@@ -970,11 +979,14 @@ ue_fallback_scheduler::ul_srb_sched_outcome ue_fallback_scheduler::schedule_ul_u
 
   // Fetch applicable PUSCH Time Domain resource index list.
   // NOTE: We run cell_cfg.ul_cfg_common.init_ul_bwp.pusch_cfg_common.has_value() sanity check in the constructor.
+  constexpr bool                                                        is_fallback = true;
   static_vector<unsigned, pusch_constants::MAX_NOF_PUSCH_TD_RES_ALLOCS> pusch_td_res_index_list =
       get_pusch_td_resource_indices(pdcch_slot,
                                     cell_cfg.params.tdd_cfg,
                                     cell_cfg.params.ul_cfg_common.init_ul_bwp.pusch_cfg_common.value(),
-                                    cell_cfg.dl_data_to_ul_ack);
+                                    cell_cfg.dl_data_to_ul_ack,
+                                    /* ss_info */ nullptr,
+                                    is_fallback);
 
   if (is_retx) {
     ocudu_sanity_check(h_ul_retx->get_grant_params().dci_cfg_type == dci_ul_rnti_config_type::c_rnti_f0_0,

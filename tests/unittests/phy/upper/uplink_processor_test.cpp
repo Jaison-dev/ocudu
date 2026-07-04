@@ -81,11 +81,11 @@ protected:
   static constexpr slot_point slot            = {0, 9};
 
   const uplink_pdu_slot_repository::pusch_pdu pusch_pdu = {
-      .harq_id = 0,
+      .harq_id = to_harq_id(0),
       .tb_size = units::bytes(8),
       .pdu     = {.context       = std::nullopt,
                   .slot          = slot,
-                  .rnti          = 8323,
+                  .rnti          = to_rnti(8323),
                   .bwp_size_rb   = 25,
                   .bwp_start_rb  = 0,
                   .cp            = cyclic_prefix::NORMAL,
@@ -115,7 +115,7 @@ protected:
       .config  = pucch_processor::format0_configuration{.context              = std::nullopt,
                                                         .slot                 = slot,
                                                         .cp                   = cyclic_prefix::NORMAL,
-                                                        .bwp_size_rb          = 275,
+                                                        .bwp_size_rb          = MAX_NOF_PRBS,
                                                         .bwp_start_rb         = 0,
                                                         .starting_prb         = 0,
                                                         .second_hop_prb       = 270,

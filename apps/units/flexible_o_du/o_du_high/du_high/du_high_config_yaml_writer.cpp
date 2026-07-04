@@ -7,15 +7,17 @@
 #include "du_high_config.h"
 #include "ntn/du_high_ntn_config_yaml_writer.h"
 #include "ocudu/adt/span.h"
+#include "ocudu/adt/static_vector.h"
 
 using namespace ocudu;
 
 static void fill_du_high_metrics_layers_section(YAML::Node node, const du_high_unit_metrics_layer_config& config)
 {
-  node["enable_sched"]   = config.enable_scheduler;
-  node["enable_rlc"]     = config.enable_rlc;
-  node["enable_mac"]     = config.enable_mac;
-  node["enable_du_proc"] = config.enable_du_proc;
+  node["enable_sched"]    = config.enable_scheduler;
+  node["enable_sched_ue"] = config.enable_scheduler_ue;
+  node["enable_rlc"]      = config.enable_rlc;
+  node["enable_mac"]      = config.enable_mac;
+  node["enable_du_proc"]  = config.enable_du_proc;
 }
 
 static void fill_du_high_metrics_section(YAML::Node node, const du_high_unit_metrics_config& config)
@@ -330,6 +332,7 @@ static YAML::Node build_du_high_pusch_section(const du_high_unit_pusch_config& c
   node["olla_snr_inc_step"]            = config.olla_snr_inc;
   node["olla_target_bler"]             = config.olla_target_bler;
   node["olla_max_snr_offset"]          = config.olla_max_snr_offset;
+  node["olla_min_pusch_snr"]           = config.olla_min_pusch_snr;
   node["dmrs_additional_position"]     = config.dmrs_add_pos;
   node["min_rb_size"]                  = config.min_rb_size;
   node["max_rb_size"]                  = config.max_rb_size;
@@ -754,11 +757,22 @@ static void fill_du_high_f1u_qos_section(YAML::Node node, const du_high_unit_f1u
   node["backoff_timer"] = config.t_notify;
 }
 
+static void fill_du_high_mac_qos_section(YAML::Node node, const du_high_unit_mac_config& config)
+{
+  YAML::Node trig_node    = node["triggered_ul_grant"];
+  trig_node["delay"]      = static_cast<unsigned>(config.triggered_ul_grant->delay.count());
+  trig_node["grant_size"] = static_cast<unsigned>(config.triggered_ul_grant->grant_size.value());
+}
+
 static void fill_du_high_qos_entry(YAML::Node node, const du_high_unit_qos_config& config)
 {
   node["five_qi"] = five_qi_to_uint(config.five_qi);
   fill_du_high_rlc_qos_section(node["rlc"], config.rlc);
   fill_du_high_f1u_qos_section(node["f1u_du"], config.f1u_du);
+  // The MAC section is only emitted when it carries non-default values (optional triggered UL grant).
+  if (config.mac.triggered_ul_grant.has_value()) {
+    fill_du_high_mac_qos_section(node["mac"], config.mac);
+  }
 }
 
 static YAML::Node get_last_entry(YAML::Node node)
@@ -814,6 +828,9 @@ static void build_du_high_sbr_section(YAML::Node& node, const std::map<srb_id_t,
     YAML::Node entry;
     entry["srb_id"] = cell.second.srb_id;
     fill_du_high_am_section(entry["rlc"], cell.second.rlc);
+    if (cell.second.mac.triggered_ul_grant.has_value()) {
+      entry["mac"]["triggered_ul_grant"]["delay"] = cell.second.mac.triggered_ul_grant->delay.count();
+    }
     node["srbs"].push_back(entry);
   }
 }

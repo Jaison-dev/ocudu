@@ -4,15 +4,16 @@
 
 #include "../../../phy/support/resource_grid_test_doubles.h"
 #include "../../../phy/upper/downlink_processor_test_doubles.h"
-#include "../../../phy/upper/uplink_request_processor_test_doubles.h"
 #include "fapi_to_phy_fastpath_translator.h"
 #include "message_builder_helpers.h"
 #include "ocudu/fapi_adaptor/precoding_matrix_table_generator.h"
 #include "ocudu/fapi_adaptor/uci_part2_correspondence_generator.h"
+#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/phy/support/resource_grid_pool.h"
 #include "ocudu/phy/upper/downlink_processor.h"
 #include "ocudu/phy/upper/uplink_pdu_slot_repository.h"
 #include "ocudu/phy/upper/uplink_pdu_validator.h"
+#include "ocudu/phy/upper/uplink_request_processor.h"
 #include "ocudu/support/executors/manual_task_worker.h"
 #include <gtest/gtest.h>
 
@@ -235,7 +236,8 @@ protected:
       ul_request_processor,
       pdu_repo,
       ul_pdu_validator,
-      std::move(std::get<std::unique_ptr<precoding_matrix_repository>>(generate_precoding_matrix_tables(1, 0))),
+      std::move(std::get<std::unique_ptr<precoding_matrix_repository>>(
+          generate_precoding_matrix_tables(pmi_codebook_one_port{}, 0))),
       std::move(std::get<std::unique_ptr<uci_part2_correspondence_repository>>(generate_uci_part2_correspondence(1)))};
   fapi_to_phy_fastpath_translator translator;
 
@@ -440,7 +442,8 @@ TEST_F(fapi_to_phy_translator_fixture, empty_ul_tti_generates_request_when_allow
        ul_request_processor,
        pdu_repo,
        ul_pdu_validator,
-       std::move(std::get<std::unique_ptr<precoding_matrix_repository>>(generate_precoding_matrix_tables(1, 0))),
+       std::move(std::get<std::unique_ptr<precoding_matrix_repository>>(
+           generate_precoding_matrix_tables(pmi_codebook_one_port{}, 0))),
        std::move(
            std::get<std::unique_ptr<uci_part2_correspondence_repository>>(generate_uci_part2_correspondence(1)))});
 

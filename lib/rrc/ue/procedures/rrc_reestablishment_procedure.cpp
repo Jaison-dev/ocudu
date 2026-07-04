@@ -53,7 +53,7 @@ void rrc_reestablishment_procedure::operator()(coro_context<async_task<void>>& c
   // Verify if we are in conditions for a Reestablishment, or should opt for RRC Setup as fallback.
   if (not is_reestablishment_accepted()) {
     CORO_AWAIT(handle_rrc_reestablishment_fallback());
-    logger.log_debug("\"{}\" finalized", name());
+    logger.log_info("\"{}\" finished successfully", name());
     CORO_EARLY_RETURN();
   }
 
@@ -112,9 +112,10 @@ void rrc_reestablishment_procedure::operator()(coro_context<async_task<void>>& c
     }
 
   } else {
-    logger.log_warning(
-        "\"{}\" for old_ue={} timed out after {}ms", name(), old_ue_reest_context.ue_index, procedure_timeout.count());
-    logger.log_info("\"{}\" for old_ue={} failed", name(), old_ue_reest_context.ue_index);
+    logger.log_warning("\"{}\" for old_ue={} failed. Cause: timed out after {}ms",
+                       name(),
+                       old_ue_reest_context.ue_index,
+                       procedure_timeout.count());
   }
 
   // Notify CU-CP to remove the old UE.
@@ -287,16 +288,15 @@ void rrc_reestablishment_procedure::send_rrc_reestablishment()
 
 void rrc_reestablishment_procedure::enable_srb1_ciphering()
 {
-  auto srb_it = context.srbs.find(srb_id_t::srb1);
-  if (srb_it == context.srbs.end()) {
+  if (!context.pdcp_manager.has_srb(srb_id_t::srb1)) {
     logger.log_error("Could not enable ciphering for SRB1. Cause: SRB1 not found in the UE context");
     return;
   }
 
-  srb_it->second.enable_rx_security(
-      security::integrity_enabled::on, security::ciphering_enabled::on, cu_cp_ue_notifier.get_rrc_128_as_config());
-  srb_it->second.enable_tx_security(
-      security::integrity_enabled::on, security::ciphering_enabled::on, cu_cp_ue_notifier.get_rrc_128_as_config());
+  security::sec_128_as_config sec_cfg = cu_cp_ue_notifier.get_rrc_128_as_config();
+  rrc_ue_pdcp_notifier&       srb1    = *context.get_pdcp_notifier(srb_id_t::srb1);
+  srb1.enable_rx_security(security::integrity_enabled::on, security::ciphering_enabled::on, sec_cfg);
+  srb1.enable_tx_security(security::integrity_enabled::on, security::ciphering_enabled::on, sec_cfg);
 }
 
 void rrc_reestablishment_procedure::log_rejected_reestablishment(const char* cause_str)

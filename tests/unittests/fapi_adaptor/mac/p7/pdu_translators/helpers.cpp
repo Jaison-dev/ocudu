@@ -274,12 +274,14 @@ static pdsch_information fill_valid_pdsch_information(coreset_configuration& cor
     auto&                       pmi        = csi_report.emplace<pmi_two_antenna_port>();
     pmi.pmi                                = 1;
   } else if (nof_ports == 4) {
-    pdsch_precoding_info& pm               = info.precoding.emplace();
-    pm.nof_rbs_per_prg                     = 273U;
-    precoding_matrix_indicator& csi_report = pm.prg_infos.emplace_back();
-    auto&                       pmi        = csi_report.emplace<pmi_typeI_single_panel>();
-    pmi.i_2                                = 1;
-    pmi.i_1_1                              = 1;
+    pdsch_precoding_info& pm = info.precoding.emplace();
+    pm.nof_rbs_per_prg       = 273U;
+    pm.prg_infos.emplace_back().emplace<pmi_typeI_single_panel>(pmi_typeI_single_panel{
+        pmi_codebook_typeI_single_panel{pmi_codebook_single_panel_config::two_one, pmi_codebook_typeI_mode::one},
+        1,
+        std::nullopt,
+        std::nullopt,
+        1});
   }
 
   // By default, fill 1-port precoding matrix, which means not configuring the precoding in the 'pdsch_information'
@@ -557,6 +559,9 @@ ul_sched_info_test_helper unittests::build_valid_pusch_pdu()
       pmi_codebook_typeI_single_panel{pmi_codebook_single_panel_config::two_one, pmi_codebook_typeI_mode::one},
       ri_restriction_type({true, true, true, true}),
       csi_report_quantities::cri_ri_li_pmi_cqi};
+
+  // Rapid.
+  info.context.rapid = 123;
 
   return helper;
 }

@@ -31,7 +31,9 @@
 #include "ocudu/ran/subcarrier_spacing.h"
 #include "ocudu/ran/tac.h"
 #include "ocudu/scheduler/config/scheduler_expert_config.h"
+#include "ocudu/support/units.h"
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <string>
 #include <vector>
@@ -317,6 +319,8 @@ struct du_high_unit_pusch_config {
   float olla_target_bler{0.01};
   /// Maximum CQI offset that the OLLA algorithm can apply to the reported CQI.
   float olla_max_snr_offset{5.0};
+  /// Minimum PUSCH SINR, in dB, below which a CRC is ignored by the UL OLLA algorithm.
+  float olla_min_pusch_snr{-10.0};
   /// Position for additional DM-RS in UL (see TS 38.211, clause 6.4.1.1.3).
   unsigned dmrs_add_pos{2};
   /// Minimum number of RBs for resource allocation of UE PUSCHs.
@@ -1192,8 +1196,10 @@ struct du_high_unit_cell_config {
 /// Configuration to enable/disable metrics per layer.
 struct du_high_unit_metrics_layer_config {
   bool enable_scheduler = true;
-  bool enable_rlc       = false;
-  bool enable_mac       = false;
+  /// Enable per-UE scheduler metrics. Only takes effect when scheduler metrics are enabled.
+  bool enable_scheduler_ue = true;
+  bool enable_rlc          = false;
+  bool enable_mac          = false;
   /// Enable DU management and control procedure metrics.
   bool enable_du_proc = false;
 
@@ -1280,10 +1286,23 @@ struct du_high_unit_rlc_am_config {
   du_high_unit_rlc_rx_am_config rx;
 };
 
-/// QoS configuration
+/// Proactive UL grant triggered in reaction to a DL allocation on an SRB. Presence enables the feature; the grant size
+/// is fixed internally. Currently supported only for SRB1.
+struct du_high_unit_srb_triggered_ul_grant_config {
+  // Minimum delay between DL PDCCH and UL PDCCH grant in ms.
+  std::chrono::milliseconds delay{10};
+};
+
+/// MAC scheduler configuration for an SRB.
+struct du_high_unit_srb_mac_config {
+  std::optional<du_high_unit_srb_triggered_ul_grant_config> triggered_ul_grant;
+};
+
+/// SRB configuration
 struct du_high_unit_srb_config {
-  unsigned                   srb_id;
-  du_high_unit_rlc_am_config rlc;
+  unsigned                    srb_id;
+  du_high_unit_rlc_am_config  rlc;
+  du_high_unit_srb_mac_config mac;
 };
 
 /// F1-U configuration at DU side
@@ -1320,8 +1339,10 @@ struct du_high_unit_rlc_config {
 
 /// Proactive UL grant triggered in reaction to a DL allocation, per 5QI.
 struct du_high_unit_triggered_ul_grant_config {
-  uint8_t  delay_slots = 3;   // Minimum slots delay between PDSCH and UL PDCCH grant.
-  unsigned grant_size  = 512; // Value of triggered ul grant in bytes.
+  // Minimum delay between PDSCH and UL PDCCH grant in ms.
+  std::chrono::milliseconds delay{3};
+  // Value of triggered ul grant in bytes.
+  units::bytes grant_size{512};
 };
 
 /// MAC scheduler configuration per 5QI.

@@ -374,7 +374,7 @@ static std::vector<test_case_type> generate_test_cases(const test_profile& profi
           // Build the PUSCH PDU configuration.
           pusch_processor::pdu_t config = {};
           config.slot                   = slot_point(to_numerology_value(profile.scs), 0);
-          config.rnti                   = 1;
+          config.rnti                   = to_rnti(1);
           config.bwp_size_rb            = nof_prb;
           config.bwp_start_rb           = 0;
           config.cp                     = profile.cp;
@@ -538,10 +538,7 @@ static std::shared_ptr<pusch_processor_factory> create_pusch_processor_factory()
   std::shared_ptr<short_block_detector_factory> short_block_det_factory = create_short_block_detector_factory_sw();
   TESTASSERT(short_block_det_factory);
 
-  std::shared_ptr<dft_processor_factory> dft_factory = create_dft_processor_factory_fftw_fast();
-  if (!dft_factory) {
-    dft_factory = create_dft_processor_factory_generic();
-  }
+  std::shared_ptr<dft_processor_factory> dft_factory = create_dft_processor_factory();
   TESTASSERT(dft_factory, "Cannot create DFT factory.");
 
   std::shared_ptr<time_alignment_estimator_factory> ta_estimator_factory =

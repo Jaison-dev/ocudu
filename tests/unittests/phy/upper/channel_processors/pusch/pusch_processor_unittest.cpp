@@ -10,6 +10,7 @@
 #include "pusch_demodulator_test_doubles.h"
 #include "pusch_processor_result_test_doubles.h"
 #include "ulsch_demultiplex_test_doubles.h"
+#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ocuduvec/compare.h"
 #include "ocudu/phy/upper/channel_processors/pusch/factories.h"
 #include "ocudu/ran/pusch/ulsch_info.h"
@@ -153,7 +154,7 @@ protected:
 
     // Generate PDU.
     pdu.slot                 = slot_point(numerology, slot_count_dist(rgen) % (10240 * nof_slots_per_subframe));
-    pdu.rnti                 = rnti_dist(rgen);
+    pdu.rnti                 = to_rnti(rnti_dist(rgen));
     pdu.bwp_start_rb         = bwp_start_dist(rgen);
     pdu.bwp_size_rb          = std::min(static_cast<unsigned>(MAX_NOF_PRBS) - pdu.bwp_start_rb, bwp_size_dist(rgen));
     pdu.cp                   = cyclic_prefix_conf;
