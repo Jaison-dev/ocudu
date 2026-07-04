@@ -26,6 +26,8 @@ static rrc_cfg_t create_rrc_config(const cu_cp_configuration& cu_cp_cfg)
   rrc_cfg.enc_algo_pref_list             = cu_cp_cfg.security.enc_algo_pref_list;
   rrc_cfg.srb2_cfg                       = cu_cp_cfg.bearers.srb2_cfg;
   rrc_cfg.drb_config                     = cu_cp_cfg.bearers.drb_config;
+  /// Pass the value through layers
+  rrc_cfg.rrc_reject_wait_time_s = cu_cp_cfg.rrc.rrc_reject_wait_time_s;
   return rrc_cfg;
 }
 
@@ -319,6 +321,11 @@ du_processor_impl::handle_ue_rrc_context_creation_request(const ue_rrc_context_c
     // Check that UE can be served by this CU.
     if (ue_mng.ue_admission_limit_reached()) {
       logger.warning("ue={}: UE admission limit reached", req.ue_index);
+      // Genuine new connection attempt, RRC connection establishment cause updated.
+      // Trigger should be here to avoid double counting at rrc_ue_impl::handle_rrc_setup_request
+      rrc->handle_attempted_rrc_setup(establishment_cause_t::unknown);
+      // Update the RRC connection establishment fail cause
+      rrc->handle_failed_rrc_connection_establishment(establishment_fail_cause_t::network_reject);
       // Schedule UE context release and return error response.
       release_ue(req.ue_index);
       return make_unexpected(default_error_t{});

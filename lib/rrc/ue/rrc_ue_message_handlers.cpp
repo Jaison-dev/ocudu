@@ -849,9 +849,14 @@ rrc_ue_impl::get_rrc_ue_release_context(bool                                    
       // SRB1 was not created, so we create a RRC Container with RRCReject.
       rrc_reject_ies_s& reject = dl_ccch_msg.msg.set_c1().set_rrc_reject().crit_exts.set_rrc_reject();
 
-      // See TS 38.331, RejectWaitTime.
-      reject.wait_time_present = true;
-      reject.wait_time         = rrc_reject_max_wait_time_s;
+      if (context.cfg.rrc_reject_wait_time_s.has_value()) {
+        // See TS 38.331, RejectWaitTime.
+        reject.wait_time_present = true;
+        // reject.wait_time         = rrc_reject_max_wait_time_s; //original
+        /// Read the rrc_reject_wait_time from configuration file,
+        /// instead of /lib/rrc/ue/rrc_ue_impl.h
+        reject.wait_time = context.cfg.rrc_reject_wait_time_s.value();
+      }
 
       // Pack DL CCCH msg.
       release_context.rrc_pdu = pack_into_pdu(dl_ccch_msg, "RRCReject");

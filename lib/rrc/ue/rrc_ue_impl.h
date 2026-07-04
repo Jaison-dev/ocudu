@@ -163,7 +163,8 @@ private:
   std::unique_ptr<rrc_ue_event_manager> event_mng;
 
   /// RRC timer constants
-  const unsigned rrc_reject_max_wait_time_s = 16;
+  /// This is moved to context.cfg which is provided from configuration file.
+  // const unsigned rrc_reject_max_wait_time_s = 16;
 };
 
 } // namespace ocudu::ocucp

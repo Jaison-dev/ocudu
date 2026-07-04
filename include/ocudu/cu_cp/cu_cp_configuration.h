@@ -107,6 +107,8 @@ struct cu_cp_configuration {
     std::chrono::milliseconds rrc_procedure_guard_time_ms{1000};
     /// Version of the RRC.
     unsigned rrc_version = 2;
+    /// Optional: rrc_reject_wait_time_s
+    std::optional<uint8_t> rrc_reject_wait_time_s;
   };
 
   struct security_params {
