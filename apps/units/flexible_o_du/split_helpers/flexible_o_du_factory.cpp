@@ -124,17 +124,19 @@ generate_o_du_ru_config(span<const odu::du_cell_config> cells, unsigned max_proc
   return out_cfg;
 }
 
-/// Converts app-level ntn_config to library-level ntn_assistance_info.
-static ocudu_ntn::ntn_assistance_info convert_ntn_config_to_assistance_info(const du_high_unit_cell_ntn_config& cfg)
+/// Converts app-level ntn_config to library-level ntn_serving_cell_config.
+static ocudu_ntn::ntn_serving_cell_config
+convert_ntn_config_to_serving_cell_config(const du_high_unit_cell_ntn_config& cfg)
 {
-  ocudu_ntn::ntn_assistance_info info = {};
+  ocudu_ntn::ntn_serving_cell_config info = {};
 
   // SIB19 fields exempt from valuetag.
   info.moving_reference_location = cfg.moving_ref_location;
-  info.ephemeris_info            = cfg.ephemeris_info;
-  info.ta_info                   = cfg.ta_info;
-  info.epoch_time                = cfg.epoch_time;
-  info.ntn_ul_sync_validity_dur  = cfg.ntn_ul_sync_validity_dur;
+  if (cfg.ta_info) {
+    info.ta_common_offset = cfg.ta_info->ta_common_offset;
+  }
+  info.epoch_time               = cfg.epoch_time;
+  info.ntn_ul_sync_validity_dur = cfg.ntn_ul_sync_validity_dur;
 
   // SIB19 fields tracked by valuetag.
   info.reference_location    = cfg.reference_location;
@@ -145,45 +147,107 @@ static ocudu_ntn::ntn_assistance_info convert_ntn_config_to_assistance_info(cons
   info.polarization          = cfg.polarization;
   info.ta_report             = cfg.ta_report;
 
-  // SIB19 neighbor cells.
-  for (const auto& ncell : cfg.ncells) {
-    info.ncells.push_back(ncell);
-  }
-
-  // SIB19 tracked fields (R18 extensions).
-  info.sat_switch_with_resync = cfg.sat_switch_with_resync;
-
   // Metadata fields.
-  info.epoch_timestamp      = cfg.epoch_timestamp;
-  info.epoch_sfn_offset     = cfg.epoch_sfn_offset;
-  info.use_state_vector     = cfg.use_state_vector;
-  info.feeder_link_info     = cfg.feeder_link_info;
-  info.ntn_gateway_location = cfg.ntn_gateway_location;
-  info.propagator_type      = cfg.propagator_type;
+  info.epoch_sfn_offset = cfg.epoch_sfn_offset;
+  info.use_state_vector = cfg.use_state_vector;
+  info.feeder_link_info = cfg.feeder_link_info;
 
   return info;
+}
+
+/// \brief Appends a new satellite config and returns its assigned index.
+static unsigned add_satellite_config(ocudu_ntn::ntn_configuration_manager_config&                   out_cfg,
+                                     unsigned&                                                      next_satellite_idx,
+                                     std::optional<std::chrono::system_clock::time_point>           epoch_timestamp,
+                                     const std::variant<ecef_coordinates_t, orbital_coordinates_t>& ephemeris_info,
+                                     const std::optional<geodetic_coordinates_t>& ntn_gateway_location,
+                                     const std::optional<ta_info_t>&              ta_info,
+                                     ocudu_ntn::orbit_propagator_type             propagator_type)
+{
+  unsigned sat_idx = next_satellite_idx++;
+  out_cfg.satellites.push_back(
+      {sat_idx, epoch_timestamp, ephemeris_info, ntn_gateway_location, ta_info, propagator_type});
+  return sat_idx;
 }
 
 static ocudu_ntn::ntn_configuration_manager_config
 generate_ntn_configuration_manager_config(const gnb_id_t& gnb_id, span<const du_high_unit_cell_config> du_hi_cells)
 {
-  ocudu_ntn::ntn_configuration_manager_config out_cfg = {};
+  ocudu_ntn::ntn_configuration_manager_config out_cfg            = {};
+  unsigned                                    next_satellite_idx = 0;
+
   for (unsigned phy_sector_idx = 0; phy_sector_idx != du_hi_cells.size(); ++phy_sector_idx) {
     const auto& cell_cfg = du_hi_cells[phy_sector_idx].cell;
-    if (cell_cfg.ntn_cfg.has_value()) {
+    if (cell_cfg.ntn_cfg) {
+      const auto& ntn_cfg = *cell_cfg.ntn_cfg;
+
+      // Build satellite config (1-to-1 mapping for now).
+      unsigned sat_idx = add_satellite_config(out_cfg,
+                                              next_satellite_idx,
+                                              ntn_cfg.epoch_timestamp,
+                                              ntn_cfg.ephemeris_info,
+                                              ntn_cfg.ntn_gateway_location,
+                                              ntn_cfg.ta_info,
+                                              ntn_cfg.propagator_type);
+
+      // Build cell config.
       auto&                      out_cell = out_cfg.cells.emplace_back();
       expected<plmn_identity>    plmn     = plmn_identity::parse(cell_cfg.plmn);
       expected<nr_cell_identity> nci      = nr_cell_identity::create(gnb_id, cell_cfg.sector_id.value());
-      if (not plmn.has_value()) {
+      if (not plmn) {
         report_error("Invalid PLMN: {}", cell_cfg.plmn);
       }
-      if (not nci.has_value()) {
+      if (not nci) {
         report_error("Invalid NR-NCI");
       }
       out_cell.sector_id       = phy_sector_idx;
       out_cell.nr_cgi.plmn_id  = plmn.value();
       out_cell.nr_cgi.nci      = nci.value();
-      out_cell.assistance_info = convert_ntn_config_to_assistance_info(*cell_cfg.ntn_cfg);
+      out_cell.satellite_index = sat_idx;
+      out_cell.ntn_cfg         = convert_ntn_config_to_serving_cell_config(ntn_cfg);
+
+      // Build sat-switch target satellite (if configured).
+      if (ntn_cfg.sat_switch_with_resync) {
+        const auto& sat_sw = *ntn_cfg.sat_switch_with_resync;
+        if (sat_sw.epoch_timestamp && sat_sw.ntn_cfg.ephemeris_info) {
+          unsigned sw_sat_idx = add_satellite_config(out_cfg,
+                                                     next_satellite_idx,
+                                                     sat_sw.epoch_timestamp,
+                                                     *sat_sw.ntn_cfg.ephemeris_info,
+                                                     sat_sw.ntn_gateway_location,
+                                                     std::nullopt,
+                                                     ntn_cfg.propagator_type);
+          out_cell.sat_switch = {
+              sw_sat_idx,
+              sat_sw.t_service_start,
+              sat_sw.ssb_time_offset_sf,
+              sat_sw.ntn_cfg.ntn_ul_sync_validity_dur,
+              sat_sw.ntn_cfg.cell_specific_koffset,
+              sat_sw.ntn_cfg.k_mac,
+              sat_sw.ntn_cfg.polarization,
+              sat_sw.ntn_cfg.ta_report,
+          };
+        }
+      }
+
+      // Build neighbors' satellite (if configured).
+      // TODO: for now all neighbors use the same satellite as the serving cell.
+      for (const auto& ncell : ntn_cfg.ncells) {
+        if (ncell.ntn_cfg) {
+          ocudu_ntn::ntn_neighbor_cell_config nc_cfg{sat_idx,
+                                                     ncell.carrier_freq,
+                                                     ncell.phys_cell_id,
+                                                     ncell.ntn_cfg->cell_specific_koffset,
+                                                     ncell.ntn_cfg->ntn_ul_sync_validity_dur,
+                                                     ncell.ntn_cfg->k_mac,
+                                                     ncell.ntn_cfg->polarization,
+                                                     ncell.ntn_cfg->ta_report};
+          out_cell.ncells.push_back(nc_cfg);
+        } else {
+          ocudu_ntn::ntn_neighbor_cell_config nc_cfg{sat_idx, ncell.carrier_freq, ncell.phys_cell_id};
+          out_cell.ncells.push_back(nc_cfg);
+        }
+      }
 
       // SIB19 Scheduling info.
       const auto& sib_cfg = cell_cfg.sib_cfg;
