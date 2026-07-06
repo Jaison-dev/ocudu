@@ -4,6 +4,8 @@
 
 #include "du_high_ntn_config_yaml_writer.h"
 #include "du_high_unit_cell_ntn_config.h"
+#include "du_high_unit_ntn_satellite_config.h"
+#include <vector>
 
 using namespace ocudu;
 
@@ -102,6 +104,10 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
 {
   auto ntn_node = node["ntn"];
 
+  if (config.satellite_idx) {
+    ntn_node["satellite_idx"] = *config.satellite_idx;
+  }
+
   ntn_node["cell_specific_koffset"] = config.cell_specific_koffset.count();
 
   if (config.ntn_ul_sync_validity_dur) {
@@ -177,11 +183,39 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
     YAML::Node ncells_node;
     for (const auto& ncell : config.ncells) {
       YAML::Node ncell_node;
+      if (ncell.satellite_idx) {
+        ncell_node["satellite_idx"] = *ncell.satellite_idx;
+      }
+      if (ncell.epoch_timestamp) {
+        ncell_node["epoch_timestamp"] = timepoint_to_iso8601(*ncell.epoch_timestamp);
+      }
+      fill_optional_ephemeris(ncell_node, ncell.ephemeris_info);
+      if (ncell.gateway_location) {
+        ncell_node["gateway_location"] = build_geodetic_node(*ncell.gateway_location);
+      }
+      if (ncell.ta_info) {
+        ncell_node["ta_info"] = build_ta_info_node(*ncell.ta_info);
+      }
       if (ncell.phys_cell_id) {
         ncell_node["pci"] = static_cast<unsigned>(*ncell.phys_cell_id);
       }
       if (ncell.carrier_freq) {
         ncell_node["carrier_freq"] = ncell.carrier_freq->value();
+      }
+      if (ncell.cell_specific_koffset) {
+        ncell_node["cell_specific_koffset"] = static_cast<unsigned>(ncell.cell_specific_koffset->count());
+      }
+      if (ncell.ntn_ul_sync_validity_dur) {
+        ncell_node["ntn_ul_sync_validity_dur"] = *ncell.ntn_ul_sync_validity_dur;
+      }
+      if (ncell.k_mac) {
+        ncell_node["k_mac"] = *ncell.k_mac;
+      }
+      if (ncell.polarization) {
+        ncell_node["polarization"] = build_polarization_node(*ncell.polarization);
+      }
+      if (ncell.ta_report) {
+        ncell_node["ta_report"] = *ncell.ta_report;
       }
       ncells_node.push_back(ncell_node);
     }
@@ -189,20 +223,83 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
   }
 
   // Satellite switch with resynchronization (R18 extension).
-  if (config.sat_switch_with_resync.has_value()) {
-    const auto& sat_sw = config.sat_switch_with_resync.value();
+  if (config.sat_switch_with_resync) {
+    const auto& sw = *config.sat_switch_with_resync;
     YAML::Node  sat_sw_node;
 
-    // TODO: add ntn-config dump.
-
-    if (sat_sw.t_service_start.has_value()) {
-      sat_sw_node["t_service_start"] = timepoint_to_iso8601(sat_sw.t_service_start.value());
+    if (sw.satellite_idx) {
+      sat_sw_node["satellite_idx"] = *sw.satellite_idx;
     }
-
-    if (sat_sw.ssb_time_offset_sf.has_value()) {
-      sat_sw_node["ssb_time_offset_sf"] = static_cast<unsigned>(sat_sw.ssb_time_offset_sf->value());
+    if (sw.epoch_timestamp) {
+      sat_sw_node["epoch_timestamp"] = timepoint_to_iso8601(*sw.epoch_timestamp);
+    }
+    fill_optional_ephemeris(sat_sw_node, sw.ephemeris_info);
+    if (sw.gateway_location) {
+      sat_sw_node["gateway_location"] = build_geodetic_node(*sw.gateway_location);
+    }
+    if (sw.ta_info) {
+      sat_sw_node["ta_info"] = build_ta_info_node(*sw.ta_info);
+    }
+    if (sw.t_service_start) {
+      sat_sw_node["t_service_start"] = timepoint_to_iso8601(*sw.t_service_start);
+    }
+    if (sw.ssb_time_offset_sf) {
+      sat_sw_node["ssb_time_offset_sf"] = *sw.ssb_time_offset_sf;
+    }
+    if (sw.ntn_ul_sync_validity_dur) {
+      sat_sw_node["ntn_ul_sync_validity_dur"] = *sw.ntn_ul_sync_validity_dur;
+    }
+    if (sw.cell_specific_koffset) {
+      sat_sw_node["cell_specific_koffset"] = static_cast<unsigned>(sw.cell_specific_koffset->count());
+    }
+    if (sw.k_mac) {
+      sat_sw_node["k_mac"] = *sw.k_mac;
+    }
+    if (sw.ta_report) {
+      sat_sw_node["ta_report"] = *sw.ta_report;
     }
 
     ntn_node["sat_switch_with_resync"] = sat_sw_node;
   }
+}
+
+void ocudu::fill_ntn_satellites_in_yaml_schema(YAML::Node&                                           node,
+                                               const std::vector<du_high_unit_ntn_satellite_config>& satellites)
+{
+  if (satellites.empty()) {
+    return;
+  }
+
+  auto       ntn_node = node["ntn"];
+  YAML::Node sats_node;
+
+  for (const auto& sat : satellites) {
+    YAML::Node sat_node;
+    sat_node["satellite_idx"] = sat.satellite_idx;
+
+    if (sat.epoch_timestamp) {
+      sat_node["epoch_timestamp"] = timepoint_to_iso8601(*sat.epoch_timestamp);
+    }
+
+    if (const auto* ecef = std::get_if<ecef_coordinates_t>(&sat.ephemeris_info)) {
+      if (ecef->position_x != 0 || ecef->position_y != 0 || ecef->position_z != 0 || ecef->velocity_vx != 0 ||
+          ecef->velocity_vy != 0 || ecef->velocity_vz != 0) {
+        sat_node["ephemeris_info_ecef"] = build_ecef_node(*ecef);
+      }
+    } else if (const auto* orb = std::get_if<orbital_coordinates_t>(&sat.ephemeris_info)) {
+      sat_node["ephemeris_orbital"] = build_orbital_node(*orb);
+    }
+
+    if (sat.gateway_location) {
+      sat_node["gateway_location"] = build_geodetic_node(*sat.gateway_location);
+    }
+
+    if (sat.ta_info) {
+      sat_node["ta_info"] = build_ta_info_node(*sat.ta_info);
+    }
+
+    sats_node.push_back(sat_node);
+  }
+
+  ntn_node["satellites"] = sats_node;
 }

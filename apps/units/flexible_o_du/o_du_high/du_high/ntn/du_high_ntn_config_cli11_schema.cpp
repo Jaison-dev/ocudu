@@ -4,6 +4,7 @@
 
 #include "du_high_ntn_config_cli11_schema.h"
 #include "du_high_unit_cell_ntn_config.h"
+#include "du_high_unit_ntn_satellite_config.h"
 #include "ocudu/ran/ntn.h"
 #include "ocudu/support/cli11_utils.h"
 #include "ocudu/support/config_parsers.h"
@@ -92,89 +93,9 @@ configure_cli11_geodetic_coordinates(CLI::App& app, geodetic_coordinates_t& loca
   }
 }
 
-static void configure_cli11_sat_switch_with_resync(CLI::App& app, sat_switch_with_resync_t& sat_switch_config)
-{
-  // epoch_timestamp (reference epoch for assistance info provided in config file).
-  app.add_option_function<std::string>(
-         "--epoch_timestamp",
-         [&sat_switch_config](const std::string& value) {
-           if (is_number(value)) {
-             const auto ms_since_epoch = parse_int<int64_t>(value);
+static void configure_cli11_ntn_neighbor_cell_args(CLI::App& app, du_high_unit_ntn_neighbor_cell_config& ncell);
 
-             report_fatal_error_if_not(ms_since_epoch.has_value(),
-                                       fmt::format("Invalid --epoch_timestamp value '" + value + "'").c_str());
-
-             sat_switch_config.epoch_timestamp =
-                 std::chrono::system_clock::time_point(std::chrono::milliseconds(*ms_since_epoch));
-           } else {
-             sat_switch_config.epoch_timestamp = parse_timestamp_ms(value).value();
-           }
-         },
-         "Epoch timestamp for NTN assistance info (Unix time in ms or ISO 8601: YYYY-MM-DDTHH:MM:SS[.mmm])")
-      ->check([](const std::string& input) {
-        if (!is_number(input) && !is_valid_timestamp(input)) {
-          return std::string("Invalid timestamp format. Expected Unix time (ms) or YYYY-MM-DDTHH:MM:SS[.mmm]");
-        }
-        return std::string();
-      });
-
-  // ntn_gateway_location.
-  static geodetic_coordinates_t ntn_gateway_location;
-  CLI::App*                     gateway_location_subcmd =
-      add_subcommand(app, "ntn_gateway_location", "Geodetic coordinates of NTN gateway location");
-  configure_cli11_geodetic_coordinates(*gateway_location_subcmd, ntn_gateway_location);
-  gateway_location_subcmd->parse_complete_callback([&]() {
-    if (app.get_subcommand("ntn_gateway_location")->count() != 0) {
-      sat_switch_config.ntn_gateway_location = ntn_gateway_location;
-    }
-  });
-
-  // t_service_start (time when target satellite starts serving).
-  app.add_option_function<std::string>(
-         "--t_service_start",
-         [&sat_switch_config](const std::string& value) {
-           if (is_number(value)) {
-             const auto ms_since_epoch = parse_int<int64_t>(value);
-
-             report_fatal_error_if_not(ms_since_epoch.has_value(),
-                                       fmt::format("Invalid --t_service_start value '" + value + "'").c_str());
-
-             sat_switch_config.t_service_start =
-                 std::chrono::system_clock::time_point(std::chrono::milliseconds(*ms_since_epoch));
-           } else {
-             sat_switch_config.t_service_start = parse_timestamp_ms(value).value();
-           }
-         },
-         "Time when target satellite starts serving (Unix time in ms or ISO 8601: YYYY-MM-DDTHH:MM:SS[.mmm])")
-      ->check([](const std::string& input) {
-        if (!is_number(input) && !is_valid_timestamp(input)) {
-          return std::string("Invalid timestamp format. Expected Unix time (ms) or YYYY-MM-DDTHH:MM:SS[.mmm]");
-        }
-        return std::string();
-      });
-
-  // ssb_time_offset_sf (0-159 subframes).
-  app.add_option_function<unsigned>(
-         "--ssb_time_offset_sf",
-         [&sat_switch_config](unsigned value) {
-           sat_switch_config.ssb_time_offset_sf =
-               sat_switch_with_resync_t::ssb_time_offset_t{static_cast<uint8_t>(value)};
-         },
-         "SSB time offset in subframes (0-159)")
-      ->check(CLI::Range(0, 159));
-
-  // Nested NTN config for sat-switch.
-  static ntn_config sat_switch_ntn_cfg;
-  CLI::App*         ntn_cfg_subcmd = add_subcommand(app, "ntn_cfg", "NTN config for satellite switch");
-  configure_cli11_ntn_config_args(*ntn_cfg_subcmd, sat_switch_ntn_cfg);
-  ntn_cfg_subcmd->parse_complete_callback([&]() {
-    if (app.get_subcommand("ntn_cfg")->count() != 0) {
-      sat_switch_config.ntn_cfg = sat_switch_ntn_cfg;
-    }
-  });
-}
-
-static void configure_cli11_ncells(CLI::App& app, std::vector<neighbor_ntn_cell>& ncells)
+static void configure_cli11_ncells(CLI::App& app, std::vector<du_high_unit_ntn_neighbor_cell_config>& ncells)
 {
   add_option_cell(
       app,
@@ -188,25 +109,12 @@ static void configure_cli11_ncells(CLI::App& app, std::vector<neighbor_ntn_cell>
           CLI::App subapp("NTN neighbor cell", "NTN neighbor cell, item #" + std::to_string(i));
           subapp.config_formatter(create_yaml_config_parser());
           subapp.allow_config_extras(CLI::config_extras_mode::capture);
-          unsigned   pci_val     = 0;
-          unsigned   carrier_val = 0;
-          ntn_config ntn_cfg;
-          subapp.add_option("--pci", pci_val, "Physical Cell ID")->check(CLI::Range(0, static_cast<int>(MAX_PCI)));
-          subapp.add_option("--carrier_freq", carrier_val, "Carrier frequency (NR-ARFCN)")
-              ->check(CLI::Range(0U, 3279165U));
-          configure_cli11_ntn_config_args(subapp, ntn_cfg);
+          configure_cli11_ntn_neighbor_cell_args(subapp, ncells[i]);
           std::istringstream ss(values[i]);
           subapp.parse_from_stream(ss);
-          if (subapp["--pci"]->count() != 0U) {
-            ncells[i].phys_cell_id = static_cast<pci_t>(pci_val);
-          }
-          if (subapp["--carrier_freq"]->count() != 0U) {
-            ncells[i].carrier_freq = arfcn_t{carrier_val};
-          }
-          ncells[i].ntn_cfg = ntn_cfg;
         }
       },
-      "List of NTN neighbor cells (pci and carrier_freq)");
+      "List of NTN neighbor cells");
 }
 
 static void configure_cli11_epoch_time(CLI::App& app, epoch_time_t& epoch_time)
@@ -348,54 +256,128 @@ static void configure_cli11_ntn_polarization(CLI::App& app, ntn_polarization_t& 
       ->check(CLI::IsMember({"lhcp", "rhcp", "linear"}, CLI::ignore_case));
 }
 
-void ocudu::configure_cli11_ntn_config_args(CLI::App& app, ntn_config& config)
+static void configure_cli11_ntn_neighbor_cell_args(CLI::App& app, du_high_unit_ntn_neighbor_cell_config& ncell)
 {
-  static epoch_time_t epoch_time;
-  CLI::App*           epoch_time_subcmd = add_subcommand(app, "epoch_time", "Epoch time for the NTN assistance info");
-  configure_cli11_epoch_time(*epoch_time_subcmd, epoch_time);
-  epoch_time_subcmd->parse_complete_callback([&]() {
-    if (app.get_subcommand("epoch_time")->count() != 0) {
-      config.epoch_time = epoch_time;
+  app.add_option("--satellite_idx",
+                 ncell.satellite_idx,
+                 "Reference to a globally-defined satellite. "
+                 "Mutually exclusive with epoch_timestamp, ephemeris_info, gateway_location and ta_info.");
+
+  add_timestamp_option(app,
+                       "--epoch_timestamp",
+                       ncell.epoch_timestamp,
+                       "Epoch timestamp (Unix ms or ISO 8601: YYYY-MM-DDTHH:MM:SS[.mmm])");
+
+  add_ephemeris_subcommands(app, ncell.ephemeris_info);
+
+  static geodetic_coordinates_t gateway_loc;
+  CLI::App*                     gw_subcmd = add_subcommand(app, "gateway_location", "NTN gateway geodetic coordinates");
+  configure_cli11_geodetic_coordinates(*gw_subcmd, gateway_loc);
+  gw_subcmd->parse_complete_callback([&ncell]() { ncell.gateway_location = gateway_loc; });
+
+  static ta_info_t ta_info_val;
+  CLI::App*        ta_subcmd = add_subcommand(app, "ta_info", "TA info for this neighbor satellite");
+  configure_cli11_ta_info(*ta_subcmd, ta_info_val);
+  ta_subcmd->parse_complete_callback([&ncell]() { ncell.ta_info = ta_info_val; });
+
+  app.add_option_function<unsigned>(
+         "--pci", [&ncell](unsigned val) { ncell.phys_cell_id = static_cast<pci_t>(val); }, "Physical Cell ID")
+      ->check(CLI::Range(0, static_cast<int>(MAX_PCI)));
+
+  app.add_option_function<unsigned>(
+         "--carrier_freq",
+         [&ncell](unsigned val) { ncell.carrier_freq = arfcn_t{val}; },
+         "Carrier frequency (NR-ARFCN)")
+      ->check(CLI::Range(0U, 3279165U));
+
+  app.add_option_function<unsigned>(
+         "--cell_specific_koffset",
+         [&ncell](unsigned value) { ncell.cell_specific_koffset = std::chrono::milliseconds(value); },
+         "Cell-specific k-offset [ms]")
+      ->check(CLI::Range(1U, 1023U));
+
+  app.add_option("--ntn_ul_sync_validity_dur", ncell.ntn_ul_sync_validity_dur, "UL sync validity duration [s]")
+      ->check(CLI::IsMember({5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 180, 240, 900}));
+
+  app.add_option("--k_mac", ncell.k_mac, "K_mac offset");
+
+  static ntn_polarization_t polarization;
+  CLI::App*                 pol_subcmd = add_subcommand(app, "polarization", "Polarization for this neighbor");
+  configure_cli11_ntn_polarization(*pol_subcmd, polarization);
+  pol_subcmd->parse_complete_callback([&ncell]() { ncell.polarization = polarization; });
+
+  app.add_option("--ta_report", ncell.ta_report, "Enable TA reporting");
+}
+
+static void configure_cli11_sat_switch_with_resync(CLI::App& app, du_high_unit_sat_switch_config& sat_switch_config)
+{
+  // Optional reference to a globally-defined satellite.
+  app.add_option("--satellite_idx",
+                 sat_switch_config.satellite_idx,
+                 "Reference to a globally-defined satellite by its satellite_idx. "
+                 "Mutually exclusive with epoch_timestamp, ephemeris_info, gateway_location and ta_info.");
+
+  add_timestamp_option(
+      app,
+      "--epoch_timestamp",
+      sat_switch_config.epoch_timestamp,
+      "Epoch timestamp for NTN assistance info (Unix time in ms or ISO 8601: YYYY-MM-DDTHH:MM:SS[.mmm])");
+
+  add_ephemeris_subcommands(app, sat_switch_config.ephemeris_info);
+
+  static geodetic_coordinates_t ntn_gateway_location;
+  CLI::App*                     gateway_location_subcmd =
+      add_subcommand(app, "ntn_gateway_location", "Geodetic coordinates of NTN gateway location");
+  configure_cli11_geodetic_coordinates(*gateway_location_subcmd, ntn_gateway_location);
+  gateway_location_subcmd->parse_complete_callback([&]() {
+    if (app.get_subcommand("ntn_gateway_location")->count() != 0) {
+      sat_switch_config.gateway_location = ntn_gateway_location;
     }
   });
 
-  app.add_option_function<unsigned>(
-         "--ntn_ul_sync_validity_dur",
-         [&config](unsigned value) { config.ntn_ul_sync_validity_dur = value; },
-         "An UL sync validity duration")
+  static ta_info_t ta_info;
+  CLI::App*        ta_info_subcmd = add_subcommand(app, "ta_info", "TA info for the switch target satellite");
+  configure_cli11_ta_info(*ta_info_subcmd, ta_info);
+  ta_info_subcmd->parse_complete_callback([&]() {
+    if (app.get_subcommand("ta_info")->count() != 0) {
+      sat_switch_config.ta_info = ta_info;
+    }
+  });
+
+  add_timestamp_option(
+      app,
+      "--t_service_start",
+      sat_switch_config.t_service_start,
+      "Time when target satellite starts serving (Unix time in ms or ISO 8601: YYYY-MM-DDTHH:MM:SS[.mmm])");
+
+  app.add_option("--ssb_time_offset_sf", sat_switch_config.ssb_time_offset_sf, "SSB time offset in subframes (0-159)")
+      ->check(CLI::Range(0U, 159U));
+
+  app.add_option("--ntn_ul_sync_validity_dur",
+                 sat_switch_config.ntn_ul_sync_validity_dur,
+                 "UL sync validity duration after switch")
       ->check(CLI::IsMember({5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 180, 240, 900}));
 
   app.add_option_function<unsigned>(
          "--cell_specific_koffset",
-         [&config](unsigned value) { config.cell_specific_koffset = std::chrono::milliseconds(value); },
-         "Cell-specific k-offset to be used for NTN [ms].")
+         [&sat_switch_config](unsigned value) {
+           sat_switch_config.cell_specific_koffset = std::chrono::milliseconds(value);
+         },
+         "Cell-specific k-offset after switch [ms]")
       ->check(CLI::Range(1U, 1023U));
 
-  static ta_info_t ta_info;
-  CLI::App*        ta_info_subcmd = add_subcommand(app, "ta_info", "TA Info for the NTN assistance information");
-  configure_cli11_ta_info(*ta_info_subcmd, ta_info);
-  ta_info_subcmd->parse_complete_callback([&]() {
-    if (app.get_subcommand("ta_info")->count() != 0) {
-      config.ta_info = ta_info;
-    }
-  });
+  app.add_option("--k_mac", sat_switch_config.k_mac, "K_mac offset after switch");
 
   static ntn_polarization_t polarization;
-  CLI::App*                 polarization_subcmd =
-      add_subcommand(app, "polarization", "Polarization information for downlink/uplink transmission");
-  configure_cli11_ntn_polarization(*polarization_subcmd, polarization);
-  polarization_subcmd->parse_complete_callback([&]() {
+  CLI::App*                 pol_subcmd = add_subcommand(app, "polarization", "Polarization after switch");
+  configure_cli11_ntn_polarization(*pol_subcmd, polarization);
+  pol_subcmd->parse_complete_callback([&]() {
     if (app.get_subcommand("polarization")->count() != 0) {
-      config.polarization = polarization;
+      sat_switch_config.polarization = polarization;
     }
   });
 
-  add_ephemeris_subcommands(app, config.ephemeris_info);
-
-  app.add_option_function<bool>(
-      "--ta_report",
-      [&config](bool value) { config.ta_report = value; },
-      "When this field is included in SIB19, it indicates reporting of timing advanced is enabled");
+  app.add_option("--ta_report", sat_switch_config.ta_report, "Enable TA reporting after switch");
 }
 
 static void configure_cli11_ntn_args(CLI::App& app, du_high_unit_cell_ntn_config& config)
@@ -419,6 +401,12 @@ static void configure_cli11_ntn_args(CLI::App& app, du_high_unit_cell_ntn_config
       "Orbit propagator for ephemeris propagation. Allowed: rk4, keplerian.")
       ->default_str("rk4")
       ->check(CLI::IsMember({"rk4", "keplerian"}));
+
+  // Optional reference to a globally-defined satellite.
+  app.add_option("--satellite_idx",
+                 config.satellite_idx,
+                 "Reference to a globally-defined satellite by its satellite_idx. "
+                 "Mutually exclusive with epoch_timestamp, ephemeris_info, gateway_location and ta_info.");
 
   // Epoch time.
   static epoch_time_t epoch_time;
@@ -547,8 +535,8 @@ static void configure_cli11_ntn_args(CLI::App& app, du_high_unit_cell_ntn_config
   configure_cli11_ncells(app, config.ncells);
 
   // Satellite switch with resynchronization (SIB19, R18 extension).
-  static sat_switch_with_resync_t sat_switch_config;
-  CLI::App*                       sat_switch_subcmd =
+  static du_high_unit_sat_switch_config sat_switch_config;
+  CLI::App*                             sat_switch_subcmd =
       add_subcommand(app, "sat_switch_with_resync", "Satellite switch with resynchronization parameters");
   configure_cli11_sat_switch_with_resync(*sat_switch_subcmd, sat_switch_config);
   sat_switch_subcmd->parse_complete_callback([&]() {
@@ -556,6 +544,57 @@ static void configure_cli11_ntn_args(CLI::App& app, du_high_unit_cell_ntn_config
       config.sat_switch_with_resync = sat_switch_config;
     }
   });
+}
+
+static void configure_cli11_ntn_satellite_args(CLI::App& app, du_high_unit_ntn_satellite_config& sat)
+{
+  app.add_option("--satellite_idx", sat.satellite_idx, "User-defined satellite index (must be unique)")->required();
+
+  add_timestamp_option(app,
+                       "--epoch_timestamp",
+                       sat.epoch_timestamp,
+                       "Epoch timestamp (Unix ms or ISO 8601: YYYY-MM-DDTHH:MM:SS[.mmm])");
+
+  app.add_option_function<std::string>(
+         "--propagator_type",
+         [&sat](const std::string& value) {
+           sat.propagator_type = (value == "keplerian") ? ocudu_ntn::orbit_propagator_type::keplerian
+                                                        : ocudu_ntn::orbit_propagator_type::rk4;
+         },
+         "Orbit propagator: rk4 or keplerian")
+      ->check(CLI::IsMember({"rk4", "keplerian"}));
+
+  add_ephemeris_subcommands(app, sat.ephemeris_info);
+
+  static geodetic_coordinates_t gateway_loc;
+  CLI::App*                     gw_subcmd = add_subcommand(app, "gateway_location", "NTN gateway geodetic coordinates");
+  configure_cli11_geodetic_coordinates(*gw_subcmd, gateway_loc);
+  gw_subcmd->parse_complete_callback([&sat]() { sat.gateway_location = gateway_loc; });
+
+  static ta_info_t ta_info_val;
+  CLI::App* ta_subcmd = add_subcommand(app, "ta_info", "TA info override (mutually exclusive with gateway_location)");
+  configure_cli11_ta_info(*ta_subcmd, ta_info_val);
+  ta_subcmd->parse_complete_callback([&sat]() { sat.ta_info = ta_info_val; });
+}
+
+void ocudu::configure_cli11_ntn_satellites_args(CLI::App&                                       app,
+                                                std::vector<du_high_unit_ntn_satellite_config>& ntn_satellites)
+{
+  add_option_cell(
+      app,
+      "--satellites",
+      [&ntn_satellites](const std::vector<std::string>& values) {
+        ntn_satellites.resize(values.size());
+        for (unsigned i = 0, e = values.size(); i != e; ++i) {
+          CLI::App subapp("NTN satellite", "satellite #" + std::to_string(i));
+          subapp.config_formatter(create_yaml_config_parser());
+          subapp.allow_config_extras(CLI::config_extras_mode::capture);
+          configure_cli11_ntn_satellite_args(subapp, ntn_satellites[i]);
+          std::istringstream ss(values[i]);
+          subapp.parse_from_stream(ss);
+        }
+      },
+      "Globally-defined NTN satellites referenced by satellite_idx in cell ntn configs");
 }
 
 void ocudu::configure_cli11_cell_ntn_args(CLI::App& app, std::optional<du_high_unit_cell_ntn_config>& cell_ntn_params)
