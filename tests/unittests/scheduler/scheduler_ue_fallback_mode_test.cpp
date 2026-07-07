@@ -10,6 +10,7 @@
 #include "test_utils/result_test_helpers.h"
 #include "test_utils/scheduler_test_simulator.h"
 #include "tests/test_doubles/scheduler/cell_config_builder_profiles.h"
+#include "tests/test_doubles/scheduler/pucch_res_test_builder_helper.h"
 #include "tests/test_doubles/scheduler/scheduler_config_helper.h"
 #include "tests/test_doubles/utils/test_rng.h"
 #include "ocudu/ran/du_types.h"
@@ -680,6 +681,162 @@ TEST_F(cfra_scheduler_test, scheduler_is_stable_after_msg3_ack)
     run_slot();
   }
 }
+
+// ------------------------------------------------------------------------------------------------------------------ //
+
+struct fallback_ul_starvation_params {
+  // Applied to both min_k1 and min_k2.
+  uint8_t min_k;
+};
+
+void PrintTo(const fallback_ul_starvation_params& value, ::std::ostream* os)
+{
+  *os << fmt::format("min_k={}", value.min_k);
+}
+
+/// \brief Reproduces fallback-UL starvation under a saturated UL grid caused by a min_k1/min_k2 k2-asymmetry.
+///
+/// For a DL-heavy TDD pattern with min_k1 < the slice scheduler's builder k2, the fallback scheduler reaches each full
+/// UL slot from a LATER PDCCH slot than the slice scheduler (get_pusch_td_resource_indices caps k2 <= min_k1, whereas
+/// get_pusch_td_resource_indices_per_slot assigns a larger k2). The dedicated (slice-managed) UEs therefore fill the UL
+/// grid one PDCCH-slot iteration before the fallback UE's only opportunity, and the fallback grant finds no contiguous
+/// PRBs (ue_fallback_scheduler find_empty_interval_of_length bail). The UE never gets a UL grant.
+///
+/// With min_k1 == min_k2 == builder_k2 (3 for this geometry) the mappings coincide; since the fallback scheduler runs
+/// before the slice within a slot, the fallback UE grabs its small grant first.
+///
+/// Both parameterizations assert the desired post-fix behaviour (the fallback UE eventually gets a UL grant): min_k=2
+/// is the bug repro and is expected to FAIL until the fallback k2 alignment is fixed; min_k=3 is the control and passes
+/// today. The control passing under the same saturating load shows the min_k=2 failure is the k2 misalignment and not a
+/// categorically blocked grid.
+class scheduler_fallback_ul_starvation_test : public scheduler_test_simulator,
+                                              public ::testing::TestWithParam<fallback_ul_starvation_params>
+{
+protected:
+  // Sized to fully pack the 51-PRB (20 MHz, 30 kHz) UL slots.
+  static constexpr unsigned nof_dedicated_ues = 16;
+  // SR_GRANT_BYTES: the pending UL a fallback UE has from a single SR.
+  static constexpr unsigned sr_grant_bytes = 512;
+
+  scheduler_fallback_ul_starvation_test() :
+    scheduler_test_simulator(scheduler_test_sim_config{.sched_cfg =
+                                                           []() {
+                                                             scheduler_expert_config cfg =
+                                                                 config_helpers::make_default_scheduler_expert_config();
+                                                             cfg.ue.max_pucchs_per_slot    = 120;
+                                                             cfg.ue.max_ul_grants_per_slot = 128;
+                                                             return cfg;
+                                                           }(),
+                                                       .max_scs  = subcarrier_spacing::kHz30,
+                                                       .auto_uci = true,
+                                                       .auto_crc = true})
+  {
+    this->logger.set_level(sched_log_level);
+
+    // DL-heavy TDD pattern: period 10 = 6 full DL + 1 special (6 DL / 4 UL sym) + 3 full UL.
+    cell_config_builder_params builder_params = cell_config_builder_profiles::create(duplex_mode::TDD);
+    builder_params.tdd_ul_dl_cfg_common =
+        tdd_ul_dl_config_common{.ref_scs = subcarrier_spacing::kHz30, .pattern1 = {10, 6, 6, 3, 4}};
+    builder_params.min_k1 = GetParam().min_k;
+    builder_params.min_k2 = GetParam().min_k;
+
+    auto cell_cfg_req = sched_config_helper::make_default_sched_cell_configuration_request(builder_params);
+    // Provide enough cell PUCCH SR/CSI resources for the dedicated UEs.
+    pucch_resource_builder_params pucch_basic_params{
+        .res_set_size = 8, .nof_cell_res_set_configs = 2, .nof_cell_sr_resources = 80, .nof_cell_csi_resources = 80};
+    auto& f1_params                           = pucch_basic_params.f0_or_f1_params.emplace<pucch_f1_params>();
+    f1_params.nof_cyc_shifts                  = pucch_nof_cyclic_shifts::twelve;
+    f1_params.occ_supported                   = true;
+    cell_cfg_req.ran.init_bwp.pucch.resources = pucch_basic_params;
+    this->add_cell(cell_cfg_req);
+
+    pucch_cfg_builder.setup(cell_cfg().params);
+
+    // Add dedicated (non-fallback) UEs that saturate the UL grid.
+    for (unsigned i = 0; i != nof_dedicated_ues; ++i) {
+      add_dedicated_ue(to_rnti(static_cast<uint16_t>(dedicated_rnti_start) + i), to_du_ue_index(1 + i));
+    }
+  }
+
+  void add_dedicated_ue(rnti_t rnti, du_ue_index_t ue_idx)
+  {
+    auto ue_cfg     = sched_config_helper::create_default_sched_ue_creation_request(cell_cfg().params, {LCID_MIN_DRB});
+    ue_cfg.ue_index = ue_idx;
+    ue_cfg.crnti    = rnti;
+    report_fatal_error_if_not(pucch_cfg_builder.add_build_new_ue_pucch_cfg(ue_cfg.cfg.cells.value()[0]),
+                              "Failed to allocate PUCCH resources");
+    this->add_ue(ue_cfg, true);
+    dedicated_ues.push_back({ue_idx, rnti});
+  }
+
+  void add_fallback_ue()
+  {
+    auto ue_cfg               = sched_config_helper::create_default_sched_ue_creation_request(cell_cfg().params, {});
+    ue_cfg.ue_index           = fallback_ue_index;
+    ue_cfg.crnti              = fallback_rnti;
+    ue_cfg.starts_in_fallback = true;
+    ue_cfg.ul_ccch_slot_rx    = next_slot.without_hyper_sfn();
+    report_fatal_error_if_not(pucch_cfg_builder.add_build_new_ue_pucch_cfg(ue_cfg.cfg.cells.value()[0]),
+                              "Failed to allocate PUCCH resources");
+    this->add_ue(ue_cfg, false);
+  }
+
+  void push_bsr(du_ue_index_t ue_idx, rnti_t rnti, unsigned nof_bytes, unsigned lcg_id)
+  {
+    ul_bsr_indication_message bsr{to_du_cell_index(0),
+                                  ue_idx,
+                                  rnti,
+                                  bsr_format::LONG_BSR,
+                                  ul_bsr_lcg_report_list{{uint_to_lcg_id(lcg_id), nof_bytes}}};
+    scheduler_test_simulator::push_bsr(bsr);
+  }
+
+  // Re-arm the dedicated UEs' BSRs each slot to keep the UL grid saturated.
+  void run_slot_with_load()
+  {
+    const unsigned huge_bsr = std::numeric_limits<uint32_t>::max() / 2;
+    for (const auto& u : dedicated_ues) {
+      push_bsr(u.first, u.second, huge_bsr, 2);
+    }
+    this->run_slot();
+  }
+
+  static constexpr unsigned                     dedicated_rnti_start = 0x4602;
+  const du_ue_index_t                           fallback_ue_index    = to_du_ue_index(0);
+  const rnti_t                                  fallback_rnti        = to_rnti(0x4601);
+  pucch_res_builder_test_helper                 pucch_cfg_builder{120};
+  std::vector<std::pair<du_ue_index_t, rnti_t>> dedicated_ues;
+};
+
+TEST_P(scheduler_fallback_ul_starvation_test, fallback_ue_with_pending_ul_is_served_under_saturated_grid)
+{
+  // Ramp up the dedicated UL load (CQI reports + standing BSRs) until the UL grid is saturated.
+  for (unsigned i = 0, nof_ramp_slots = 40; i != nof_ramp_slots; ++i) {
+    run_slot_with_load();
+  }
+
+  // Add the victim: a UE in fallback with a pending UL equivalent to a single SR (SR_GRANT_BYTES).
+  add_fallback_ue();
+  push_bsr(fallback_ue_index, fallback_rnti, sr_grant_bytes, 0);
+
+  // Over a full window, the fallback UE must receive at least one UL grant.
+  bool got_ul_grant = false;
+  for (unsigned i = 0, slots_ul_timeout = 80; i != slots_ul_timeout and not got_ul_grant; ++i) {
+    run_slot_with_load();
+    // A real fallback UE keeps an SR pending until it is granted; re-arm the pending UL.
+    push_bsr(fallback_ue_index, fallback_rnti, sr_grant_bytes, 0);
+    got_ul_grant =
+        find_ue_pusch(fallback_rnti, *last_sched_result()) != nullptr or find_ue_ul_pdcch(fallback_rnti) != nullptr;
+  }
+
+  ASSERT_TRUE(got_ul_grant) << fmt::format("Fallback UE was starved of UL grants (min_k1=min_k2={})", GetParam().min_k);
+}
+
+INSTANTIATE_TEST_SUITE_P(scheduler_fallback_ul_starvation_test,
+                         scheduler_fallback_ul_starvation_test,
+                         ::testing::Values(fallback_ul_starvation_params{2}, fallback_ul_starvation_params{3}));
+
+// ------------------------------------------------------------------------------------------------------------------ //
 
 /// Fixture identical to \ref cfra_scheduler_test but with a dense periodic-CSI period, so that — once the RACH
 /// trigger is swept across the CSI grid — a CSI report occasion reliably lands on a Msg3 candidate slot. This
