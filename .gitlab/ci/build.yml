@@ -855,6 +855,7 @@ check builders ubuntu versions:
 
 sanitizers avx2:
   extends: .weekly sanitizers
+  timeout: 4 hours
   rules:
     - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
       when: delayed
@@ -926,6 +927,7 @@ sanitizers avx512:
 
 sanitizers arm neon:
   extends: .weekly sanitizers
+  timeout: 4 hours
   tags:
     - ${OCUDU_RUNNER_TAG}-arm64
   variables:
