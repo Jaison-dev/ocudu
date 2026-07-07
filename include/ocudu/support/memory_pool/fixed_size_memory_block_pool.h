@@ -110,7 +110,6 @@ class fixed_size_memory_block_pool
       }
       report_fatal_error_if_not(central_mem_cache.enqueue(batch), "Failed to push batch to central cache");
     }
-    std::cout << "[MEMPOOL-HP]" << ' ' << "Called fixed_size_memory_block_pool C-tor" << std::endl;
   }
 
 public:
@@ -138,7 +137,6 @@ public:
       }
       report_fatal_error_if_not(not central_mem_cache.try_dequeue(list), "more batches than when initialized");
     }
-    std::cout << "[MEMPOOL-HP]" << ' ' << "Called fixed_size_memory_block_pool D-tor" << std::endl;
   }
 
   /// \brief Get instance of a memory pool singleton.
