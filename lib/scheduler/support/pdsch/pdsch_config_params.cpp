@@ -81,8 +81,12 @@ sched_helper::get_pdsch_config_f1_1_c_rnti(const cell_configuration&            
   // As per TS 38.214, Section 5.1.3.2, TB scaling filed can be different to 0 only for DCI 1_0 with P-RNTI, or RA-RNTI.
   static constexpr unsigned tb_scaling_field = 0;
 
-  // TODO: Update the value based on nof. CWs enabled.
-  static constexpr bool are_both_cws_enabled = false;
+  // Both codewords and maxLength=2 required for nof_layers > 4 per 3GPP TS 38.212 Table 7.3.1.2.2.
+  // are_both_cws_enabled can only be true when maxLength=2 is configured; otherwise the two-codeword table does not
+  // exist.
+  bool has_len2 =
+      pdsch_cfg.pdsch_mapping_type_a_dmrs.has_value() && pdsch_cfg.pdsch_mapping_type_a_dmrs->is_max_length_len2;
+  bool are_both_cws_enabled = (nof_layers > 4) && has_len2;
 
   pdsch_config_params pdsch;
 

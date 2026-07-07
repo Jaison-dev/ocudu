@@ -94,7 +94,7 @@ public:
   unsigned estimate_max_ul_tbs(const ue_cell& ue_cc) const;
 
 private:
-  static constexpr size_t MAX_NOF_LAYERS = 4;
+  static constexpr size_t MAX_NOF_LAYERS = 8;
 
   /// Cached reference to TBS calculator configuration.
   const tbs_calculator_configuration dl_tbs_cfg_ref;

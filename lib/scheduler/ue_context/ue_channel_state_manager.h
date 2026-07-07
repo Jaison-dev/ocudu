@@ -88,8 +88,8 @@ public:
   slot_point last_aperiodic_srs_slot;
 
 private:
-  /// \brief Number of indexes -> nof_layers for precoding (Options: 1, 2, 3, 4 layers).
-  static constexpr size_t NOF_LAYER_CHOICES = 4;
+  /// \brief Number of indexes -> nof_layers for precoding (Options: 1, 2, 3, 4, and 8 layers).
+  static constexpr size_t NOF_LAYER_CHOICES = 8;
 
   /// Mapping of number of layers to array index.
   static size_t nof_layers_to_index(unsigned nof_layers) { return nof_layers - 1U; }

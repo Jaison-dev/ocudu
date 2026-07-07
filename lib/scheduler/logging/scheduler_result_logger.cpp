@@ -15,15 +15,16 @@ using namespace ocudu;
 
 static auto make_dl_dci_log_entry(const dci_dl_info& dci)
 {
-  bool                   is_formattable = true;
-  uint8_t                h_id           = 0;
-  bool                   ndi            = false;
-  uint8_t                rv             = 0;
-  uint8_t                mcs            = 0;
-  uint8_t                pucch_res_id   = 0;
-  std::optional<int8_t>  tpc_cmd;
-  std::optional<uint8_t> dai;
-  std::optional<bool>    vrb_prb;
+  bool                    is_formattable = true;
+  uint8_t                 h_id           = 0;
+  bool                    ndi            = false;
+  uint8_t                 rv             = 0;
+  uint8_t                 mcs            = 0;
+  uint8_t                 pucch_res_id   = 0;
+  std::optional<int8_t>   tpc_cmd;
+  std::optional<uint8_t>  dai;
+  std::optional<bool>     vrb_prb;
+  std::optional<unsigned> antenna_ports;
 
   switch (dci.type()) {
     case dci_dl_rnti_config_type::c_rnti_f1_0: {
@@ -55,27 +56,32 @@ static auto make_dl_dci_log_entry(const dci_dl_info& dci)
       if (dci.as_c_rnti_f1_1().downlink_assignment_index.has_value()) {
         dai = dci.as_c_rnti_f1_1().downlink_assignment_index;
       }
+      antenna_ports = dci1_1.antenna_ports;
     } break;
     default:
       is_formattable = false;
       break;
   }
-  return make_formattable([is_formattable, h_id, ndi, rv, mcs, pucch_res_id, dai, tpc_cmd, vrb_prb](auto& ctx) {
-    if (is_formattable) {
-      fmt::format_to(
-          ctx.out(), "dci: h_id={} ndi={} rv={} mcs={} res_ind={}", h_id, ndi ? 1 : 0, rv, mcs, pucch_res_id);
-      if (tpc_cmd.has_value()) {
-        fmt::format_to(ctx.out(), " tpc={}", *tpc_cmd);
-      }
-      if (dai.has_value()) {
-        fmt::format_to(ctx.out(), " dai={}", dai.value());
-      }
-      if (vrb_prb.has_value()) {
-        fmt::format_to(ctx.out(), " vrb_prb_map_used={}", vrb_prb.value() ? "yes" : "no");
-      }
-    }
-    return ctx.out();
-  });
+  return make_formattable(
+      [is_formattable, h_id, ndi, rv, mcs, pucch_res_id, dai, tpc_cmd, vrb_prb, antenna_ports](auto& ctx) {
+        if (is_formattable) {
+          fmt::format_to(
+              ctx.out(), "dci: h_id={} ndi={} rv={} mcs={} res_ind={}", h_id, ndi ? 1 : 0, rv, mcs, pucch_res_id);
+          if (tpc_cmd.has_value()) {
+            fmt::format_to(ctx.out(), " tpc={}", *tpc_cmd);
+          }
+          if (dai.has_value()) {
+            fmt::format_to(ctx.out(), " dai={}", dai.value());
+          }
+          if (vrb_prb.has_value()) {
+            fmt::format_to(ctx.out(), " vrb_prb_map_used={}", vrb_prb.value() ? "yes" : "no");
+          }
+          if (antenna_ports.has_value()) {
+            fmt::format_to(ctx.out(), " ant={}", *antenna_ports);
+          }
+        }
+        return ctx.out();
+      });
 }
 
 static auto make_ul_dci_log_entry(const dci_ul_info& dci)
@@ -444,53 +450,67 @@ static auto make_rar_debug_log_entry(const rar_information& rar_info)
 
 static auto make_ue_dl_msg_debug_log_entry(const dl_msg_alloc& ue_grant)
 {
-  return make_formattable([ue_grant](auto& ctx) {
-    const auto& pdsch = ue_grant.pdsch_cfg;
-    fmt::format_to(ctx.out(),
-                   "\n- UE PDSCH: ue={} c-rnti={} h_id={} rb={} symb={} cw[0]: tbs={} mcs={} rv={} nrtx={} k1={}",
-                   fmt::underlying(ue_grant.context.ue_index),
-                   pdsch.rnti,
-                   fmt::underlying(pdsch.harq_id),
-                   pdsch.rbs,
-                   pdsch.symbols,
-                   pdsch.codewords[0].tb_size_bytes,
-                   pdsch.codewords[0].mcs_index,
-                   pdsch.codewords[0].rv_index,
-                   ue_grant.context.nof_retxs,
-                   ue_grant.context.k1);
-    if (pdsch.codewords.size() > 1) {
-      fmt::format_to(ctx.out(),
-                     " cw[1]: tbs={} mcs={} rv={}",
-                     pdsch.codewords[1].tb_size_bytes,
-                     pdsch.codewords[1].mcs_index,
-                     pdsch.codewords[1].rv_index);
+  // Capture only the fields needed for formatting instead of the entire dl_msg_alloc struct (~2.5 KiB),
+  // which exceeds the type_list_buffer_stream segment size (2048 bytes) and would be silently dropped.
+  std::optional<precoding_matrix_indicator> first_prg;
+  if (ue_grant.pdsch_cfg.precoding.has_value() and not ue_grant.pdsch_cfg.precoding.value().prg_infos.empty()) {
+    first_prg = ue_grant.pdsch_cfg.precoding->prg_infos[0];
+  }
+
+  const auto& cw1_lc_grants =
+      (ue_grant.tb_list.size() > 1) ? ue_grant.tb_list[1].lc_chs_to_sched : static_vector<dl_msg_lc_info, MAX_LC_PER_TB>{};
+
+  return make_formattable(
+      [ue_idx     = ue_grant.context.ue_index,
+       rnti       = ue_grant.pdsch_cfg.rnti,
+       h_id       = ue_grant.pdsch_cfg.harq_id,
+       rb         = ue_grant.pdsch_cfg.rbs,
+       symbols    = ue_grant.pdsch_cfg.symbols,
+       tbs        = ue_grant.pdsch_cfg.codewords[0].tb_size_bytes,
+       mcs        = ue_grant.pdsch_cfg.codewords[0].mcs_index,
+       rv         = ue_grant.pdsch_cfg.codewords[0].rv_index,
+       new_data   = ue_grant.pdsch_cfg.codewords[0].new_data,
+       nof_retxs  = ue_grant.context.nof_retxs,
+       k1         = ue_grant.context.k1,
+       nof_layers = ue_grant.pdsch_cfg.nof_layers,
+       first_prg  = std::move(first_prg),
+       dl_bo      = ue_grant.context.buffer_occupancy,
+       olla       = ue_grant.context.olla_offset,
+       lc_grants  = ue_grant.tb_list.empty() ? static_vector<dl_msg_lc_info, MAX_LC_PER_TB>{}
+                                             : ue_grant.tb_list[0].lc_chs_to_sched,
+       cw1_lc_grants](auto& ctx) {
+    fmt::format_to(
+        ctx.out(),
+        "\n- UE PDSCH: ue={} c-rnti={} h_id={} rb={} symb={} tbs={} mcs={} rv={} nrtx={} k1={}",
+        ue_idx,
+        rnti,
+        fmt::underlying(h_id),
+        rb,
+        symbols,
+        tbs,
+        mcs,
+        rv,
+        nof_retxs,
+        k1);
+    if (first_prg.has_value()) {
+      fmt::format_to(ctx.out(), " ri={} {}", nof_layers, precoding_matrix_indicator{*first_prg});
     }
-    if (pdsch.precoding.has_value() and not pdsch.precoding.value().prg_infos.empty()) {
-      const auto& prg_type = pdsch.precoding->prg_infos[0];
-      fmt::format_to(ctx.out(), " ri={} {}", pdsch.nof_layers, precoding_matrix_indicator{prg_type});
+    if (new_data) {
+      fmt::format_to(ctx.out(), " dl_bo={}", dl_bo);
     }
-    if (pdsch.codewords[0].new_data or (pdsch.codewords.size() > 1 and pdsch.codewords[1].new_data)) {
-      fmt::format_to(ctx.out(), " dl_bo={}", ue_grant.context.buffer_occupancy);
+    if (olla.has_value()) {
+      fmt::format_to(ctx.out(), " olla={:.3}", *olla);
     }
-    if (ue_grant.context.olla_offset.has_value()) {
-      fmt::format_to(ctx.out(), " olla={:.3}", *ue_grant.context.olla_offset);
-    }
-    if (not ue_grant.tb_list.empty()) {
-      for (const dl_msg_lc_info& lc : ue_grant.tb_list[0].lc_chs_to_sched) {
-        fmt::format_to(ctx.out(),
-                       "{}lcid={}: size={}",
-                       (&lc == &ue_grant.tb_list[0].lc_chs_to_sched.front()) ? " grants: " : ", ",
-                       lc.lcid,
-                       lc.sched_bytes);
+    if (not lc_grants.empty()) {
+      for (const dl_msg_lc_info& lc : lc_grants) {
+        fmt::format_to(
+            ctx.out(), "{}lcid={}: size={}", (&lc == &lc_grants.front()) ? " grants: " : ", ", lc.lcid, lc.sched_bytes);
       }
-      if (ue_grant.tb_list.size() > 1) {
-        for (const dl_msg_lc_info& lc : ue_grant.tb_list[1].lc_chs_to_sched) {
-          fmt::format_to(ctx.out(),
-                         "{}lcid={}: size={}",
-                         (&lc == &ue_grant.tb_list[1].lc_chs_to_sched.front()) ? " cw[1] grants: " : ", ",
-                         lc.lcid,
-                         lc.sched_bytes);
-        }
+    }
+    if (not cw1_lc_grants.empty()) {
+      for (const dl_msg_lc_info& lc : cw1_lc_grants) {
+        fmt::format_to(
+            ctx.out(), "{}lcid={}: size={}", (&lc == &cw1_lc_grants.front()) ? " cw[1] grants: " : ", ", lc.lcid, lc.sched_bytes);
       }
     }
     return ctx.out();

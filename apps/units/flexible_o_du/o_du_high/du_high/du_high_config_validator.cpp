@@ -843,6 +843,10 @@ static bool validate_pucch_cell_unit_config(const du_high_unit_base_cell_config&
     fmt::print("With the given parameters and 4 DL antennas, PUCCH F2 max payload must be at least 11 bits.\n");
     return false;
   }
+  if (config.nof_antennas_dl == 8 and f2_f3_f4_max_payload < 13U) {
+    fmt::print("With the given parameters and 8 DL antennas, PUCCH F2 max payload must be at least 13 bits.\n");
+    return false;
+  }
 
   // Verify the number of RBs for the PUCCH resources does not exceed the BWP size.
   // [Implementation-defined] We do not allow the PUCCH resources to occupy more than 50% of the BWP. This is an

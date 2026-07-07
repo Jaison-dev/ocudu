@@ -98,9 +98,15 @@ rate_estimator::rate_estimator(const cell_configuration& cell_cfg) :
        ++nof_layers) {
     const pdsch_time_domain_resource_allocation pdsch_td_cfg{
         0, sch_mapping_type::typeA, {0, NOF_OFDM_SYM_PER_SLOT_NORMAL_CP}};
-    const dmrs_downlink_config dmrs_cfg{};
-    auto                       dmrs = make_dmrs_info_dedicated(
-        pdsch_td_cfg, cell_cfg.params.pci, cell_cfg.params.dmrs_typeA_pos, dmrs_cfg, nof_layers, max_layers, false);
+    bool                       are_both_cws_enabled = nof_layers > 4;
+    const dmrs_downlink_config dmrs_cfg{.is_max_length_len2 = are_both_cws_enabled};
+    auto                       dmrs            = make_dmrs_info_dedicated(pdsch_td_cfg,
+                                         cell_cfg.params.pci,
+                                         cell_cfg.params.dmrs_typeA_pos,
+                                         dmrs_cfg,
+                                         nof_layers,
+                                         max_layers,
+                                         are_both_cws_enabled);
     dl_dmrs_rbs_per_nof_layers[nof_layers - 1] = calculate_nof_dmrs_per_rb(dmrs);
   }
 

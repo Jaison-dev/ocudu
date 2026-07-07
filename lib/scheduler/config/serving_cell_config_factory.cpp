@@ -28,6 +28,9 @@ static pdsch_config make_default_pdsch_config(const ran_cell_config& cell_cfg)
   dmrs_downlink_config& dmrs_type_a = pdsch_cfg.pdsch_mapping_type_a_dmrs.emplace();
   dmrs_type_a.additional_positions  = cell_cfg.init_bwp.pdsch.additional_positions;
 
+  // maxLength=2 is required for more than 4 layers per 3GPP TS 38.212, Tables 7.3.1.2.2-2 and 7.3.1.2.2-4.
+  dmrs_type_a.is_max_length_len2 = cell_cfg.dl_carrier.nof_ant > 4;
+
   pdsch_cfg.tci_states.push_back(tci_state{
       .state_id  = static_cast<tci_state_id_t>(0),
       .qcl_type1 = {.ref_sig  = {.type = qcl_info::reference_signal::reference_signal_type::ssb, .ssb = 0},

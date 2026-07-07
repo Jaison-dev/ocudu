@@ -256,7 +256,24 @@ bool csi_helper::derive_valid_csi_rs_slot_offsets(du_csi_params&                
 
 static zp_csi_rs_resource make_default_zp_csi_rs_resource(const csi_meas_config_builder_params& params)
 {
-  report_error_if_not(params.nof_ports <= 4, "Unsupported number of antenna ports={}", params.nof_ports);
+  report_error_if_not(params.nof_ports <= 8, "Unsupported number of antenna ports={}", params.nof_ports);
+
+  if (params.nof_ports == 8) {
+    // Freq Alloc -> Row6.
+    zp_csi_rs_resource res{};
+    res.id                    = static_cast<zp_csi_rs_res_id_t>(0);
+    res.res_mapping.nof_ports = 8;
+    res.res_mapping.fd_alloc.resize(6);
+    res.res_mapping.fd_alloc.fill(0, 4);
+    res.res_mapping.cdm                     = csi_rs_cdm_type::fd_CDM2;
+    res.res_mapping.first_ofdm_symbol_in_td = params.csi_params.zp_csi_ofdm_symbol_index;
+    res.res_mapping.freq_density            = csi_rs_freq_density_type::one;
+    res.res_mapping.freq_band_rbs           = get_csi_freq_occupation_rbs(params.nof_rbs, params.nof_rbs);
+    res.period                              = params.csi_params.csi_rs_period;
+    res.offset                              = 2;
+
+    return res;
+  }
 
   zp_csi_rs_resource res{};
   res.id = static_cast<zp_csi_rs_res_id_t>(0);
@@ -280,7 +297,7 @@ static zp_csi_rs_resource make_default_zp_csi_rs_resource(const csi_meas_config_
 std::vector<zp_csi_rs_resource>
 ocudu::csi_helper::make_periodic_zp_csi_rs_resource_list(const csi_meas_config_builder_params& params)
 {
-  if (params.nof_ports > 4) {
+  if (params.nof_ports > 8) {
     report_error("Unsupported number of antenna ports {}", params.nof_ports);
   }
 
@@ -304,7 +321,7 @@ ocudu::csi_helper::make_periodic_zp_csi_rs_resource_list(const csi_meas_config_b
 zp_csi_rs_resource_set
 ocudu::csi_helper::make_periodic_zp_csi_rs_resource_set(const csi_meas_config_builder_params& params)
 {
-  if (params.nof_ports > 4) {
+  if (params.nof_ports > 8) {
     report_error("Unsupported number of antenna ports {}", params.nof_ports);
   }
 
@@ -389,6 +406,7 @@ static nzp_csi_rs_resource make_channel_measurement_nzp_csi_rs_resource(const cs
 
   // Select the amount of frequency-domain resources and the CDM configuration depending on the number of transmit
   // ports.
+  unsigned nof_k_hat = 1;
   if (params.nof_ports == 1) {
     // Code multiplexing is not necessary when only one port is used. This makes it possible to have twelve possible
     // frequency domain allocations.
@@ -404,6 +422,12 @@ static nzp_csi_rs_resource make_channel_measurement_nzp_csi_rs_resource(const cs
     // possible frequency domain locations.
     res.res_mapping.fd_alloc.resize(3);
     res.res_mapping.cdm = csi_rs_cdm_type::fd_CDM2;
+  } else if (params.nof_ports == 8) {
+    // Code multiplexing of four resource elements is used when eight transmitted ports are used. This allows six
+    // possible frequency domain locations.
+    res.res_mapping.fd_alloc.resize(6);
+    res.res_mapping.cdm = csi_rs_cdm_type::fd_CDM2;
+    nof_k_hat           = 4;
   } else {
     // Another number of ports is not currently supported.
     report_error("Number of ports {} not supported", params.nof_ports);
@@ -411,7 +435,9 @@ static nzp_csi_rs_resource make_channel_measurement_nzp_csi_rs_resource(const cs
 
   // [Implementation-defined] Select the frequency domain allocation in function of the PCI to avoid that NZP-CSI-RS
   // from neighbor cells overlap.
-  res.res_mapping.fd_alloc.set(params.pci % res.res_mapping.fd_alloc.size());
+  for (unsigned i_k = 0; i_k != nof_k_hat; ++i_k) {
+    res.res_mapping.fd_alloc.set((params.pci + i_k) % res.res_mapping.fd_alloc.size());
+  }
 
   return res;
 }
@@ -539,7 +565,7 @@ static unsigned get_subcarrier_location_from_fd_alloc_bit_location(int     fd_al
 
 static std::vector<csi_im_resource> make_csi_im_resources(const csi_meas_config_builder_params& params)
 {
-  if (params.nof_ports > 4) {
+  if (params.nof_ports > 8) {
     report_error("Unsupported number of antenna ports={}", params.nof_ports);
   }
 
@@ -668,6 +694,18 @@ make_csi_report_configs(const csi_meas_config_builder_params&                   
       port_cfg.typei_single_panel_codebook_subset_restriction_i2.resize(16);
       port_cfg.typei_single_panel_codebook_subset_restriction_i2.fill(0, 16, true);
       single_panel.nof_antenna_ports = port_cfg;
+    } else if (params.nof_ports == 8) {
+      using n1_n2_restriction_value =
+          codebook_config::type1::single_panel::more_than_two_antenna_ports::n1_n2_restriction_value_t;
+
+      codebook_config::type1::single_panel::more_than_two_antenna_ports port_cfg{};
+      port_cfg.n1_n2_restriction_type =
+          codebook_config::type1::single_panel::more_than_two_antenna_ports::n1_n2_restriction_type_t::four_one;
+      // Enable all beam combinations.
+      port_cfg.n1_n2_restriction_value = ~n1_n2_restriction_value(16);
+      // Enable all i2 options.
+      port_cfg.typei_single_panel_codebook_subset_restriction_i2 = ~bounded_bitset<16>(16);
+      single_panel.nof_antenna_ports                             = port_cfg;
     } else {
       report_error("Unsupported number of antenna ports {}", params.nof_ports);
     }
