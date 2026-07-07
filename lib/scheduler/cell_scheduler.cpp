@@ -15,6 +15,7 @@ cell_scheduler::cell_scheduler(const scheduler_expert_config&                  s
   event_logger(cell_cfg.cell_index, cell_cfg.params.pci),
   metrics(cell_cfg, msg.metrics),
   result_logger(sched_cfg.log_broadcast_messages, cell_cfg.params.pci),
+  cell_tracer(schedtrace::create_cell_tracer(cell_cfg)),
   logger(ocudulog::fetch_basic_logger("SCHED")),
   ssb_sch(cell_cfg),
   pdcch_sch(cell_cfg),
@@ -29,8 +30,15 @@ cell_scheduler::cell_scheduler(const scheduler_expert_config&                  s
   pg_sch(cell_cfg, pdcch_sch)
 {
   // Register new cell in the UE scheduler.
-  ue_sched = ue_sched_.add_cell(ue_cell_scheduler_creation_request{
-      msg.cell_index, &pdcch_sch, &pucch_alloc, &uci_alloc, &srs_alloc, &res_grid, &metrics, &event_logger});
+  ue_sched = ue_sched_.add_cell(ue_cell_scheduler_creation_request{msg.cell_index,
+                                                                   &pdcch_sch,
+                                                                   &pucch_alloc,
+                                                                   &uci_alloc,
+                                                                   &srs_alloc,
+                                                                   &res_grid,
+                                                                   &metrics,
+                                                                   &event_logger,
+                                                                   cell_tracer.get()});
 }
 
 void cell_scheduler::handle_si_update_request(const si_scheduling_update_request& msg)
@@ -104,6 +112,7 @@ void cell_scheduler::run_slot(slot_point_extended sl_tx_ext)
 
   // > Log the scheduler results.
   result_logger.on_scheduler_result(last_result(), slot_dur);
+  cell_tracer->on_scheduler_result(sl_tx, last_result(), slot_dur);
 
   // > Push the scheduler results to the metrics handler.
   metrics.push_result(sl_tx_ext, last_result(), slot_dur);
