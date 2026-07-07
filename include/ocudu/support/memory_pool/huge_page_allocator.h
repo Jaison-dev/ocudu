@@ -34,25 +34,16 @@ public:
         report_error_if_not(p != nullptr, "Failed to map to huge page(s)");
 
         // If successful, return the pointer
-        report(p, n);
         return p;
     }
 
     void deallocate(T* p, std::size_t n) noexcept
     {
         // Try to unmap from huge page region
-        report(p, n, 0);
         int ret = unmap_from_huge_page_region(p, n);
 
         // If not successful, exit here and report an error
         report_error_if_not(ret == 0, "Failed to unmap from huge page(s)");
-    }
-private:
-    void report(T* p, std::size_t n, bool alloc = true) const
-    {
-        std::cout << (alloc ? "Alloc: " : "Dealloc: ") << sizeof(T) * n
-                    << " bytes at " << std::hex << std::showbase
-                    << reinterpret_cast<void*>(p) << std::dec << '\n';
     }
 };
 
