@@ -44,7 +44,7 @@ public:
         &*slot_alloc.cfg.params.dl_cfg_common.init_dl_bwp.pdcch_common.coreset0;
     slot_alloc.result.dl.dl_pdcchs.back().ctx.cces          = {get_ncce(slot_alloc.slot), ocudu::aggregation_level::n4};
     slot_alloc.result.dl.dl_pdcchs.back().ctx.context.ss_id = ss_id;
-    return &slot_alloc.result.dl.dl_pdcchs[0];
+    return &slot_alloc.result.dl.dl_pdcchs.back();
   }
 
   pdcch_dl_information* alloc_dl_pdcch_ue(cell_slot_resource_allocator& slot_alloc,
@@ -106,7 +106,6 @@ public:
   void slot_indication(slot_point sl_tx) override { next_uci_allocation.reset(); }
 
   std::optional<uci_allocation> alloc_harq_ack(cell_resource_allocator&     res_alloc,
-                                               rnti_t                       crnti,
                                                const ue_cell_configuration& ue_cell_cfg,
                                                unsigned                     k0,
                                                span<const uint8_t>          k1_list) override
@@ -117,21 +116,19 @@ public:
   void multiplex_uci_on_pusch(ul_sched_info&                pusch_grant,
                               cell_slot_resource_allocator& slot_alloc,
                               const ue_cell_configuration&  ue_cell_cfg,
-                              rnti_t                        crnti,
                               bool                          aperiodic_csi_request) override
   {
   }
 
-  void alloc_sr_opportunity(cell_slot_resource_allocator& slot_alloc,
-                            rnti_t                        crnti,
-                            const ue_cell_configuration&  ue_cell_cfg) override
+  bool alloc_sr_opportunity(cell_slot_resource_allocator& slot_alloc, const ue_cell_configuration& ue_cell_cfg) override
   {
+    return true;
   }
 
-  void alloc_csi_opportunity(cell_slot_resource_allocator& slot_alloc,
-                             rnti_t                        crnti,
+  bool alloc_csi_opportunity(cell_slot_resource_allocator& slot_alloc,
                              const ue_cell_configuration&  ue_cell_cfg) override
   {
+    return true;
   }
 
   uint8_t get_scheduled_pdsch_counter_in_ue_uci(slot_point uci_slot, rnti_t crnti) override { return 0; }

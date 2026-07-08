@@ -206,12 +206,22 @@ void uci_scheduler_impl::schedule_slot_ucis(cell_slot_resource_allocator& slot_a
     // NOTE: Allocating the CSI after the SR helps the PUCCH allocation to compute the number of allocated UCI bits and
     // the corresponding number of PRBs for the PUCCH Format 2 over a PUCCH F2 grant is within PUCCH capacity.
     if (uci_info.sr_counter > 0) {
-      uci_alloc.alloc_sr_opportunity(slot_alloc, uci_info.rnti, *ue_cfg);
+      if (not uci_alloc.alloc_sr_opportunity(slot_alloc, *ue_cfg)) {
+        logger.warning("cell={} c-rnti={}: Failed to allocate SR PUCCH for slot={}",
+                       fmt::underlying(cell_cfg.cell_index),
+                       uci_info.rnti,
+                       slot_alloc.slot);
+      }
     }
 
     // Schedule CSI PUCCH.
     if (uci_info.csi_counter > 0) {
-      uci_alloc.alloc_csi_opportunity(slot_alloc, uci_info.rnti, *ue_cfg);
+      if (not uci_alloc.alloc_csi_opportunity(slot_alloc, *ue_cfg)) {
+        logger.warning("cell={} c-rnti={}: Failed to allocate CSI PUCCH for slot={}",
+                       fmt::underlying(cell_cfg.cell_index),
+                       uci_info.rnti,
+                       slot_alloc.slot);
+      }
     }
 
     ++it;
@@ -259,19 +269,19 @@ void uci_scheduler_impl::schedule_updated_ues_ucis(cell_resource_allocator& res_
           // capacity.
 
           if (uci_info.sr_counter > 0) {
-            bool existing_grants = std::any_of(res_alloc[n].result.ul.pucchs.begin(),
-                                               res_alloc[n].result.ul.pucchs.end(),
-                                               [rnti](const pucch_info& grant) { return grant.crnti == rnti; });
+            span<const pucch_info> pucchs          = res_alloc[n].result.ul.pucchs.unsorted();
+            bool                   existing_grants = std::any_of(
+                pucchs.begin(), pucchs.end(), [rnti](const pucch_info& grant) { return grant.crnti == rnti; });
             if (not existing_grants) {
               // Only allocate SR if there are no existing PUCCH grants for this UE in this slot, as the PUCCH allocator
               // doesn't support multiplexing SR over other UCI.
-              uci_alloc.alloc_sr_opportunity(res_alloc[n], rnti, *ue_cfg);
+              uci_alloc.alloc_sr_opportunity(res_alloc[n], *ue_cfg);
             }
           }
 
           // Schedule CSI
           if (uci_info.csi_counter > 0) {
-            uci_alloc.alloc_csi_opportunity(res_alloc[n], rnti, *ue_cfg);
+            uci_alloc.alloc_csi_opportunity(res_alloc[n], *ue_cfg);
           }
         }
       }
