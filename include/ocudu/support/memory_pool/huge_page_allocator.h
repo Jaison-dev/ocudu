@@ -3,7 +3,7 @@
 
 #pragma once
 
-#ifndef ENABLE_HUGE_PAGE_BACKING
+#ifdef ENABLE_HUGE_PAGE_BACKING
 #include "ocudu/support/memory_pool/memory_pool_utils.h"
 
 namespace ocudu {

@@ -49,16 +49,16 @@ TODO
 ------------------------------------------------------------------------------------------
 * Unit tests
 * YAML configuration for the huge page size (Default 2MB)
-* Remove the std:cout logs and report method from the allocator
-* ifndef --> ifdef; macro for the ENABLE_HUGE_PAGE_SIZE_1GB ; CMake setters
-* Build instructions
-  cd build
-  cmake ../ -DENABLE_EXPORT=ON -DENABLE_ZEROMQ=ON
-  make -j`nproc`
-
 * iperf3 tests
 * perf tests
 * ru_dummy
+
+------------------------------------------------------------------------------------------
+BUILD
+------------------------------------------------------------------------------------------
+cd build
+cmake ../ -DENABLE_EXPORT=ON -DENABLE_ZEROMQ=ON -DENABLE_HUGE_PAGE_BACKING=ON -DENABLE_HUGE_PAGE_SIZE_1GB=ON --fresh
+make -j`nproc`
 
 ------------------------------------------------------------------------------------------
 MISC

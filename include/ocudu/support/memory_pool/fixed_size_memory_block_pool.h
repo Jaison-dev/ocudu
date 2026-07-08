@@ -365,7 +365,7 @@ private:
   const size_t nof_blocks;
   const size_t max_local_batches;
 
-#ifndef ENABLE_HUGE_PAGE_BACKING
+#ifdef ENABLE_HUGE_PAGE_BACKING
   std::vector<uint8_t, huge_page_allocator<uint8_t>> allocated_memory;
 #else
   std::vector<uint8_t> allocated_memory;

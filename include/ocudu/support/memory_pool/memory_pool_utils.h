@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-#ifndef ENABLE_HUGE_PAGE_BACKING
+#ifdef ENABLE_HUGE_PAGE_BACKING
 #include <sys/mman.h>
 #endif
 
@@ -45,13 +45,17 @@ inline void* align_next(void* pos, std::size_t alignment)
   return reinterpret_cast<void*>(align_next(reinterpret_cast<std::uintptr_t>(pos), alignment));
 }
 
-#ifndef ENABLE_HUGE_PAGE_BACKING
+#ifdef ENABLE_HUGE_PAGE_BACKING
 /// Huge page related constants
 inline constexpr std::size_t OCUDU_HUGE_PAGE_2MB  =    2ULL * 1024 * 1024;
 inline constexpr std::size_t OCUDU_HUGE_PAGE_1GB  = 1024ULL * 1024 * 1024;
 
-/// Default huge page size
+/// Huge page size
+#ifdef ENABLE_HUGE_PAGE_SIZE_1GB
+inline constexpr std::size_t OCUDU_HUGE_PAGE_SIZE = OCUDU_HUGE_PAGE_1GB;
+#else
 inline constexpr std::size_t OCUDU_HUGE_PAGE_SIZE = OCUDU_HUGE_PAGE_2MB;
+#endif
 
 /// Aligns the requested size in bytes to the configured huge page boundary.
 constexpr std::size_t align_to_huge_page(std::size_t size)
