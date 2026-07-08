@@ -17,8 +17,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include <iostream>
+#ifdef ENABLE_HUGE_PAGE_BACKING
 #include "ocudu/support/memory_pool/huge_page_allocator.h"
+#endif
 
 namespace ocudu {
 
