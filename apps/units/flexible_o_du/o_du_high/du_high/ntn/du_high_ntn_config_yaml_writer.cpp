@@ -131,11 +131,8 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
 
     fill_ntn_satellite_in_yaml_schema(ntn_node, serving.sat_ref);
 
-    ntn_node["cell_specific_koffset"] = static_cast<unsigned>(serving.cell_specific_koffset.count());
-
-    if (serving.ntn_ul_sync_validity_dur) {
-      ntn_node["ntn_ul_sync_validity_dur"] = *serving.ntn_ul_sync_validity_dur;
-    }
+    ntn_node["cell_specific_koffset"]    = static_cast<unsigned>(serving.cell_specific_koffset.count());
+    ntn_node["ntn_ul_sync_validity_dur"] = serving.ntn_ul_sync_validity_dur;
 
     if (serving.feeder_link_info) {
       YAML::Node fl_node;
@@ -164,9 +161,7 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
       ntn_node["polarization"] = build_polarization_node(*serving.polarization);
     }
 
-    if (serving.ta_report) {
-      ntn_node["ta_report"] = *serving.ta_report;
-    }
+    ntn_node["ta_report"] = serving.ta_report;
 
     if (serving.reference_location) {
       ntn_node["reference_location"] = build_geodetic_node(*serving.reference_location, false);
@@ -208,6 +203,9 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
       if (sw.ta_report) {
         sat_sw_node["ta_report"] = *sw.ta_report;
       }
+      if (sw.use_state_vector) {
+        sat_sw_node["use_state_vector"] = *sw.use_state_vector;
+      }
 
       ntn_node["sat_switch_with_resync"] = sat_sw_node;
     }
@@ -239,6 +237,9 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
       }
       if (ncell.ta_report) {
         ncell_node["ta_report"] = *ncell.ta_report;
+      }
+      if (ncell.use_state_vector) {
+        ncell_node["use_state_vector"] = *ncell.use_state_vector;
       }
       ncells_node.push_back(ncell_node);
     }

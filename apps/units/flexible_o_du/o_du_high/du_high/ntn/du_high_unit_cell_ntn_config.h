@@ -29,6 +29,7 @@ struct du_high_unit_ntn_neighbor_cell_config {
   std::optional<unsigned>                  k_mac;
   std::optional<ntn_polarization_t>        polarization;
   std::optional<bool>                      ta_report;
+  std::optional<bool>                      use_state_vector;
 };
 
 /// Application-level sat_switch_with_resync configuration.
@@ -46,6 +47,7 @@ struct du_high_unit_sat_switch_config {
   std::optional<unsigned>                  k_mac;
   std::optional<ntn_polarization_t>        polarization;
   std::optional<bool>                      ta_report;
+  std::optional<bool>                      use_state_vector;
 };
 
 /// Application-level NTN configuration for an NTN serving cell (NTN band). Absent for a TN-band serving cell
@@ -79,7 +81,10 @@ struct du_high_unit_ntn_serving_cell_config {
   /// A validity duration configured by the network for assistance information which indicates the maximum time duration
   /// (from epochTime) during which the UE can apply assistance information without having acquired new assistance
   /// information. Values {5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 180, 240, 900} seconds.
-  std::optional<unsigned> ntn_ul_sync_validity_dur;
+  /// Per TS 38.331, an absent ntn-UlSyncValidityDuration for the NTN serving cell has no defined fallback (unlike
+  /// the TN-cell case, which is explicitly left to UE implementation), and neighbor cells/sat-switch may inherit
+  /// this value when they omit their own.
+  unsigned ntn_ul_sync_validity_dur = 5;
   /// Whether to broadcast Ephemeris information as ECEF state vectors (if true) or ECI Orbital parameters (if false).
   /// If not provided, the value is derived from the variant of ephemeris_info.
   /// If provided and does not match the variant of ephemeris_info, the ephemeris_info is converted accordingly.
@@ -88,8 +93,10 @@ struct du_high_unit_ntn_serving_cell_config {
   std::optional<feeder_link_info_t> feeder_link_info;
   /// Indicates polarization information for downlink/uplink transmission on service link.
   std::optional<ntn_polarization_t> polarization;
-  /// When this field is included in SIB19, it indicates reporting of timing advanced is enabled.
-  std::optional<bool> ta_report;
+  /// Indicates reporting of timing advance is enabled. Per TS 38.331, ta-Report is mandatory present for the
+  /// serving cell in SIB19 (unlike for neighbor cells or SatSwitchWithReSync, where it is optional), so this field
+  /// is not optional and defaults to disabled.
+  bool ta_report = false;
   /// Moving reference location for NTN Earth-moving cell (R18).
   std::optional<geodetic_coordinates_t> moving_ref_location;
   /// Satellite switch with resynchronization parameters (R18).
