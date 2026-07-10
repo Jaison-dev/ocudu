@@ -119,6 +119,11 @@ add_executable(i_rnti_test i_rnti_test.cpp)
 target_link_libraries(i_rnti_test ocudu_support GTest::gtest ocudu_gtest_main)
 add_test(i_rnti_test i_rnti_test)
 
+add_executable(five_qi_config_consistency_test qos/five_qi_config_consistency_test.cpp)
+target_link_libraries(five_qi_config_consistency_test ocudu_ran ocudulog GTest::gtest ocudu_gtest_main)
+target_include_directories(five_qi_config_consistency_test PRIVATE ${CMAKE_SOURCE_DIR})
+gtest_discover_tests(five_qi_config_consistency_test)
+
 add_executable(meas_gap_config_test meas_gap_config_test.cpp)
 target_link_libraries(meas_gap_config_test ocudu_ran GTest::gtest ocudu_gtest_main)
 gtest_discover_tests(meas_gap_config_test)
