@@ -78,7 +78,7 @@ inline int16_t to_int16(bf16_t value, float scale)
 /// float conversion or FPU instruction is involved.
 constexpr bool is_nan(bf16_t value)
 {
-  return (value.value() & 0x7FFF) > 0x7F80;
+  return (value.value() & 0x7fff) > 0x7f80;
 }
 
 } // namespace ocudu
