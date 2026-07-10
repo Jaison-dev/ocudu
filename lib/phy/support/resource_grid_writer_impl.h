@@ -7,6 +7,7 @@
 #include "resource_grid_allocation_info.h"
 #include "ocudu/phy/support/resource_grid_dimensions.h"
 #include "ocudu/phy/support/resource_grid_writer.h"
+#include "resource_grid_allocation_info.h"
 
 namespace ocudu {
 

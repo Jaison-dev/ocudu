@@ -72,4 +72,12 @@ precoding_weight_matrix make_two_layer_two_ports(unsigned i_codebook);
 /// \return A precoding weight matrix for the given number of layers and the given antenna panel distribution.
 precoding_weight_matrix make_type1_sp_mode1(const precoding_matrix_indicator& pmi, unsigned nof_layers);
 
+/// \brief Extract the MIMO precoding information from the specified PMI for the given number of layers.
+///
+/// \param[in] pmi        Precoding Matrix Indicator (PMI) full form. Describes the compact precoding as given in CSI
+///                       reports.
+/// \param[in] nof_layers Number of transmission layers.
+/// \return The MIMO precoding matrix fom the reported PMI and the number of layers.
+precoding_weight_matrix get_mimo_matrix_from_pmi(const pmi_typeI_single_panel& pmi, unsigned nof_layers);
+
 } // namespace ocudu

@@ -545,3 +545,37 @@ precoding_weight_matrix ocudu::make_type1_sp_mode1(const precoding_matrix_indica
 
   return result;
 }
+
+precoding_weight_matrix ocudu::get_mimo_matrix_from_pmi(const pmi_typeI_single_panel& pmi, unsigned nof_layers)
+{
+  static constexpr unsigned max_nof_layers = 4;
+  ocudu_assert(
+      nof_layers <= max_nof_layers, "The maximum number of supported layers for MIMO precoding is {}.", max_nof_layers);
+
+  // Check that the cross-polarization phase offset is valid for the given number of layers.
+  pmi_typeI_single_panel_param_ranges pmi_ranges = get_pmi_ranges_typeI_single_panel(pmi.panel_config, nof_layers);
+  unsigned                            i_2        = pmi.i_2 % pmi_ranges.i_2;
+
+  // Phase offset between cross-polarized beams.
+  const float phase_offset = (TWOPI / 4.0F) * static_cast<float>(i_2);
+  const cf_t  phi          = std::polar(1.0f, phase_offset);
+  // Normalization by the number of layers.
+  const float normalization = 1.0f / std::sqrt(static_cast<float>(nof_layers));
+  // Number of distinct beams used by the transmission.
+  const unsigned nof_beams   = (nof_layers == 1) ? 1 : 2;
+  const unsigned nof_columns = 2 * nof_beams;
+
+  precoding_weight_matrix weights(nof_layers, nof_columns);
+  for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
+    // Beam this layer steers into (interleaved assignment); layers with the same parity share a beam.
+    const unsigned i_beam = i_layer % 2;
+    // First half of the layers uses +phi, second half uses -phi, as per TS38.214 Section 5.2.2.2.1.
+    const cf_t layer_pol = (i_layer < (nof_layers + 1) / 2) ? phi : -phi;
+
+    // Write the MIMO precoding weights.
+    weights.set_coefficient(normalization, i_layer, 2 * i_beam);
+    weights.set_coefficient(layer_pol * normalization, i_layer, 2 * i_beam + 1);
+  }
+
+  return weights;
+}

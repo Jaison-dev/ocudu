@@ -38,30 +38,38 @@ static double compute_doppler_shift_rate_hz_per_s(double ta_common_drift_variant
 /// new feeder_link_info without repeating unchanged parameters.
 static void merge_cell_config_update(ntn_cell_config& cfg, const ntn_cell_config_update_info& update)
 {
-  cfg.ntn_cfg.ntn_ul_sync_validity_dur = update.ntn_ul_sync_validity_duration;
-  if (update.ta_info && update.ta_info->ta_common_offset) {
-    cfg.ntn_cfg.ta_common_offset = update.ta_info->ta_common_offset;
+  if (cfg.ntn_cfg) {
+    cfg.ntn_cfg->ntn_ul_sync_validity_dur = update.ntn_ul_sync_validity_duration;
+    if (update.ta_info && update.ta_info->ta_common_offset) {
+      cfg.ntn_cfg->ta_common_offset = update.ta_info->ta_common_offset;
+    }
+    if (update.reference_location) {
+      cfg.ntn_cfg->reference_location = update.reference_location;
+    }
+    if (update.distance_threshold) {
+      cfg.ntn_cfg->distance_threshold = update.distance_threshold;
+    }
+    if (update.t_service) {
+      cfg.ntn_cfg->t_service = update.t_service;
+    }
+    if (update.polarization) {
+      cfg.ntn_cfg->polarization = update.polarization;
+    }
+    if (update.ta_report) {
+      cfg.ntn_cfg->ta_report = update.ta_report;
+    }
+    if (update.moving_ref_location) {
+      cfg.ntn_cfg->moving_reference_location = update.moving_ref_location;
+    }
+    if (update.feeder_link_info) {
+      cfg.ntn_cfg->feeder_link_info = update.feeder_link_info;
+    }
   }
-  if (update.reference_location) {
-    cfg.ntn_cfg.reference_location = update.reference_location;
-  }
-  if (update.distance_threshold) {
-    cfg.ntn_cfg.distance_threshold = update.distance_threshold;
-  }
-  if (update.t_service) {
-    cfg.ntn_cfg.t_service = update.t_service;
-  }
-  if (update.polarization) {
-    cfg.ntn_cfg.polarization = update.polarization;
-  }
-  if (update.ta_report) {
-    cfg.ntn_cfg.ta_report = update.ta_report;
-  }
-  if (update.ncells) {
+  if (update.ncells && cfg.ntn_cfg) {
     cfg.ncells.clear();
     for (const auto& ncell : *update.ncells) {
       auto& nc_cfg           = cfg.ncells.emplace_back();
-      nc_cfg.satellite_index = cfg.satellite_index;
+      nc_cfg.satellite_index = cfg.ntn_cfg->satellite_index;
       nc_cfg.carrier_freq    = ncell.carrier_freq;
       nc_cfg.phys_cell_id    = ncell.phys_cell_id;
       if (ncell.ntn_cfg) {
@@ -72,9 +80,6 @@ static void merge_cell_config_update(ntn_cell_config& cfg, const ntn_cell_config
         nc_cfg.ta_report                = ncell.ntn_cfg->ta_report;
       }
     }
-  }
-  if (update.moving_ref_location) {
-    cfg.ntn_cfg.moving_reference_location = update.moving_ref_location;
   }
   if (update.sat_switch_with_resync) {
     const auto& sat_sw  = *update.sat_switch_with_resync;
@@ -89,9 +94,6 @@ static void merge_cell_config_update(ntn_cell_config& cfg, const ntn_cell_config
                                            sat_sw.ntn_cfg.ta_report};
   } else {
     cfg.sat_switch.reset();
-  }
-  if (update.feeder_link_info) {
-    cfg.ntn_cfg.feeder_link_info = update.feeder_link_info;
   }
 }
 
@@ -164,7 +166,7 @@ ntn_configuration_manager_impl::ntn_configuration_manager_impl(const ntn_configu
   for (const auto& cell_config : config.cells) {
     auto [it, inserted] = cells.try_emplace(cell_config.nr_cgi);
     if (!inserted) {
-      logger.error("Duplicate nr_cgi {} in NTN configuration, skipping", cell_config.nr_cgi.nci);
+      logger.error("Duplicate cell={:#x} in NTN configuration, skipping", cell_config.nr_cgi.nci);
       continue;
     }
     auto& ctx = it->second;
@@ -183,7 +185,7 @@ ntn_configuration_manager_impl::ntn_configuration_manager_impl(const ntn_configu
 
       auto cur_tp_sl = time_provider->get_last_mapping(subcarrier_spacing::kHz15);
       if (cur_tp_sl and cur_tp_sl->slot_tx.valid()) {
-        logger.debug("Run periodic config update task for cell {} at slot={}, time={:%T}",
+        logger.debug("Run periodic config update task cell={:#x} slot={} time={:%T}",
                      nr_cgi.nci,
                      cur_tp_sl->slot_tx,
                      cur_tp_sl->time_point);
@@ -240,11 +242,11 @@ bool ntn_configuration_manager_impl::handle_ntn_cell_config_update(const ntn_cel
 {
   auto it = cells.find(cell_req.nr_cgi);
   if (it == cells.end()) {
-    logger.warning("Received NTN config update for unknown cell: {}", cell_req.nr_cgi.nci);
+    logger.warning("Received NTN config update for unknown cell={:#x}", cell_req.nr_cgi.nci);
     return false;
   }
 
-  logger.debug("Received config update for cell {} - epoch time={:%T}, format={}",
+  logger.debug("Received config update cell={:#x} epoch_time={:%T} format={}",
                cell_req.nr_cgi.nci,
                cell_req.epoch_time,
                std::holds_alternative<ecef_coordinates_t>(cell_req.ephemeris_info) ? "ecef" : "orbital");
@@ -255,15 +257,20 @@ bool ntn_configuration_manager_impl::handle_ntn_cell_config_update(const ntn_cel
   ntn_cell_config merged_cfg = ctx.cell_cfg_queue[ctx.cell_cfg_queue.size() - 1].config;
   merge_cell_config_update(merged_cfg, cell_req);
   if (!ctx.cell_cfg_queue.try_push(cell_config_snapshot{cell_req.epoch_time, std::move(merged_cfg)})) {
-    logger.warning("Cell config queue full for cell {}, dropping update", cell_req.nr_cgi.nci);
+    logger.warning("Cell config queue full, cell={:#x}, dropping update", cell_req.nr_cgi.nci);
     return false;
   }
 
   const ntn_cell_config& base_cfg = ctx.cell_cfg_queue[ctx.cell_cfg_queue.size() - 1].config;
 
-  per_satellite_context* sat_ctx = find_satellite_context(base_cfg.satellite_index);
+  if (!base_cfg.ntn_cfg) {
+    logger.debug("Skipping serving satellite ephemeris update, TN cell={:#x}", cell_req.nr_cgi.nci);
+    return true;
+  }
+
+  per_satellite_context* sat_ctx = find_satellite_context(base_cfg.ntn_cfg->satellite_index);
   if (sat_ctx == nullptr) {
-    logger.warning("Satellite index {} not found for cell {}", base_cfg.satellite_index, cell_req.nr_cgi.nci);
+    logger.warning("Satellite index {} not found, cell={:#x}", base_cfg.ntn_cfg->satellite_index, cell_req.nr_cgi.nci);
     return false;
   }
 
@@ -284,7 +291,7 @@ bool ntn_configuration_manager_impl::handle_ntn_cell_config_update(const ntn_cel
     const sat_switch_with_resync_t& sat_sw     = *cell_req.sat_switch_with_resync;
     per_satellite_context*          sat_sw_ctx = find_satellite_context(base_cfg.sat_switch->satellite_index);
     if (sat_sw_ctx == nullptr) {
-      logger.warning("Sat-switch satellite index {} not found for cell {}",
+      logger.warning("Sat-switch satellite index {} not found, cell={:#x}",
                      base_cfg.sat_switch->satellite_index,
                      cell_req.nr_cgi.nci);
       return false;
@@ -292,14 +299,14 @@ bool ntn_configuration_manager_impl::handle_ntn_cell_config_update(const ntn_cel
     if (sat_sw.epoch_timestamp && sat_sw.ntn_cfg.ephemeris_info) {
       if (!sat_sw_ctx->ocm.enqueue_ephemeris_info(
               ephemeris_info_update{*sat_sw.epoch_timestamp, *sat_sw.ntn_cfg.ephemeris_info})) {
-        logger.warning("Failed to enqueue sat-switch ephemeris for cell {}", cell_req.nr_cgi.nci);
+        logger.warning("Failed to enqueue sat-switch ephemeris, cell={:#x}", cell_req.nr_cgi.nci);
         return false;
       }
       if (sat_sw.ntn_gateway_location) {
         ntn_gateway_location_info gw_location{
             *sat_sw.epoch_timestamp, std::nullopt, *sat_sw.ntn_gateway_location, std::nullopt};
         if (!sat_sw_ctx->ocm.enqueue_ntn_gw_location(gw_location)) {
-          logger.warning("Failed to enqueue sat-switch gateway location for cell {}", cell_req.nr_cgi.nci);
+          logger.warning("Failed to enqueue sat-switch gateway location, cell={:#x}", cell_req.nr_cgi.nci);
           return false;
         }
       }
@@ -313,11 +320,11 @@ bool ntn_configuration_manager_impl::send_cfo_compensation_request(const ntn_cel
                                                                    time_point             doppler_update_time,
                                                                    const ta_info_t&       ta_info)
 {
-  if (not cell_cfg.ntn_cfg.feeder_link_info) {
+  if (not cell_cfg.ntn_cfg || not cell_cfg.ntn_cfg->feeder_link_info) {
     return false;
   }
 
-  if (not cell_cfg.ntn_cfg.feeder_link_info->enable_doppler_compensation) {
+  if (not cell_cfg.ntn_cfg->feeder_link_info->enable_doppler_compensation) {
     return false;
   }
 
@@ -325,7 +332,7 @@ bool ntn_configuration_manager_impl::send_cfo_compensation_request(const ntn_cel
     return false;
   }
 
-  const feeder_link_info_t& fl = *cell_cfg.ntn_cfg.feeder_link_info;
+  const feeder_link_info_t& fl = *cell_cfg.ntn_cfg->feeder_link_info;
 
   // Send CFO and CFO drift to PHY.
   double doppler_dl      = compute_doppler_hz(ta_info.ta_common_drift, fl.dl_freq);
@@ -335,7 +342,7 @@ bool ntn_configuration_manager_impl::send_cfo_compensation_request(const ntn_cel
 
   // Check if sector_id is configured, warn if missing.
   if (!cell_cfg.sector_id) {
-    logger.warning("Cell {} has no sector_id configured, using default value 0 for Doppler compensation",
+    logger.warning("No sector_id configured, cell={:#x}, using default value 0 for Doppler compensation",
                    cell_cfg.nr_cgi.nci);
   }
   unsigned sector_id = cell_cfg.sector_id.value_or(0);
@@ -352,8 +359,8 @@ bool ntn_configuration_manager_impl::send_cfo_compensation_request(const ntn_cel
   ul_cfo_reqs.cfo_drift_hz_s  = doppler_ul_rate;
   ul_cfo_reqs.start_timestamp = doppler_update_time;
 
-  logger.debug("Apply feeder link Doppler compensation for cell {} at time={:%T}, dl_doppler={:.1f}Hz, "
-               "dl_doppler_drift={:.1f}Hz/s, ul_doppler={:.1f}Hz, ul_doppler_drift={:.1f}Hz/s",
+  logger.debug("Apply feeder link Doppler compensation cell={:#x} time={:%T} dl_doppler={:.1f}Hz "
+               "dl_doppler_drift={:.1f}Hz/s ul_doppler={:.1f}Hz ul_doppler_drift={:.1f}Hz/s",
                cell_cfg.nr_cgi.nci,
                doppler_update_time,
                doppler_dl,
@@ -393,46 +400,56 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
 {
   auto it = cells.find(nr_cgi);
   if (it == cells.end()) {
-    logger.error("Timer fired for unknown cell: {}", nr_cgi.nci);
+    logger.error("Timer fired for unknown cell={:#x}", nr_cgi.nci);
     return;
   }
 
   auto& ctx = it->second;
 
+  bool                   use_state_vector  = false;
   const ntn_cell_config& cell_cfg          = get_cell_config(ctx, tp);
   slot_point             next_si_win_start = get_next_si_win_start(cell_cfg, sl);
   slot_point             next_si_win_end   = next_si_win_start + cell_cfg.si_window_len_slots;
   // If absent for the NTN serving cell, the epoch time is the end of SI window where this SIB19 is scheduled.
   slot_point epoch_slot = next_si_win_end + 1;
-  // or if an offset provided then with the offset
-  epoch_slot += cell_cfg.ntn_cfg.epoch_sfn_offset.value_or(0) * next_si_win_start.nof_slots_per_frame();
   auto       slot_diff  = epoch_slot - sl;
   time_point epoch_time = tp + std::chrono::milliseconds(slot_diff);
 
-  per_satellite_context* sat_ctx = find_satellite_context(cell_cfg.satellite_index);
-  if (sat_ctx == nullptr) {
-    logger.error("Satellite index {} not found for cell {}", cell_cfg.satellite_index, nr_cgi.nci);
-    return;
-  }
+  // Propagate each serving cell satellite using its own OCM.
+  ntn_orbital_state serving_ntn_info;
+  if (cell_cfg.ntn_cfg) {
+    const ntn_serving_cell_config& ntn_cfg                  = *cell_cfg.ntn_cfg;
+    const unsigned                 ntn_ul_sync_validity_dur = ntn_cfg.ntn_ul_sync_validity_dur.value_or(5);
+    use_state_vector                                        = ntn_cfg.use_state_vector.value_or(false);
 
-  unsigned ntn_ul_sync_validity_dur = cell_cfg.ntn_cfg.ntn_ul_sync_validity_dur.value_or(5);
-  bool     use_state_vector         = cell_cfg.ntn_cfg.use_state_vector.value_or(true);
+    // Recompute epoch_time if an offset provided then with the offset.
+    if (ntn_cfg.epoch_sfn_offset) {
+      epoch_slot += *ntn_cfg.epoch_sfn_offset * next_si_win_start.nof_slots_per_frame();
+      slot_diff  = epoch_slot - sl;
+      epoch_time = tp + std::chrono::milliseconds(slot_diff);
+    }
 
-  ntn_orbital_state serving_ntn_info =
-      compute_orbital_state(*sat_ctx, epoch_time, epoch_slot, ntn_ul_sync_validity_dur, use_state_vector);
+    per_satellite_context* sat_ctx = find_satellite_context(ntn_cfg.satellite_index);
+    if (sat_ctx == nullptr) {
+      logger.error("Satellite index {} not found, cell={:#x}", ntn_cfg.satellite_index, nr_cgi.nci);
+      return;
+    }
+    serving_ntn_info =
+        compute_orbital_state(*sat_ctx, epoch_time, epoch_slot, ntn_ul_sync_validity_dur, use_state_vector);
 
-  if (not serving_ntn_info.success) {
-    logger.warning(
-        "Failed to generate propagated NTN config for cell {} at slot={}, epoch={:%T}", nr_cgi.nci, sl, epoch_time);
-    return;
-  }
+    if (not serving_ntn_info.success) {
+      logger.warning(
+          "Failed to generate propagated NTN config, cell={:#x} slot={} epoch={:%T}", nr_cgi.nci, sl, epoch_time);
+      return;
+    }
 
-  if (cell_cfg.ntn_cfg.feeder_link_info && !serving_ntn_info.ta_info) {
-    logger.error("Feeder link is configured for cell {} but TA-info was not computed at slot={}, epoch={:%T}",
-                 nr_cgi.nci,
-                 sl,
-                 epoch_time);
-    return;
+    if (ntn_cfg.feeder_link_info && !serving_ntn_info.ta_info) {
+      logger.error("Feeder link is configured, cell={:#x}, but TA-info was not computed at slot={} epoch={:%T}",
+                   nr_cgi.nci,
+                   sl,
+                   epoch_time);
+      return;
+    }
   }
 
   // Optionally propagate sat-switch target satellite using its own OCM.
@@ -441,13 +458,14 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
     per_satellite_context* sat_sw_ctx = find_satellite_context(cell_cfg.sat_switch->satellite_index);
     if (sat_sw_ctx == nullptr) {
       logger.warning(
-          "Sat-switch satellite index {} not found for cell {}", cell_cfg.sat_switch->satellite_index, nr_cgi.nci);
+          "Sat-switch satellite index {} not found, cell={:#x}", cell_cfg.sat_switch->satellite_index, nr_cgi.nci);
     } else {
+      const unsigned ntn_ul_sync_validity_dur = cell_cfg.sat_switch->ntn_ul_sync_validity_dur.value_or(5);
       sat_sw_ntn_info =
           compute_orbital_state(*sat_sw_ctx, epoch_time, epoch_slot, ntn_ul_sync_validity_dur, use_state_vector);
       if (!sat_sw_ntn_info->success) {
         sat_sw_ntn_info.reset();
-        logger.warning("Failed to generate sat-switch propagated config for cell {}.", nr_cgi.nci);
+        logger.warning("Failed to generate sat-switch propagated config, cell={:#x}", nr_cgi.nci);
       }
     }
   }
@@ -458,26 +476,38 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
     const auto&            nc         = cell_cfg.ncells[i];
     per_satellite_context* nc_sat_ctx = find_satellite_context(nc.satellite_index);
     if (nc_sat_ctx == nullptr) {
-      logger.warning("Satellite index {} not found for neighbor of cell {}", nc.satellite_index, nr_cgi.nci);
+      logger.warning("Satellite index {} not found for neighbor, cell={:#x}", nc.satellite_index, nr_cgi.nci);
       continue;
     }
+    const unsigned ntn_ul_sync_validity_dur = nc.ntn_ul_sync_validity_dur.value_or(5);
     ncell_ntn_info[i] =
         compute_orbital_state(*nc_sat_ctx, epoch_time, epoch_slot, ntn_ul_sync_validity_dur, use_state_vector);
     if (!ncell_ntn_info[i].success) {
-      logger.warning("Failed to generate neighbor OCM for cell {}, sat_idx={}", nr_cgi.nci, nc.satellite_index);
+      logger.warning("Failed to generate neighbor OCM, cell={:#x} sat_idx={}", nr_cgi.nci, nc.satellite_index);
     }
   }
 
   // Send SIB19 PDU to DU.
   if (sib19_pdu_update_handler) {
     if (OCUDU_UNLIKELY(logger.debug.enabled())) {
-      assistance_info_wrapper assistance_info{next_si_win_start,
-                                              next_si_win_end,
-                                              epoch_slot,
-                                              epoch_time,
-                                              serving_ntn_info.ta_info,
-                                              serving_ntn_info.ephemeris_info};
-      logger.debug("SIB19 msg update for cell {}: {}", nr_cgi.nci, assistance_info);
+      if (cell_cfg.ntn_cfg) {
+        assistance_info_wrapper serving_info{next_si_win_start,
+                                             next_si_win_end,
+                                             epoch_slot,
+                                             epoch_time,
+                                             serving_ntn_info.ta_info,
+                                             serving_ntn_info.ephemeris_info};
+        logger.debug("SIB19 msg update, NTN serving cell={:#x}: {}", nr_cgi.nci, serving_info);
+      } else {
+        logger.debug(
+            "SIB19 msg update, TN cell={:#x}: si_window={}-{} epoch_slot={} epoch_time={:%T} nof_ntn_neighbors={}",
+            nr_cgi.nci,
+            next_si_win_start,
+            next_si_win_end,
+            epoch_slot,
+            epoch_time,
+            cell_cfg.ncells.size());
+      }
     }
 
     ntn_sib19_update_request ntn_req;
@@ -496,7 +526,7 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
 
     ntn_req.si_valuetag_change = sib19_tracked_fields_changed(ctx.last_sib19, ntn_req.sib19);
     if (ntn_req.si_valuetag_change) {
-      logger.debug("SIB19 tracked fields changed for cell {} - triggering SIB1 value tag increment", nr_cgi.nci);
+      logger.debug("SIB19 tracked fields changed, cell={:#x}, triggering SIB1 value tag increment", nr_cgi.nci);
     }
     ctx.last_sib19 = ntn_req.sib19;
 
@@ -504,7 +534,7 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
   }
 
   // Send CFO compensation request to PHY.
-  if (serving_ntn_info.ta_info && cell_cfg.ntn_cfg.feeder_link_info) {
+  if (doppler_handler and serving_ntn_info.ta_info) {
     send_cfo_compensation_request(cell_cfg, epoch_time, *serving_ntn_info.ta_info);
   }
 }

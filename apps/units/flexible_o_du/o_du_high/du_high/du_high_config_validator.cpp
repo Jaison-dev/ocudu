@@ -17,6 +17,7 @@
 #include "ocudu/support/math/math_utils.h"
 #include <algorithm>
 #include <set>
+#include <unordered_map>
 
 using namespace ocudu;
 
@@ -447,20 +448,24 @@ static bool validate_global_ntn_config(const std::vector<du_high_unit_ntn_satell
   std::set<unsigned> seen_indices;
 
   for (const auto& sat : ntn_satellites) {
-    if (!seen_indices.insert(sat.satellite_idx).second) {
-      fmt::print("ntn.satellites: duplicate satellite_idx {}.\n", sat.satellite_idx);
+    if (!sat.satellite_idx) {
+      fmt::print("ntn.satellites: satellite_idx has to be provided.\n");
+      valid = false;
+      continue;
+    }
+    if (!seen_indices.insert(*sat.satellite_idx).second) {
+      fmt::print("ntn.satellites: duplicate satellite_idx {}.\n", *sat.satellite_idx);
       valid = false;
     }
     if (sat.gateway_location && sat.ta_info) {
-      fmt::print("ntn.satellites[{}]: gateway_location and ta_info are mutually exclusive.\n", sat.satellite_idx);
+      fmt::print("ntn.satellites[{}]: gateway_location and ta_info are mutually exclusive.\n", *sat.satellite_idx);
       valid = false;
     }
-    if (const auto* ecef = std::get_if<ecef_coordinates_t>(&sat.ephemeris_info)) {
-      if (ecef->position_x == 0 && ecef->position_y == 0 && ecef->position_z == 0 && ecef->velocity_vx == 0 &&
-          ecef->velocity_vy == 0 && ecef->velocity_vz == 0) {
-        fmt::print("ntn.satellites[{}]: ephemeris_info must be provided.\n", sat.satellite_idx);
-        valid = false;
-      }
+    if (!sat.ephemeris_info) {
+      fmt::print("ntn.satellites[{}]: Ephemeris info has to be provided (in ECEF State Vector or ECI Orbital "
+                 "Elements format).\n",
+                 *sat.satellite_idx);
+      valid = false;
     }
   }
   return valid;
@@ -469,9 +474,9 @@ static bool validate_global_ntn_config(const std::vector<du_high_unit_ntn_satell
 static bool validate_ntn_satellite_refs(const std::vector<du_high_unit_cell_config>&          cells,
                                         const std::vector<du_high_unit_ntn_satellite_config>& ntn_satellites)
 {
-  std::set<unsigned> available;
+  std::unordered_map<unsigned, const du_high_unit_ntn_satellite_config*> available;
   for (const auto& sat : ntn_satellites) {
-    available.insert(sat.satellite_idx);
+    available.emplace(*sat.satellite_idx, &sat);
   }
 
   bool valid = true;
@@ -481,66 +486,119 @@ static bool validate_ntn_satellite_refs(const std::vector<du_high_unit_cell_conf
       continue;
     }
     const auto& ntn = *cell_cfg.ntn_cfg;
-    if (ntn.satellite_idx && available.count(*ntn.satellite_idx) == 0) {
-      fmt::print("cells[{}].ntn.satellite_idx={} not found in ntn.satellites.\n", i, *ntn.satellite_idx);
-      valid = false;
-    }
-    if (ntn.sat_switch_with_resync && ntn.sat_switch_with_resync->satellite_idx) {
-      unsigned sw_idx = *ntn.sat_switch_with_resync->satellite_idx;
-      if (available.count(sw_idx) == 0) {
-        fmt::print("cells[{}].ntn.sat_switch_with_resync.satellite_idx={} not found in ntn.satellites.\n", i, sw_idx);
-        valid = false;
+    if (ntn.serving) {
+      const auto& serving = *ntn.serving;
+      if (serving.sat_ref.satellite_idx) {
+        const auto it = available.find(*serving.sat_ref.satellite_idx);
+        if (it == available.end()) {
+          fmt::print(
+              "cells[{}].ntn.satellite_idx={} not found in ntn.satellites.\n", i, *serving.sat_ref.satellite_idx);
+          valid = false;
+        } else if (serving.feeder_link_info) {
+          if (not it->second->gateway_location and not it->second->ta_info) {
+            fmt::print("cells[{}].ntn: feeder_link_info requires the referenced satellite (satellite_idx={}) to have "
+                       "gateway_location or ta_info set.\n",
+                       i,
+                       *serving.sat_ref.satellite_idx);
+            valid = false;
+          }
+        }
+      }
+      if (serving.sat_switch_with_resync && serving.sat_switch_with_resync->sat_ref.satellite_idx) {
+        unsigned   sw_idx = *serving.sat_switch_with_resync->sat_ref.satellite_idx;
+        const auto it     = available.find(sw_idx);
+        if (it == available.end()) {
+          fmt::print("cells[{}].ntn.sat_switch_with_resync.satellite_idx={} not found in ntn.satellites.\n", i, sw_idx);
+          valid = false;
+        } else if (not it->second->gateway_location and not it->second->ta_info) {
+          fmt::print("cells[{}].ntn.sat_switch_with_resync: referenced satellite (satellite_idx={}) must have "
+                     "gateway_location or ta_info set.\n",
+                     i,
+                     sw_idx);
+          valid = false;
+        }
       }
     }
     for (unsigned j = 0, e = ntn.ncells.size(); j != e; ++j) {
       const auto& ncell = ntn.ncells[j];
-      if (ncell.satellite_idx) {
-        if (available.count(*ncell.satellite_idx) == 0) {
-          fmt::print(
-              "cells[{}].ntn.ncells[{}].satellite_idx={} not found in ntn.satellites.\n", i, j, *ncell.satellite_idx);
-          valid = false;
-        }
-        if (ncell.epoch_timestamp || ncell.ephemeris_info || ncell.gateway_location || ncell.ta_info) {
-          fmt::print(
-              "cells[{}].ntn.ncells[{}]: satellite_idx is mutually exclusive with inline ephemeris fields.\n", i, j);
-          valid = false;
-        }
+      if (ncell.sat_ref.satellite_idx and available.count(*ncell.sat_ref.satellite_idx) == 0) {
+        fmt::print("cells[{}].ntn.ncells[{}].satellite_idx={} not found in ntn.satellites.\n",
+                   i,
+                   j,
+                   *ncell.sat_ref.satellite_idx);
+        valid = false;
       }
     }
   }
   return valid;
 }
 
-static bool validate_ntn_config(const du_high_unit_cell_ntn_config& ntn_cfg)
+/// Validates the ncells list of an NTN cell config. Valid for both NTN-band and TN-band serving cells, since
+/// neighbor cells may be configured regardless of the serving cell's own band. Returns true on success, otherwise
+/// false.
+static bool validate_ntn_neighbor_cells(const du_high_unit_cell_ntn_config& ntn_cfg)
 {
   bool valid = true;
-
-  if (!ntn_cfg.satellite_idx) {
-    // No global satellite reference: require inline ephemeris.
-    if (const auto* ecef = std::get_if<ecef_coordinates_t>(&ntn_cfg.ephemeris_info)) {
-      if (ecef->position_x == 0 and ecef->position_y == 0 and ecef->position_z == 0 and ecef->velocity_vx == 0 and
-          ecef->velocity_vy == 0 and ecef->velocity_vz == 0) {
-        fmt::print("Ephemeris info has to be provided (in ECEF State Vector or ECI Orbital Elements format).\n");
+  for (unsigned j = 0, e = ntn_cfg.ncells.size(); j != e; ++j) {
+    const auto& ncell = ntn_cfg.ncells[j];
+    if (ncell.sat_ref.satellite_idx) {
+      if (ncell.sat_ref.epoch_timestamp || ncell.sat_ref.ephemeris_info || ncell.sat_ref.gateway_location ||
+          ncell.sat_ref.ta_info) {
+        fmt::print("ntn.ncells[{}]: satellite_idx is mutually exclusive with inline ephemeris fields.\n", j);
+        valid = false;
+      }
+    } else {
+      if (!ncell.sat_ref.epoch_timestamp || !ncell.sat_ref.ephemeris_info) {
+        fmt::print("ntn.ncells[{}]: either satellite_idx or inline ephemeris definition (epoch_timestamp and "
+                   "ephemeris_info) must be provided.\n",
+                   j);
         valid = false;
       }
     }
+  }
+  return valid;
+}
+
+static bool validate_ntn_config(const du_high_unit_cell_ntn_config& ntn_cfg, nr_band band)
+{
+  if (!ntn_cfg.serving) {
+    fmt::print("ntn: NTN parameters must be set for a cell in NTN band {}.\n", fmt::underlying(band));
+    return false;
+  }
+
+  bool valid = true;
+
+  if (ntn_cfg.serving->cell_specific_koffset.count() == 0) {
+    fmt::print("ntn.cell_specific_koffset is required for NTN band {}.\n", fmt::underlying(band));
+    valid = false;
+  }
+  const auto& serving = *ntn_cfg.serving;
+
+  if (!serving.sat_ref.satellite_idx) {
+    // No global satellite reference: require inline ephemeris.
+    if (!serving.sat_ref.epoch_timestamp || !serving.sat_ref.ephemeris_info) {
+      fmt::print("ntn: either satellite_idx or inline ephemeris definition (epoch_timestamp and ephemeris_info) must "
+                 "be provided for NTN band {}.\n",
+                 fmt::underlying(band));
+      valid = false;
+    }
   } else {
     // satellite_idx set: forbid inline satellite data.
-    if (ntn_cfg.epoch_timestamp) {
+    if (serving.sat_ref.epoch_timestamp) {
       fmt::print("ntn: satellite_idx and epoch_timestamp are mutually exclusive.\n");
       valid = false;
     }
-    if (ntn_cfg.ntn_gateway_location) {
+    if (serving.sat_ref.gateway_location) {
       fmt::print("ntn: satellite_idx and gateway_location are mutually exclusive.\n");
       valid = false;
     }
-    if (ntn_cfg.ta_info) {
+    if (serving.sat_ref.ta_info) {
       fmt::print("ntn: satellite_idx and ta_info are mutually exclusive.\n");
       valid = false;
     }
   }
 
-  if (ntn_cfg.ntn_gateway_location and ntn_cfg.ta_info) {
+  if (serving.sat_ref.gateway_location and serving.sat_ref.ta_info) {
     fmt::print("ntn_gateway_location and ta_info are mutually exclusive. When ntn_gateway_location is set, "
                "TA-Common/Drift/DriftVariation are computed automatically from the satellite ephemeris and gateway "
                "position. ta_info is only required when ntn_gateway_location is absent, to force fixed "
@@ -548,41 +606,45 @@ static bool validate_ntn_config(const du_high_unit_cell_ntn_config& ntn_cfg)
     valid = false;
   }
 
-  if (not ntn_cfg.satellite_idx and ntn_cfg.feeder_link_info and not ntn_cfg.ntn_gateway_location and
-      not ntn_cfg.ta_info) {
+  if (not serving.sat_ref.satellite_idx and serving.feeder_link_info and not serving.sat_ref.gateway_location and
+      not serving.sat_ref.ta_info) {
     fmt::print("feeder_link requires gateway_location or ta_info to be set.\n");
     valid = false;
   }
 
-  if (ntn_cfg.sat_switch_with_resync) {
-    const auto& sw = *ntn_cfg.sat_switch_with_resync;
-    if (sw.satellite_idx) {
-      if (sw.epoch_timestamp) {
+  if (serving.sat_switch_with_resync) {
+    const auto& sw = *serving.sat_switch_with_resync;
+    if (sw.sat_ref.satellite_idx) {
+      if (sw.sat_ref.epoch_timestamp) {
         fmt::print("sat_switch_with_resync: satellite_idx and epoch_timestamp are mutually exclusive.\n");
         valid = false;
       }
-      if (sw.gateway_location) {
+      if (sw.sat_ref.gateway_location) {
         fmt::print("sat_switch_with_resync: satellite_idx and gateway_location are mutually exclusive.\n");
         valid = false;
       }
-      if (sw.ta_info) {
+      if (sw.sat_ref.ta_info) {
         fmt::print("sat_switch_with_resync: satellite_idx and ta_info are mutually exclusive.\n");
         valid = false;
       }
-      if (sw.ephemeris_info) {
+      if (sw.sat_ref.ephemeris_info) {
         fmt::print("sat_switch_with_resync: satellite_idx and ephemeris_info are mutually exclusive.\n");
         valid = false;
       }
     } else {
-      if (!sw.epoch_timestamp) {
+      if (!sw.sat_ref.epoch_timestamp) {
         fmt::print("sat_switch_with_resync: epoch_timestamp is required when satellite_idx is not set.\n");
         valid = false;
       }
-      if (!sw.ephemeris_info) {
+      if (!sw.sat_ref.ephemeris_info) {
         fmt::print("sat_switch_with_resync: ephemeris_info is required when satellite_idx is not set.\n");
         valid = false;
       }
     }
+  }
+
+  if (!validate_ntn_neighbor_cells(ntn_cfg)) {
+    valid = false;
   }
 
   return valid;
@@ -592,7 +654,8 @@ static bool validate_ntn_config(const du_high_unit_cell_ntn_config& ntn_cfg)
 static bool validate_pucch_cell_unit_config(const du_high_unit_base_cell_config&                config,
                                             subcarrier_spacing                                  scs_common,
                                             unsigned                                            nof_crbs,
-                                            const std::optional<du_high_unit_tdd_ul_dl_config>& tdd_cfg)
+                                            const std::optional<du_high_unit_tdd_ul_dl_config>& tdd_cfg,
+                                            bool                                                is_ntn_band)
 {
   const du_high_unit_pucch_config& pucch_cfg = config.pucch_cfg;
   const du_high_unit_csi_config&   csi_cfg   = config.csi_cfg;
@@ -643,7 +706,7 @@ static bool validate_pucch_cell_unit_config(const du_high_unit_base_cell_config&
       return false;
     }
   }
-  if (!config.ntn_cfg.has_value()) {
+  if (!is_ntn_band) {
     span<const unsigned> valid_sr_period_slots = mu_to_valid_sr_period_slots_lookup.at(to_numerology_value(scs_common));
     if (std::find(valid_sr_period_slots.begin(), valid_sr_period_slots.end(), sr_period_slots) ==
         valid_sr_period_slots.end()) {
@@ -651,10 +714,6 @@ static bool validate_pucch_cell_unit_config(const du_high_unit_base_cell_config&
                  pucch_cfg.sr_period_msec,
                  sr_period_slots,
                  scs_to_khz(scs_common));
-      return false;
-    }
-  } else {
-    if (!validate_ntn_config(*config.ntn_cfg)) {
       return false;
     }
   }
@@ -1444,6 +1503,19 @@ static bool validate_cell_slicing_config(const du_high_unit_cell_slice_config& s
   return true;
 }
 
+/// Validates NTN config for TN bands: only ncells may be configured. Returns true on success, otherwise false.
+static bool validate_ntn_tn_cell_config(const du_high_unit_cell_ntn_config& ntn, nr_band band)
+{
+  // TN band: only ncells may be configured; all serving-cell NTN fields must be absent.
+  if (ntn.serving.has_value()) {
+    fmt::print("ntn: serving-cell NTN fields (e.g. cell_specific_koffset) must not be set for TN band {}. Only "
+               "ncells may be configured.\n",
+               fmt::underlying(band));
+    return false;
+  }
+  return validate_ntn_neighbor_cells(ntn);
+}
+
 /// Validates the given cell application configuration. Returns true on success, otherwise false.
 static bool validate_base_cell_unit_config(const du_high_unit_base_cell_config& config)
 {
@@ -1501,6 +1573,17 @@ static bool validate_base_cell_unit_config(const du_high_unit_base_cell_config& 
       band_helper::get_n_rbs_from_bw(config.channel_bw_mhz, config.common_scs, band_helper::get_freq_range(band));
 
   const bool is_ntn_band = band_helper::is_ntn_band(band);
+  if (config.ntn_cfg) {
+    if (is_ntn_band) {
+      if (!validate_ntn_config(*config.ntn_cfg, band)) {
+        return false;
+      }
+    } else {
+      if (!validate_ntn_tn_cell_config(*config.ntn_cfg, band)) {
+        return false;
+      }
+    }
+  }
   if (!validate_pdsch_cell_unit_config(config.pdsch_cfg, nof_crbs, config.nof_antennas_dl, is_ntn_band)) {
     return false;
   }
@@ -1513,7 +1596,7 @@ static bool validate_base_cell_unit_config(const du_high_unit_base_cell_config& 
     return false;
   }
 
-  if (!validate_pucch_cell_unit_config(config, config.common_scs, nof_crbs, config.tdd_ul_dl_cfg)) {
+  if (!validate_pucch_cell_unit_config(config, config.common_scs, nof_crbs, config.tdd_ul_dl_cfg, is_ntn_band)) {
     return false;
   }
 
