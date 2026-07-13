@@ -138,6 +138,10 @@ void ldpc_rate_dematcher_impl::allot_llrs(span<log_likelihood_ratio> out, span<c
       in = in.last(in.size() - nbits_systematic);
     } else if (is_copy_mode) {
       ocuduvec::zero(out.first(nof_info_bits));
+      // When k0 starts past the filler bits, the parity bits before it are not written in this pass.
+      if (tmp_idx > nof_systematic_bits) {
+        ocuduvec::zero(out.subspan(nof_systematic_bits, tmp_idx - nof_systematic_bits));
+      }
     }
 
     // Set filler bits if it is copying data.
@@ -178,7 +182,13 @@ void ldpc_rate_dematcher_impl::allot_llrs(span<log_likelihood_ratio> out, span<c
 
   // If the data is new and the buffer has not been completely filled, then set the remaining bits to zero.
   if ((is_copy_mode) && (tmp_idx != 0)) {
-    ocuduvec::zero(out.last(buffer_length - tmp_idx));
+    ocuduvec::zero(out.subspan(tmp_idx, buffer_length - tmp_idx));
+  }
+
+  // When the buffer length is limited by N_ref, the positions beyond it are never transmitted. Clear them on new data,
+  // as the buffer may hold soft bits of a previous transmission.
+  if (is_new_data && (buffer_length < out.size())) {
+    ocuduvec::zero(out.subspan(buffer_length, out.size() - buffer_length));
   }
 }
 

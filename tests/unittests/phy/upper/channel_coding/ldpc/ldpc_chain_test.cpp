@@ -8,10 +8,12 @@
 #include "ocudu/adt/to_array.h"
 #include "ocudu/ocuduvec/bit.h"
 #include "ocudu/phy/upper/channel_coding/channel_coding_factories.h"
+#include "ocudu/phy/upper/channel_coding/ldpc/ldpc.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc_decoder.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc_encoder.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc_encoder_buffer.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc_segmenter_buffer.h"
+#include "ocudu/ran/sch/sch_segmentation.h"
 #include <gtest/gtest.h>
 #include <random>
 
@@ -66,21 +68,37 @@ struct test_parameters {
   unsigned          nof_layers;
   float             code_rate;
   modulation_scheme modulation;
+  bool              use_lbrm;
+  bool              dirty_rm_buffer;
 
-  test_parameters(std::string i, unsigned r, unsigned l, float cr, modulation_scheme m) :
-    implementation(std::move(i)), nof_rb(r), nof_layers(l), code_rate(cr), modulation(m)
+  test_parameters(std::string       i,
+                  unsigned          r,
+                  unsigned          l,
+                  float             cr,
+                  modulation_scheme m,
+                  bool              lbrm  = false,
+                  bool              dirty = false) :
+    implementation(std::move(i)),
+    nof_rb(r),
+    nof_layers(l),
+    code_rate(cr),
+    modulation(m),
+    use_lbrm(lbrm),
+    dirty_rm_buffer(dirty)
   {
   }
 };
 
 std::ostream& operator<<(std::ostream& os, const test_parameters& tp)
 {
-  return os << fmt::format("{}, RB={}, layers={}, rate={}, modulation={}",
+  return os << fmt::format("{}, RB={}, layers={}, rate={}, modulation={}, LBRM={}, dirty={}",
                            tp.implementation,
                            tp.nof_rb,
                            tp.nof_layers,
                            tp.code_rate,
-                           to_string(tp.modulation));
+                           to_string(tp.modulation),
+                           tp.use_lbrm,
+                           tp.dirty_rm_buffer);
 }
 
 class LDPCChainFixture : public ::testing::TestWithParam<test_parameters>
@@ -278,11 +296,19 @@ TEST_P(LDPCChainFixture, LDPCChainTest)
     bg = ldpc_base_graph_type::BG2;
   }
 
+  unsigned nref = 0;
+  if (tp.use_lbrm) {
+    // Limited buffer rate matching for a transport block at the maximum size (TBS_LBRM equal to the TBS).
+    unsigned nof_codeblocks = compute_nof_codeblocks(units::bits(tbs_bytes * 8), bg);
+    nref                    = compute_N_ref(units::bytes(tbs_bytes), nof_codeblocks).value();
+  }
+
   // Configure the segmenters.
   segmenter_config cfg_seg = {.transport_block_size = units::bytes(tbs_bytes),
                               .base_graph           = bg,
                               .rv                   = 0,
                               .mod                  = tp.modulation,
+                              .Nref                 = nref,
                               .nof_layers           = tp.nof_layers,
                               .nof_ch_symbols       = nof_res};
 
@@ -344,13 +370,34 @@ TEST_P(LDPCChainFixture, LDPCChainTest)
 
       // Recover the full codeblock.
       std::vector<log_likelihood_ratio> llr_dematched(cb_meta.cb_specific.full_length);
+      if (tp.dirty_rm_buffer) {
+        // Pollute the buffer with infinite LLRs, as a recycled buffer holding soft bits of a previous transmission.
+        std::fill(llr_dematched.begin(), llr_dematched.end(), log_likelihood_ratio::infinity());
+      }
       rate_dematcher->rate_dematch(llr_dematched, cb_data, /*new_data=*/true, cb_meta);
+
+      auto [msg_length, data_length] = get_nof_data_bits(cb_meta);
+
+      if (tp.dirty_rm_buffer) {
+        // On a new transmission, the rate dematcher must overwrite or zero every position: no polluted LLR may
+        // survive. Only the filler bits are set to infinity by the rate dematcher itself.
+        unsigned nof_systematic_bits = msg_length - 2 * cb_meta.tb_common.lifting_size;
+        unsigned nof_info_bits       = nof_systematic_bits - cb_meta.cb_specific.nof_filler_bits;
+        for (unsigned i_llr = 0, i_llr_end = llr_dematched.size(); i_llr != i_llr_end; ++i_llr) {
+          if ((i_llr >= nof_info_bits) && (i_llr < nof_systematic_bits)) {
+            ASSERT_EQ(llr_dematched[i_llr], log_likelihood_ratio::infinity())
+                << "Filler bit LLR at position " << i_llr << " should be infinity.";
+            continue;
+          }
+          ASSERT_TRUE(log_likelihood_ratio::isfinite(llr_dematched[i_llr]))
+              << "Polluted LLR leaked through the rate dematcher at position " << i_llr << ".";
+        }
+      }
 
       // Configure and run the decoder.
       ldpc_decoder::configuration cfg_dec = {.base_graph   = cb_meta.tb_common.base_graph,
                                              .lifting_size = cb_meta.tb_common.lifting_size};
-      auto [msg_length, data_length]      = get_nof_data_bits(cb_meta);
-      dynamic_bit_buffer decoded_bits(msg_length);
+      dynamic_bit_buffer          decoded_bits(msg_length);
       decoder_test->decode(decoded_bits, llr_dematched, nullptr, cfg_dec);
 
       // Append the information bits (there can be zero padding at the end of the last message).
@@ -396,6 +443,17 @@ static std::vector<test_parameters> generate_cases()
         }
       }
     }
+    // High code-rate cases mirroring full-band PUSCH at the top 256QAM MCS, with and without LBRM and RM buffer
+    // pollution.
+    for (auto l : {1U, 4U}) {
+      for (auto lbrm : {false, true}) {
+        for (auto dirty : {false, true}) {
+          out.emplace_back(i, 50U, l, 0.93F, modulation_scheme::QAM256, lbrm, dirty);
+        }
+      }
+    }
+    // BG2 case with a polluted soft-bit buffer.
+    out.emplace_back(i, 20U, 1U, 0.2F, modulation_scheme::QPSK, /*lbrm=*/false, /*dirty=*/true);
   }
   return out;
 }
