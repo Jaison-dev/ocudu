@@ -91,6 +91,7 @@ cu_up::cu_up(const cu_up_config& config_, const cu_up_dependencies& dependencies
   demux_msg.cfg.test_mode               = cfg.test_mode_cfg.enabled;
   demux_msg.teid_linger_checker         = n3_teid_allocator.get();
   demux_msg.gtpu_pcap                   = dependencies.gtpu_pcap;
+  demux_msg.rate_limiter                = n3_limiter.has_value() ? &n3_limiter.value() : nullptr;
   ngu_demux                             = create_gtpu_demux(demux_msg);
 
   echo_exec_mapper = dependencies.exec_mapper->create_ue_executor_mapper();
