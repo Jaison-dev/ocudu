@@ -276,9 +276,19 @@ public:
     wait_manual_event_tester<void>           wait_start;
     wait_manual_event_tester<void>           wait_stop;
     std::optional<mac_cell_reconfig_request> last_cell_recfg_req;
+    unsigned                                 start_count = 0;
+    unsigned                                 stop_count  = 0;
 
-    async_task<void>                       start() override { return wait_start.launch(); }
-    async_task<void>                       stop() override { return wait_stop.launch(); }
+    async_task<void> start() override
+    {
+      ++start_count;
+      return wait_start.launch();
+    }
+    async_task<void> stop() override
+    {
+      ++stop_count;
+      return wait_stop.launch();
+    }
     async_task<mac_cell_reconfig_response> reconfigure(const mac_cell_reconfig_request& request) override
     {
       last_cell_recfg_req = request;

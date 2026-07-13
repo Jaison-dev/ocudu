@@ -197,7 +197,8 @@ f1ap_message ocudu::test_helpers::generate_gnb_du_configuration_update_failure(c
 f1ap_message
 ocudu::test_helpers::generate_gnb_cu_configuration_update_request(unsigned                        transaction_id,
                                                                   span<const nr_cell_global_id_t> cgis_to_activate,
-                                                                  span<const nr_cell_global_id_t> cgis_to_deactivate)
+                                                                  span<const nr_cell_global_id_t> cgis_to_deactivate,
+                                                                  span<const f1ap_cell_to_bar>    cells_to_bar)
 {
   f1ap_message msg;
 
@@ -217,6 +218,14 @@ ocudu::test_helpers::generate_gnb_cu_configuration_update_request(unsigned      
     req->cells_to_be_deactiv_list[i].load_info_obj(ASN1_F1AP_ID_CELLS_TO_BE_DEACTIV_LIST_ITEM);
     req->cells_to_be_deactiv_list[i].value().cells_to_be_deactiv_list_item().nr_cgi =
         cgi_to_asn1(cgis_to_deactivate[i]);
+  }
+  req->cells_to_be_barred_list_present = not cells_to_bar.empty();
+  req->cells_to_be_barred_list.resize(cells_to_bar.size());
+  for (unsigned i = 0, e = cells_to_bar.size(); i != e; ++i) {
+    req->cells_to_be_barred_list[i].load_info_obj(ASN1_F1AP_ID_CELLS_TO_BE_BARRED_ITEM);
+    auto& asn1_item             = req->cells_to_be_barred_list[i].value().cells_to_be_barred_item();
+    asn1_item.nr_cgi            = cgi_to_asn1(cells_to_bar[i].cgi);
+    asn1_item.cell_barred.value = cells_to_bar[i].barred ? cell_barred_opts::barred : cell_barred_opts::not_barred;
   }
 
   return msg;
