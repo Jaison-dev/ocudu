@@ -20,8 +20,7 @@ install_uhd_dependencies_debian_ubuntu() {
         python3-mako python3-numpy python3-setuptools python3-requests
     )
     local -a run_pkgs=(
-        inetutils-tools libboost-all-dev libncurses5-dev libusb-1.0-0 libusb-1.0-0-dev
-        libusb-dev python3-dev python3-requests
+        libusb-1.0-0 python3-requests
     )
     local -a extra_pkgs=(
         inetutils-tools libncurses5-dev libusb-1.0-0 libusb-1.0-0-dev
@@ -50,6 +49,18 @@ install_uhd_dependencies_debian_ubuntu() {
     if ((${#pkgs[@]})); then
         apt-get update
         local -a install_pkgs=( "${pkgs[@]}" )
+        # UHD links against versioned Boost runtime libraries (e.g.
+        # libboost-chrono1.90.0 on 26.04, libboost-chrono1.83.0 on 24.04).
+        # Resolve and install the matching packages for this release.
+        if [[ "$mode" == "run" ]]; then
+            local component boost_pkg
+            for component in chrono filesystem serialization thread; do
+                boost_pkg=$(_ubuntu_libboost_runtime_pkg "$component")
+                if [[ -n "$boost_pkg" ]]; then
+                    install_pkgs+=("$boost_pkg")
+                fi
+            done
+        fi
         for pkg in "${optional_pkgs[@]}"; do
             if apt-cache policy "$pkg" | awk '$1 == "Candidate:" && $2 != "(none)" { found = 1 } END { exit !found }'; then
                 install_pkgs+=("$pkg")

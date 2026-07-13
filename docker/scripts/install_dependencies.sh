@@ -29,7 +29,7 @@ install_dependencies_debian_ubuntu() {
         libfftw3-dev libmbedtls-dev libsctp-dev libyaml-cpp-dev libgtest-dev
     )
     local -a run_pkgs=(
-        libfftw3-dev libmbedtls-dev libsctp-dev libyaml-cpp-dev libgtest-dev libcap2-bin
+        libfftw3-single3 libsctp1 libcap2-bin libyaml-cpp0.8
     )
     local -a extra_pkgs=(
         libzmq3-dev libuhd-dev uhd-host libboost-program-options-dev libdpdk-dev libelf-dev libdwarf-dev libdw-dev capnproto libcapnp-dev
@@ -64,7 +64,18 @@ install_dependencies_debian_ubuntu() {
         fi
     fi
 
+    # Install the selected package set. In run mode, add the Mbed TLS crypto
+    # runtime library (package name varies by Ubuntu release, e.g.
+    # libmbedcrypto16 vs libmbedcrypto7t64) so OCUDU binaries link correctly.
     if ((${#pkgs[@]})); then
+        if [[ "$mode" == "run" ]]; then
+            apt-get update
+            local mbed_pkg
+            mbed_pkg=$(_ubuntu_libmbedcrypto_pkg)
+            if [[ -n "$mbed_pkg" ]]; then
+                pkgs+=("$mbed_pkg")
+            fi
+        fi
         install_ubuntu_pkgs "${pkgs[@]}"
     fi
 
