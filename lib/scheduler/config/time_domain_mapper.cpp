@@ -62,6 +62,26 @@ dl_time_domain_mapper::dl_time_domain_mapper(const dl_time_domain_builder_params
       generate_pdsch_td_res_indices_per_tdd_slot(pdsch_td_res_list, params.tdd_cfg, params.cp);
 }
 
+std::optional<uint8_t> dl_time_domain_mapper::find_pdsch_td_res_index(slot_point        pdcch_slot,
+                                                                      slot_point        pdsch_slot,
+                                                                      ofdm_symbol_range usable_symbols) const
+{
+  std::optional<uint8_t> best;
+  for (uint8_t idx : pdsch_td_res_indices(pdcch_slot.count())) {
+    const pdsch_time_domain_resource_allocation& pdsch_td_res = pdsch_td_res_list[idx];
+    if (pdcch_slot + pdsch_td_res.k0 != pdsch_slot) {
+      continue;
+    }
+    if (not usable_symbols.contains(pdsch_td_res.symbols)) {
+      continue;
+    }
+    if (not best.has_value() or pdsch_td_res_list[*best].symbols.length() < pdsch_td_res.symbols.length()) {
+      best = idx;
+    }
+  }
+  return best;
+}
+
 /// \brief Computes the list of valid PUCCH k1 values that can be used for a given DL slot.
 ///
 /// For TDD, the returned vector is circularly indexed by slot within the TDD period (size = TDD period length). For
@@ -202,4 +222,32 @@ ul_time_domain_mapper::ul_time_domain_mapper(const ul_time_domain_builder_params
       get_pucch_k1_list_per_slot(dedicated_k1_list, params.tdd_cfg, pusch_td_res_list, pusch_td_res_indices_per_slot);
   common_k1_per_slot =
       get_pucch_k1_list_per_slot(common_k1_list, params.tdd_cfg, pusch_td_res_list, pusch_td_res_indices_per_slot);
+}
+
+std::optional<uint8_t> ul_time_domain_mapper::find_pusch_td_res_index(slot_point             pdcch_slot,
+                                                                      slot_point             pusch_slot,
+                                                                      ofdm_symbol_range      usable_symbols,
+                                                                      unsigned               ntn_cs_koffset,
+                                                                      std::optional<uint8_t> retx_symbols) const
+{
+  std::optional<uint8_t> best;
+  for (uint8_t idx : pusch_td_res_indices(pdcch_slot.count())) {
+    const pusch_time_domain_resource_allocation& pusch_td_res = pusch_td_res_list[idx];
+    if (pdcch_slot + pusch_td_res.k2 + ntn_cs_koffset != pusch_slot) {
+      continue;
+    }
+    if (not usable_symbols.contains(pusch_td_res.symbols)) {
+      continue;
+    }
+    if (retx_symbols.has_value()) {
+      if (pusch_td_res.symbols.length() != *retx_symbols) {
+        continue;
+      }
+      return idx;
+    }
+    if (not best.has_value() or pusch_td_res_list[*best].symbols.length() < pusch_td_res.symbols.length()) {
+      best = idx;
+    }
+  }
+  return best;
 }
