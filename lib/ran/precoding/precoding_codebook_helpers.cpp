@@ -159,3 +159,107 @@ ocudu::get_pmi_ranges_typeI_single_panel(const pmi_codebook_typeI_single_panel& 
 
   report_error("Unhandled case with ri={} panel={}.", ri, to_string(panel));
 }
+
+std::pair<unsigned, unsigned> ocudu::get_k1_and_k2_2_layers(const pmi_codebook_single_panel_info& panel_info,
+                                                            unsigned                              i_1_3)
+{
+  if (panel_info.n1 > panel_info.n2 && panel_info.n2 > 1) {
+    // Case: N1 > N2 > 1.
+    if (i_1_3 == 0) {
+      return {0, 0};
+    } else if (i_1_3 == 1) {
+      return {panel_info.o1, 0};
+    } else if (i_1_3 == 2) {
+      return {0, panel_info.o2};
+    } else if (i_1_3 == 3) {
+      return {2 * panel_info.o1, 0};
+    }
+  } else if (panel_info.n1 == panel_info.n2) {
+    // Case: N1 = N2.
+    if (i_1_3 == 0) {
+      return {0, 0};
+    } else if (i_1_3 == 1) {
+      return {panel_info.o1, 0};
+    } else if (i_1_3 == 2) {
+      return {0, panel_info.o2};
+    } else if (i_1_3 == 3) {
+      return {panel_info.o1, panel_info.o2};
+    }
+  } else if (panel_info.n1 == 2 && panel_info.n2 == 1) {
+    // Case: N1 = 2, N2 = 1.
+    // Note: The table shows empty cells for i_1_3 = 2 and 3 in this column. This implies i_1_3 is restricted to {0, 1}
+    // for this specific configuration.
+    if (i_1_3 == 0) {
+      return {0, 0};
+    } else if (i_1_3 == 1) {
+      return {panel_info.o1, 0};
+    }
+  } else if (panel_info.n1 > 2 && panel_info.n2 == 1) {
+    // Case: N1 > 2, N2 = 1.
+    if (i_1_3 == 0) {
+      return {0, 0};
+    } else if (i_1_3 == 1) {
+      return {panel_info.o1, 0};
+    } else if (i_1_3 == 2) {
+      return {2 * panel_info.o1, 0};
+    } else if (i_1_3 == 3) {
+      return {3 * panel_info.o1, 0};
+    }
+  }
+
+  return {0, 0};
+}
+
+std::pair<unsigned, unsigned> ocudu::get_k1_and_k2_3_4_layers(const pmi_codebook_single_panel_info& panel_info,
+                                                              unsigned                              i_1_3)
+{
+  if (panel_info.n1 == 2 && panel_info.n2 == 1) {
+    // Case: N1 = 2, N2 = 1. Note: The table only defines i_1_3 = 0 for this column.
+    ocudu_assert(i_1_3 == 0, "For N1 = 2, N2 = 1, the parameter i_1_3 can only be 0.");
+    return {panel_info.o1, 0};
+  } else if (panel_info.n1 == 4 && panel_info.n2 == 1) {
+    // Case: N1 = 4, N2 = 1. The table leaves i_1_3 = 3 empty for this column.
+    ocudu_assert(i_1_3 <= 2, "For N1 = 4, N2 = 1, the parameter i_1_3 can only take values {0, 1, 2}.");
+    if (i_1_3 == 0) {
+      return {panel_info.o1, 0};
+    } else if (i_1_3 == 1) {
+      return {2 * panel_info.o1, 0};
+    } else if (i_1_3 == 2) {
+      return {3 * panel_info.o1, 0};
+    }
+  } else if (panel_info.n1 == 6 && panel_info.n2 == 1) {
+    // Case: N1 = 6, N2 = 1.
+    if (i_1_3 == 0) {
+      return {panel_info.o1, 0};
+    } else if (i_1_3 == 1) {
+      return {2 * panel_info.o1, 0};
+    } else if (i_1_3 == 2) {
+      return {3 * panel_info.o1, 0};
+    } else if (i_1_3 == 3) {
+      return {4 * panel_info.o1, 0};
+    }
+  } else if (panel_info.n1 == 2 && panel_info.n2 == 2) {
+    // Case: N1 = 2, N2 = 2. Note: The table leaves i_1_3 = 3 empty for this column.
+    ocudu_assert(i_1_3 <= 2, "For N1 = 2, N2 = 2, the parameter i_1_3 can only take values {0, 1, 2}.");
+    if (i_1_3 == 0) {
+      return {panel_info.o1, 0};
+    } else if (i_1_3 == 1) {
+      return {0, panel_info.o2};
+    } else if (i_1_3 == 2) {
+      return {panel_info.o1, panel_info.o2};
+    }
+  } else if (panel_info.n1 == 3 && panel_info.n2 == 2) {
+    // Case: N1 = 3, N2 = 2.
+    if (i_1_3 == 0) {
+      return {panel_info.o1, 0};
+    } else if (i_1_3 == 1) {
+      return {0, panel_info.o2};
+    } else if (i_1_3 == 2) {
+      return {panel_info.o1, panel_info.o2};
+    } else if (i_1_3 == 3) {
+      return {2 * panel_info.o1, 0};
+    }
+  }
+
+  return {0, 0};
+}

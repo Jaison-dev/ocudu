@@ -5,6 +5,7 @@
 add_library(ocudu_ran
         beamforming/beam_identifier_helpers.cpp
         beamforming/beam_weights_codebook_generator.cpp
+        beamforming/beamforming_helpers.cpp
         cause/ngap_cause_converters.cpp
         cause/f1ap_cause_converters.cpp
         cause/e1ap_cause_converters.cpp

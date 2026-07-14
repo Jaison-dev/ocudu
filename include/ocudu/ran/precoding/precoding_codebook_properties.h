@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "ocudu/ran/antenna_topology.h"
+#include "ocudu/support/error_handling.h"
 #include <cstdint>
 
 namespace ocudu {
@@ -29,6 +31,38 @@ enum class pmi_codebook_single_panel_config : uint8_t {
   eight_two   = 11,
   sixteen_one = 12
 };
+
+/// Gets the antenna topology from a Type-1 Single-Panel configuration.
+inline antenna_topology to_antenna_topology(pmi_codebook_single_panel_config config)
+{
+  switch (config) {
+    case pmi_codebook_single_panel_config::two_one:
+      return antenna_topology::single_panel_two_one;
+    case pmi_codebook_single_panel_config::four_one:
+      return antenna_topology::single_panel_four_one;
+    case pmi_codebook_single_panel_config::two_two:
+      return antenna_topology::single_panel_two_two;
+    default:
+      break;
+  }
+  report_error("Unsupported Type-1 Single-Panel configuration.");
+}
+
+/// Gets the Type-1 Single-Panel codebook configuration from an antenna topology.
+inline pmi_codebook_single_panel_config to_single_panel_config(antenna_topology topology)
+{
+  switch (topology) {
+    case antenna_topology::single_panel_two_one:
+      return pmi_codebook_single_panel_config::two_one;
+    case antenna_topology::single_panel_four_one:
+      return pmi_codebook_single_panel_config::four_one;
+    case antenna_topology::single_panel_two_two:
+      return pmi_codebook_single_panel_config::two_two;
+    default:
+      break;
+  }
+  report_error("Unsupported antenna topology for Type-1 Single-Panel configuration.");
+}
 
 /// \brief PMI Codebook Type I mode enumeration.
 ///

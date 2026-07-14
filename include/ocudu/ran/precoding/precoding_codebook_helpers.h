@@ -70,4 +70,15 @@ pmi_typeI_single_panel_param_sizes get_pmi_sizes_typeI_single_panel(const pmi_co
 pmi_typeI_single_panel_param_ranges get_pmi_ranges_typeI_single_panel(const pmi_codebook_typeI_single_panel& panel,
                                                                       uint8_t                                ri);
 
+/// \brief Gets the parameters \f$k_1\f$ and \f$k_2\f$ as specified in TS38.214 Table 5.2.2.2.1-3.
+/// \return A pair of values that correspond to \f$k_1\f$ and \f$k_2\f$.
+std::pair<unsigned, unsigned> get_k1_and_k2_2_layers(const pmi_codebook_single_panel_info& panel_info, unsigned i_1_3);
+
+/// \brief Gets the parameters \f$k_1\f$ and \f$k_2\f$ as specified in TS38.214 Table 5.2.2.2.1-4.
+///
+/// Applicable to 3-layer and 4-layer CSI reporting when \f$P_\text{CSI-RS} < 16\f$.
+/// \return A pair of values that correspond to \f$k_1\f$ and \f$k_2\f$.
+std::pair<unsigned, unsigned> get_k1_and_k2_3_4_layers(const pmi_codebook_single_panel_info& panel_info,
+                                                       unsigned                              i_1_3);
+
 } // namespace ocudu
