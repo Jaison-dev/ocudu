@@ -4,6 +4,7 @@
 
 #include "ntn_configuration_manager_impl.h"
 #include "ntn_log_helpers.h"
+#include "ntn_sat_switch_helpers.h"
 #include "ntn_sib19_helpers.h"
 #include "ocudu/ntn/ntn_doppler_compensation_handler.h"
 #include "ocudu/ntn/ntn_sib19_update_handler.h"
@@ -172,6 +173,20 @@ ntn_configuration_manager_impl::ntn_configuration_manager_impl(const ntn_configu
     auto& ctx = it->second;
     ctx.cell_cfg_queue.push(cell_config_snapshot{time_point{}, cell_config});
 
+    if (auto derived_cfg = derive_post_switch_config(cell_config)) {
+      if (!ctx.cell_cfg_queue.try_push(
+              cell_config_snapshot{*cell_config.ntn_cfg->t_service, std::move(*derived_cfg)})) {
+        logger.warning("Cell config queue full, cell={:#x}, dropping initial sat-switch snapshot",
+                       cell_config.nr_cgi.nci);
+      } else {
+        logger.info("Sat-switch promotion scheduled, cell={:#x} serving satellite {} -> {} at t_service={:%T}",
+                    cell_config.nr_cgi.nci,
+                    cell_config.ntn_cfg->satellite_index,
+                    cell_config.sat_switch->satellite_index,
+                    *cell_config.ntn_cfg->t_service);
+      }
+    }
+
     // Create per-cell timer for SIB19 updating task.
     auto si_period_ms = cell_config.si_period_rf * 10;
     ctx.timer         = timers.create_unique_timer(executor);
@@ -206,6 +221,14 @@ const ntn_cell_config& ntn_configuration_manager_impl::get_cell_config(per_cell_
 {
   auto& q = ctx.cell_cfg_queue;
   while (q.size() > 1 && t >= q[1].epoch_time) {
+    if (q[0].config.ntn_cfg && q[1].config.ntn_cfg &&
+        q[0].config.ntn_cfg->satellite_index != q[1].config.ntn_cfg->satellite_index) {
+      logger.info("Sat-switch promotion applied, cell={:#x} serving satellite {} -> {} time={:%T}",
+                  q[1].config.nr_cgi.nci,
+                  q[0].config.ntn_cfg->satellite_index,
+                  q[1].config.ntn_cfg->satellite_index,
+                  t);
+    }
     q.pop();
   }
   return q[0].config;
@@ -262,6 +285,18 @@ bool ntn_configuration_manager_impl::handle_ntn_cell_config_update(const ntn_cel
   }
 
   const ntn_cell_config& base_cfg = ctx.cell_cfg_queue[ctx.cell_cfg_queue.size() - 1].config;
+
+  if (auto derived_cfg = derive_post_switch_config(base_cfg)) {
+    if (!ctx.cell_cfg_queue.try_push(cell_config_snapshot{*base_cfg.ntn_cfg->t_service, std::move(*derived_cfg)})) {
+      logger.warning("Cell config queue full, cell={:#x}, dropping derived post-switch snapshot", cell_req.nr_cgi.nci);
+    } else {
+      logger.info("Sat-switch promotion scheduled, cell={:#x} serving satellite {} -> {} at t_service={:%T}",
+                  cell_req.nr_cgi.nci,
+                  base_cfg.ntn_cfg->satellite_index,
+                  base_cfg.sat_switch->satellite_index,
+                  *base_cfg.ntn_cfg->t_service);
+    }
+  }
 
   if (!base_cfg.ntn_cfg) {
     logger.debug("Skipping serving satellite ephemeris update, TN cell={:#x}", cell_req.nr_cgi.nci);
@@ -451,6 +486,10 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
     }
   }
 
+  // Sat-switch/neighbor entries without their own validity duration fall back to the serving cell value, which the
+  // UE applies when the field is absent (TS 38.331). In a TN cell there is no serving value; use the smallest one.
+  const unsigned fallback_ul_sync_validity_dur = cell_cfg.ntn_cfg ? cell_cfg.ntn_cfg->ntn_ul_sync_validity_dur : 5;
+
   // Optionally propagate sat-switch target satellite using its own OCM.
   std::optional<ntn_orbital_state> sat_sw_ntn_info;
   if (cell_cfg.sat_switch) {
@@ -459,8 +498,9 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
       logger.warning(
           "Sat-switch satellite index {} not found, cell={:#x}", cell_cfg.sat_switch->satellite_index, nr_cgi.nci);
     } else {
-      const unsigned ntn_ul_sync_validity_dur = cell_cfg.sat_switch->ntn_ul_sync_validity_dur.value_or(5);
-      const bool     sat_sw_use_state_vector  = cell_cfg.sat_switch->use_state_vector.value_or(false);
+      const unsigned ntn_ul_sync_validity_dur =
+          cell_cfg.sat_switch->ntn_ul_sync_validity_dur.value_or(fallback_ul_sync_validity_dur);
+      const bool sat_sw_use_state_vector = cell_cfg.sat_switch->use_state_vector.value_or(false);
       sat_sw_ntn_info =
           compute_orbital_state(*sat_sw_ctx, epoch_time, epoch_slot, ntn_ul_sync_validity_dur, sat_sw_use_state_vector);
       if (!sat_sw_ntn_info->success) {
@@ -479,7 +519,7 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
       logger.warning("Satellite index {} not found for neighbor, cell={:#x}", nc.satellite_index, nr_cgi.nci);
       continue;
     }
-    const unsigned ntn_ul_sync_validity_dur = nc.ntn_ul_sync_validity_dur.value_or(5);
+    const unsigned ntn_ul_sync_validity_dur = nc.ntn_ul_sync_validity_dur.value_or(fallback_ul_sync_validity_dur);
     const bool     nc_use_state_vector      = nc.use_state_vector.value_or(false);
     ncell_ntn_info[i] =
         compute_orbital_state(*nc_sat_ctx, epoch_time, epoch_slot, ntn_ul_sync_validity_dur, nc_use_state_vector);
