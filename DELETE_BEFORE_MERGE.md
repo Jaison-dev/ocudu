@@ -65,10 +65,19 @@ Huge Page Allocator, w/o MAP_POPULATE flag (298186298/31,191266000 = 9559929 ls_
       31,191266000 seconds user
       24,307180000 seconds sys
 
-Huge Page Allocator, with MAP_POPULATE flag (298186298/31,191266000 = 9559929 ls_l1_d_tlb_miss.all/s):
-//
-// ... To be tested soon ...
-//
+Huge Page Allocator, with MAP_POPULATE flag (273857554/28,932404000 = 9465426 ls_l1_d_tlb_miss.all/s):
+ Performance counter stats for './gnb -c gnb_zmq_10MHz.yaml':
+
+      192603373797      cycles                                                                
+      232398693604      instructions                     #    1,21  insn per cycle            
+         273857554      ls_l1_d_tlb_miss.all                                                  
+          69633251      ls_l1_d_tlb_miss.all_l2_miss                                          
+
+      28,285689266 seconds time elapsed
+
+      28,932404000 seconds user
+      22,668718000 seconds sys
+
 
 GLIBC TUNABLES (238146981/32,164056000 = 7404134 ls_l1_d_tlb_miss.all/s):
  Performance counter stats for './gnb -c gnb_zmq_10MHz.yaml':
