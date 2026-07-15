@@ -39,8 +39,11 @@ public:
 
     void deallocate(T* p, std::size_t n) noexcept
     {
-        // Try to unmap from huge page region
-        int ret = unmap_from_huge_page_region(p, n);
+        if (p == nullptr || n == 0) return;
+
+        // Convert elements to bytes
+        auto req_size = n * sizeof(T);
+        int ret = unmap_from_huge_page_region(p, req_size);
 
         // If not successful, exit here and report an error
         report_error_if_not(ret == 0, "Failed to unmap from huge page(s)");

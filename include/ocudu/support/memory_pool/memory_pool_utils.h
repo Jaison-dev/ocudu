@@ -68,9 +68,9 @@ inline void* map_to_huge_page_region(std::size_t size)
 {
   size_t aligned_size = align_to_huge_page(size);
 
-  void *ptr = mmap(nullptr, aligned_size, 
-                   PROT_READ | PROT_WRITE, 
-                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, 
+  void *ptr = mmap(nullptr, aligned_size,
+                   PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB | MAP_POPULATE,
                    -1, 0);
 
   if (ptr != MAP_FAILED) {

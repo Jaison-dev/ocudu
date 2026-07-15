@@ -47,10 +47,59 @@ DONE
 ------------------------------------------------------------------------------------------
 TODO
 ------------------------------------------------------------------------------------------
-* Unit tests
+* perf test (AMD Ryzen Zen4)
+  sudo perf stat -e cycles,instructions,ls_l1_d_tlb_miss.all,ls_l1_d_tlb_miss.all_l2_miss ./gnb -c gnb_zmq_10MHz.yaml
+
+  sudo GLIBC_TUNABLES=glibc.malloc.hugetlb=2 perf stat -e cycles,instructions,ls_l1_d_tlb_miss.all,ls_l1_d_tlb_miss.all_l2_miss ./gnb -c gnb_zmq_10MHz.yaml
+
+Huge Page Allocator, w/o MAP_POPULATE flag (298186298/31,191266000 = 9559929 ls_l1_d_tlb_miss.all/s):
+ Performance counter stats for './gnb -c gnb_zmq_10MHz.yaml':
+
+      206911771618      cycles                                                                
+      241479856250      instructions                     #    1,17  insn per cycle            
+         298186298      ls_l1_d_tlb_miss.all                                                  
+          76713055      ls_l1_d_tlb_miss.all_l2_miss                                          
+
+      30,029670009 seconds time elapsed
+
+      31,191266000 seconds user
+      24,307180000 seconds sys
+
+Huge Page Allocator, with MAP_POPULATE flag (298186298/31,191266000 = 9559929 ls_l1_d_tlb_miss.all/s):
+//
+// ... To be tested soon ...
+//
+
+GLIBC TUNABLES (238146981/32,164056000 = 7404134 ls_l1_d_tlb_miss.all/s):
+ Performance counter stats for './gnb -c gnb_zmq_10MHz.yaml':
+
+      228730702112      cycles                                                                
+      261331341466      instructions                     #    1,14  insn per cycle            
+         238146981      ls_l1_d_tlb_miss.all                                                  
+          67682020      ls_l1_d_tlb_miss.all_l2_miss                                          
+
+      33,046498159 seconds time elapsed
+
+      32,164056000 seconds user
+      27,268307000 seconds sys
+
+
+Default (314617125/35,728219000 = 8805844 ls_l1_d_tlb_miss.all/s):
+ Performance counter stats for './gnb -c gnb_zmq_10MHz.yaml':
+
+      250193226596      cycles                                                                
+      288531611103      instructions                     #    1,15  insn per cycle            
+         314617125      ls_l1_d_tlb_miss.all                                                  
+          65582107      ls_l1_d_tlb_miss.all_l2_miss                                          
+
+      37,987391451 seconds time elapsed
+
+      35,728219000 seconds user
+      30,482819000 seconds sys
+
+
 * YAML configuration for the huge page size (Default 2MB)
 * iperf3 tests
-* perf tests
 * ru_dummy
 
 ------------------------------------------------------------------------------------------
