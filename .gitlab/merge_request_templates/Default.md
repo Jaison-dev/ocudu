@@ -49,7 +49,7 @@ Why is this change required? What problem does it solve?
 
 
 ## Related Issues
-* Link the relevant issue(s) here (e.g., Closes #123).
+* Link the relevant issue(s) here (e.g., Closes #xxx).
 
 ---
 
