@@ -17,7 +17,6 @@
 #include "ocudu/f1ap/f1ap_message_notifier.h"
 #include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/ran/nr_cgi.h"
-#include <string>
 
 namespace ocudu::ocucp {
 
@@ -27,11 +26,7 @@ class du_processor_impl : public du_processor,
                           public du_processor_mobility_handler
 {
 public:
-  du_processor_impl(du_processor_config_t        du_processor_config_,
-                    du_processor_cu_cp_notifier& cu_cp_notifier_,
-                    f1ap_message_notifier&       f1ap_pdu_notifier_,
-                    async_task_scheduler&        common_task_sched_,
-                    ue_manager&                  ue_mng_);
+  du_processor_impl(const du_processor_config& cfg_, du_processor_dependencies dependencies);
   ~du_processor_impl() override = default;
 
   // Getter functions.
@@ -51,7 +46,7 @@ public:
   bool                            has_cell(nr_cell_global_id_t cgi) override;
   const du_configuration_context* get_context() const override
   {
-    return cfg.du_cfg_hdlr->has_context() ? &cfg.du_cfg_hdlr->get_context() : nullptr;
+    return du_cfg_hdlr->has_context() ? &du_cfg_hdlr->get_context() : nullptr;
   }
 
   // du_processor_configuration_update_interface
@@ -87,15 +82,15 @@ private:
   /// \return Response to whether the request was successful or failed.
   ue_rrc_context_creation_outcome handle_ue_rrc_context_creation_request(const ue_rrc_context_creation_request& req);
 
-  du_setup_result handle_du_setup_request(const du_setup_request& req);
+  du_setup_result handle_du_setup_request(const du_setup_request& req) const;
 
   /// \brief Handle the reception of a F1AP UE Context Release Request and notify NGAP.
-  /// \param[in] req The F1AP UE Context Release Request.
-  void handle_du_initiated_ue_context_release_request(const f1ap_ue_context_release_request& request);
+  /// \param[in] request The F1AP UE Context Release Request.
+  void handle_du_initiated_ue_context_release_request(const f1ap_ue_context_release_request& request) const;
 
   /// \brief Handle the reception of an F1AP Access Success notification from the DU.
   /// \param[in] msg The Access Success message received from the DU.
-  void handle_access_success(const f1ap_access_success& msg);
+  void handle_access_success(const f1ap_access_success& msg) const;
 
   /// \brief Create RRC UE object for given UE.
   /// \return True on success, falso otherwise.
@@ -108,8 +103,11 @@ private:
   // du_processor_ue_context_removal_handler
   void remove_ue_context(cu_cp_ue_index_t ue_index) override;
 
-  ocudulog::basic_logger& logger = ocudulog::fetch_basic_logger("CU-CP");
-  du_processor_config_t   cfg;
+  du_processor_config cfg;
+
+  du_connection_notifier&                   du_setup_notif;
+  std::unique_ptr<du_configuration_handler> du_cfg_hdlr;
+  ocudulog::basic_logger&                   logger;
 
   du_processor_cu_cp_notifier& cu_cp_notifier;
   f1ap_message_notifier&       f1ap_pdu_notifier;

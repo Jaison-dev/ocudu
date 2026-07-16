@@ -45,6 +45,7 @@
 #include "ocudu/support/async/coroutine.h"
 #include "ocudu/support/synchronization/sync_event.h"
 #include "ocudu/xnap/xnap.h"
+#include <algorithm>
 #include <chrono>
 #include <dlfcn.h>
 #include <future>
@@ -57,8 +58,8 @@ static void assert_cu_cp_configuration_valid(const cu_cp_configuration& cfg)
 {
   ocudu_assert(cfg.services.cu_cp_executor != nullptr, "Invalid CU-CP executor");
   ocudu_assert(!cfg.ngap.ngaps.empty(), "No NGAPs configured");
-  for (const auto& ngap : cfg.ngap.ngaps) {
-    ocudu_assert(ngap.n2_gw != nullptr, "Invalid N2 GW client handler");
+  for (const auto* n2_gw : cfg.ngap.n2_gws) {
+    ocudu_assert(n2_gw != nullptr, "Invalid N2 GW client handler");
   }
   if (!cfg.xnap.xnaps.empty()) {
     ocudu_assert(!cfg.xnap.xnc_gws.empty(), "No XN-C gateways configured for XNAP peers");
@@ -100,18 +101,46 @@ cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
                 cell_meas_manager_dependencies{.mobility_mng_notifier = cell_meas_mobility_notifier,
                                                .ue_mng                = ue_mng,
                                                .logger                = logger}),
-  du_db(du_repository_config{cfg,
-                             *this,
-                             get_cu_cp_measurement_config_handler(),
-                             get_cu_cp_ue_removal_handler(),
-                             get_cu_cp_ue_context_handler(),
-                             common_task_sched,
-                             ue_mng,
-                             conn_notifier,
-                             ocudulog::fetch_basic_logger("CU-CP")}),
+  du_db(du_repository_config{.gnb_id                         = cfg.node.gnb_id,
+                             .ran_node_name                  = cfg.node.ran_node_name,
+                             .ngaps                          = cfg.ngap.ngaps,
+                             .max_nof_dus                    = cfg.admission.max_nof_dus,
+                             .srb2_cfg                       = cfg.bearers.srb2_cfg,
+                             .drb_config                     = cfg.bearers.drb_config,
+                             .int_algo_pref_list             = cfg.security.int_algo_pref_list,
+                             .enc_algo_pref_list             = cfg.security.enc_algo_pref_list,
+                             .force_reestablishment_fallback = cfg.rrc.force_reestablishment_fallback,
+                             .force_resume_fallback          = cfg.rrc.force_resume_fallback,
+                             .rrc_procedure_guard_time_ms    = cfg.rrc.rrc_procedure_guard_time_ms,
+                             .rrc_reject_wait_time           = cfg.rrc.rrc_reject_wait_time,
+                             .rrc_version                    = cfg.rrc.rrc_version,
+                             .enable_rrc_metrics             = cfg.metrics.layers_cfg.enable_rrc_metrics,
+                             .nof_i_rnti_ue_bits             = cfg.ue.nof_i_rnti_ue_bits,
+                             .f1ap                           = cfg.f1ap},
+        du_repository_dependencies{.cu_cp_executor      = *cfg.services.cu_cp_executor,
+                                   .timers              = *cfg.services.timers,
+                                   .cu_cp_du_handler    = *this,
+                                   .meas_config_handler = get_cu_cp_measurement_config_handler(),
+                                   .ue_removal_handler  = get_cu_cp_ue_removal_handler(),
+                                   .ue_context_handler  = get_cu_cp_ue_context_handler(),
+                                   .common_task_sched   = common_task_sched,
+                                   .ue_mng              = ue_mng,
+                                   .du_conn_notif       = conn_notifier,
+                                   .logger              = logger}),
   cu_up_db(cu_up_repository_config{cfg, e1ap_ev_notifier, common_task_sched, ocudulog::fetch_basic_logger("CU-CP")}),
-  paging_handler(du_db),
-  ngap_db(ngap_repository_config{cfg, get_cu_cp_ngap_handler(), paging_handler, ocudulog::fetch_basic_logger("CU-CP")}),
+  paging_handler(paging_message_handler_dependencies{.dus = du_db, .logger = logger}),
+  ngap_db(ngap_repository_config{.gnb_id                      = cfg.node.gnb_id,
+                                 .ran_node_name               = cfg.node.ran_node_name,
+                                 .procedure_timeout           = cfg.ngap.procedure_timeout,
+                                 .request_pdu_session_timeout = cfg.ue.request_pdu_session_timeout,
+                                 .ngaps                       = cfg.ngap.ngaps,
+                                 .enable_ngap_metrics         = cfg.metrics.layers_cfg.enable_ngap_metrics},
+          ngap_repository_dependencies{.cu_cp_executor = cu_cp_executor,
+                                       .timers         = timers,
+                                       .n2_gws         = cfg.ngap.n2_gws,
+                                       .logger         = logger,
+                                       .cu_cp_notifier = get_cu_cp_ngap_handler(),
+                                       .paging_handler = paging_handler}),
   xnap_db(xnap_repository_config{cfg, get_cu_cp_xnap_handler(), ocudulog::fetch_basic_logger("CU-CP")}),
   mobility_mng(cfg.mobility.mobility_mgr_config,
                mobility_manager_dependencies{.cu_cp_notifier = mobility_manager_ev_notifier,
@@ -222,8 +251,7 @@ bool cu_cp_impl::start()
 
 void cu_cp_impl::stop()
 {
-  bool already_stopped = stopped.exchange(true);
-  if (already_stopped) {
+  if (stopped.exchange(true)) {
     return;
   }
   logger.info("Stopping CU-CP...");
@@ -257,13 +285,10 @@ bool cu_cp_impl::amfs_are_connected()
     return true;
   }
 
-  for (const auto& [amf_index, ngap] : ngap_db.get_ngaps()) {
-    if (not controller.amf_connection_handler().is_amf_connected(amf_index)) {
-      return false;
-    }
-  }
-
-  return true;
+  const auto& ngaps = ngap_db.get_ngaps();
+  return std::all_of(ngaps.begin(), ngaps.end(), [this](const auto& entry) {
+    return controller.amf_connection_handler().is_amf_connected(entry.first);
+  });
 }
 
 void cu_cp_impl::handle_bearer_context_release_request(const cu_cp_bearer_context_release_request& msg)
@@ -452,7 +477,7 @@ cu_cp_impl::handle_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti,
     old_ue->get_cho_context()->clear();
   }
 
-  // Check if a DRB and SRB2 were setup.
+  // Check if a DRB and SRB2 were set up.
   if (old_ue->get_up_resource_manager().get_drbs().empty()) {
     logger.debug("ue={}: No DRB setup for this UE - rejecting RRC reestablishment", old_ue_index);
     reest_context.ue_index = old_ue_index;
@@ -1171,7 +1196,7 @@ void cu_cp_impl::handle_handover_cancel_received(cu_cp_ue_index_t ue_index)
   if (ue->get_rrc_ue() != nullptr) {
     // Cancel the pending RRC reconfiguration transaction so the target execution routine unblocks
     // immediately. Both immediate-HO and CHO routines handle their own UE release after the
-    // transaction is cancelled.
+    // transaction is canceled.
     ue->get_rrc_ue()->cancel_handover_reconfiguration_transaction(0);
   } else {
     // If no RRC UE, release directly.

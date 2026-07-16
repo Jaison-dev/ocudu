@@ -14,7 +14,6 @@
 #include "ocudu/ran/plmn_identity.h"
 #include "ocudu/ran/tai.h"
 #include "fmt/format.h"
-#include <cstdint>
 #include <type_traits>
 
 namespace ocudu {

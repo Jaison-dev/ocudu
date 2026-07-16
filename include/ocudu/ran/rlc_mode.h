@@ -37,6 +37,24 @@ inline bool from_string(rlc_mode& mode, const std::string& str)
   return false;
 }
 
+inline const char* to_string(rlc_mode mode)
+{
+  switch (mode) {
+    case rlc_mode::am:
+      return "am";
+    case rlc_mode::um_bidir:
+      return "um-bidir";
+    case rlc_mode::um_unidir_ul:
+      return "um-unidir-ul";
+    case rlc_mode::um_unidir_dl:
+      return "um-unidir-dl";
+    case rlc_mode::tm:
+      return "tm";
+    default:
+      return "invalid";
+  }
+}
+
 } // namespace ocudu
 
 namespace fmt {
@@ -56,5 +74,4 @@ struct formatter<ocudu::rlc_mode> {
     return format_to(ctx.out(), "{}", options[static_cast<unsigned>(mode)]);
   }
 };
-
 } // namespace fmt

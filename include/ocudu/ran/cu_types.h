@@ -36,7 +36,7 @@ constexpr pdu_session_id_t uint_to_pdu_session_id(uint16_t idx)
 
 /// \brief RAN_UE_ID (non ASN1 type of RAN_UE_NGAP_ID).
 /// \remark See TS 38.413 Section 9.3.3.2: RAN_UE_NGAP_ID valid values: (0..2^32-1)
-constexpr uint64_t MAX_NOF_RAN_UES = ((uint64_t)1 << 32);
+constexpr uint64_t MAX_NOF_RAN_UES = (static_cast<uint64_t>(1) << 32);
 enum class ran_ue_id_t : uint64_t { min = 0, max = MAX_NOF_RAN_UES - 1, invalid = 0x1ffffffff };
 
 /// Convert RAN_UE_ID type to integer.
@@ -105,6 +105,20 @@ inline bool from_string(integrity_protection_indication_t& integrity_protection_
   return false;
 }
 
+inline const char* to_string(integrity_protection_indication_t integrity_protection_ind)
+{
+  switch (integrity_protection_ind) {
+    case integrity_protection_indication_t::required:
+      return "required";
+    case integrity_protection_indication_t::preferred:
+      return "preferred";
+    case integrity_protection_indication_t::not_needed:
+      return "not_needed";
+    default:
+      return "invalid";
+  }
+}
+
 enum class confidentiality_protection_indication_t { required, preferred, not_needed };
 inline bool from_string(confidentiality_protection_indication_t& confidentiality_protection_ind, const std::string& str)
 {
@@ -121,6 +135,20 @@ inline bool from_string(confidentiality_protection_indication_t& confidentiality
     return true;
   }
   return false;
+}
+
+inline const char* to_string(confidentiality_protection_indication_t confidentiality_protection_ind)
+{
+  switch (confidentiality_protection_ind) {
+    case confidentiality_protection_indication_t::required:
+      return "required";
+    case confidentiality_protection_indication_t::preferred:
+      return "preferred";
+    case confidentiality_protection_indication_t::not_needed:
+      return "not_needed";
+    default:
+      return "invalid";
+  }
 }
 
 struct security_indication_t {
