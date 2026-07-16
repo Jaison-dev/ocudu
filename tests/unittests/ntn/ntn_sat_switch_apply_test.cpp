@@ -18,10 +18,10 @@ namespace {
 ntn_cell_config make_base_config()
 {
   ntn_cell_config cfg{};
-  cfg.si_msg_idx          = 0;
-  cfg.si_period_rf        = 1;
-  cfg.si_window_len_slots = 1;
-  cfg.si_window_position  = 1;
+  cfg.si_sched = ntn_si_scheduling_info{/*si_msg_idx=*/0,
+                                        /*si_period_rf=*/1,
+                                        /*si_window_len_slots=*/1,
+                                        /*si_window_position=*/1};
 
   ntn_serving_cell_config serving{};
   serving.satellite_index          = 1;
@@ -67,7 +67,8 @@ class fake_ntn_time_provider : public ntn_time_provider
 public:
   explicit fake_ntn_time_provider(std::chrono::system_clock::time_point start_time) : cur_time(start_time) {}
 
-  std::optional<ntn_time_slot_mapping> get_last_mapping(subcarrier_spacing scs) override
+  std::optional<ntn_time_slot_mapping> get_last_mapping(const nr_cell_global_id_t& nr_cgi,
+                                                        subcarrier_spacing         scs) override
   {
     slot_count += 10;
     cur_time += std::chrono::milliseconds(10);
@@ -206,10 +207,11 @@ TEST(sat_switch_apply_integration_test, promotes_switch_target_at_t_service_not_
   cfg.satellites.push_back(sat1);
 
   ntn_cell_config cell{};
-  cell.si_msg_idx          = 0;
-  cell.si_period_rf        = 1; // 10ms period -> one timer firing per 10 ticks
-  cell.si_window_len_slots = 1;
-  cell.si_window_position  = 1;
+  // 10ms period -> one timer firing per 10 ticks (si_period_rf == 1).
+  cell.si_sched = ntn_si_scheduling_info{/*si_msg_idx=*/0,
+                                         /*si_period_rf=*/1,
+                                         /*si_window_len_slots=*/1,
+                                         /*si_window_position=*/1};
 
   ntn_serving_cell_config serving{};
   serving.satellite_index          = 1;
@@ -232,8 +234,12 @@ TEST(sat_switch_apply_integration_test, promotes_switch_target_at_t_service_not_
   auto  sib19_handler = std::make_unique<fake_sib19_update_handler>();
   auto* sib19_ptr     = sib19_handler.get();
 
-  ntn_configuration_manager_dependencies deps{
-      std::move(sib19_handler), std::make_unique<fake_ntn_time_provider>(t0), nullptr, timers, executor};
+  ntn_configuration_manager_dependencies deps{std::move(sib19_handler),
+                                              std::make_unique<fake_ntn_time_provider>(t0),
+                                              /*doppler_handler=*/nullptr,
+                                              /*meas_info_update_handler=*/nullptr,
+                                              timers,
+                                              executor};
 
   ntn_configuration_manager_impl manager(cfg, std::move(deps));
 
@@ -278,10 +284,10 @@ TEST(sat_switch_apply_integration_test, does_not_promote_when_promote_to_serving
   cfg.satellites.push_back(sat1);
 
   ntn_cell_config cell{};
-  cell.si_msg_idx          = 0;
-  cell.si_period_rf        = 1;
-  cell.si_window_len_slots = 1;
-  cell.si_window_position  = 1;
+  cell.si_sched = ntn_si_scheduling_info{/*si_msg_idx=*/0,
+                                         /*si_period_rf=*/1,
+                                         /*si_window_len_slots=*/1,
+                                         /*si_window_position=*/1};
 
   ntn_serving_cell_config serving{};
   serving.satellite_index          = 1;
@@ -304,8 +310,12 @@ TEST(sat_switch_apply_integration_test, does_not_promote_when_promote_to_serving
   auto  sib19_handler = std::make_unique<fake_sib19_update_handler>();
   auto* sib19_ptr     = sib19_handler.get();
 
-  ntn_configuration_manager_dependencies deps{
-      std::move(sib19_handler), std::make_unique<fake_ntn_time_provider>(t0), nullptr, timers, executor};
+  ntn_configuration_manager_dependencies deps{std::move(sib19_handler),
+                                              std::make_unique<fake_ntn_time_provider>(t0),
+                                              /*doppler_handler=*/nullptr,
+                                              /*meas_info_update_handler=*/nullptr,
+                                              timers,
+                                              executor};
 
   ntn_configuration_manager_impl manager(cfg, std::move(deps));
 
