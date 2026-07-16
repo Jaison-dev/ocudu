@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "ocudu/e2/e2ap_configuration.h"
+#include "ocudu/e2/e2ap_config.h"
 
 namespace ocudu {
 
@@ -12,7 +12,7 @@ struct o_du_high_e2_config;
 struct worker_manager_config;
 
 /// Converts and returns the given gnb application configuration to a E2 configuration.
-e2ap_configuration generate_e2_config(const o_du_high_e2_config& config,
+e2ap_config generate_e2_config(const o_du_high_e2_config& config,
                                       gnb_id_t                   gnb_id,
                                       const std::string&         plmn,
                                       std::optional<gnb_du_id_t> gnb_du_id);
