@@ -18,7 +18,7 @@
 using namespace ocudu;
 
 std::unique_ptr<e2_agent>
-ocudu::create_e2_cu_up_agent(const e2ap_configuration&                          e2ap_cfg_,
+ocudu::create_e2_cu_up_agent(const e2ap_config&                                 e2ap_cfg_,
                              e2_connection_client&                              e2_client_,
                              e2_cu_metrics_interface*                           e2_metrics_,
                              cu_configurator*                                   cu_configurator_,
@@ -28,7 +28,7 @@ ocudu::create_e2_cu_up_agent(const e2ap_configuration&                          
 {
   ocudulog::basic_logger& logger = ocudulog::fetch_basic_logger("E2-CU-UP");
   e2_agent_dependencies   dependencies{
-      &logger, e2ap_cfg_, &e2_client_, &timers_, &e2_exec_, std::move(node_component_config_provider_)};
+      &logger, &e2_client_, &timers_, &e2_exec_, std::move(node_component_config_provider_)};
 
   // E2SM-KPM
   if (e2ap_cfg_.e2sm_kpm_enabled) {
@@ -54,6 +54,6 @@ ocudu::create_e2_cu_up_agent(const e2ap_configuration&                          
                                                        std::move(e2sm_rc_iface)});
   }
 
-  auto e2_ext = std::make_unique<e2_entity>(std::move(dependencies));
+  auto e2_ext = std::make_unique<e2_entity>(e2ap_cfg_, std::move(dependencies));
   return e2_ext;
 }

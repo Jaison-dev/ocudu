@@ -225,10 +225,10 @@ o_du_high_unit ocudu::make_o_du_high_unit(const o_du_high_unit_config&  o_du_hig
   if (o_du_high_unit_cfg.e2_cfg.base_cfg.enable_unit_e2) {
     // Connect E2 agent to RLC metric source.
     dependencies.o_du_hi_dependencies.e2_client = &dependencies.e2_client_handler;
-    o_du_high_cfg.e2ap_config                   = generate_e2_config(o_du_high_unit_cfg.e2_cfg,
-                                                   du_high_unit_cfg.gnb_id,
-                                                   du_high_unit_cfg.cells_cfg.front().cell.plmn,
-                                                   du_hi_cfg.ran.gnb_du_id);
+    o_du_high_cfg.e2ap_cfg                      = generate_e2_config(o_du_high_unit_cfg.e2_cfg,
+                                                du_high_unit_cfg.gnb_id,
+                                                du_high_unit_cfg.cells_cfg.front().cell.plmn,
+                                                du_hi_cfg.ran.gnb_du_id);
     dependencies.o_du_hi_dependencies.e2_du_metric_iface =
         &(dependencies.e2_metric_connectors.get_e2_metrics_interface(0));
   }
