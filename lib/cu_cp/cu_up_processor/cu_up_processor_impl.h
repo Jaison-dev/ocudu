@@ -7,18 +7,13 @@
 #include "cu_up_processor.h"
 #include "cu_up_processor_config.h"
 #include "ocudu/e1ap/cu_cp/e1ap_cu_cp.h"
-#include "ocudu/support/async/async_task_scheduler.h"
-#include <string>
 
 namespace ocudu::ocucp {
 
 class cu_up_processor_impl : public cu_up_processor
 {
 public:
-  cu_up_processor_impl(cu_up_processor_config_t cu_up_processor_config_,
-                       e1ap_message_notifier&   e1ap_notifier_,
-                       e1ap_cu_cp_notifier&     cu_cp_notifier_,
-                       async_task_scheduler&    common_task_sched_);
+  cu_up_processor_impl(const cu_up_processor_config& cfg_, const cu_up_processor_dependencies& dependencies);
 
   void stop(cu_cp_ue_index_t ue_idx) override;
 
@@ -42,16 +37,14 @@ private:
 
   // E1AP senders.
 
-  /// \brief Create and transmit the GNB-CU-UP E1 Setup response message.
-  /// \param[in] du_ctxt The context of the DU that should receive the message.
+  /// Create and transmit the GNB-CU-UP E1 Setup response message.
   void send_cu_up_e1_setup_response();
 
   /// \brief Create and transmit the GNB-CU-UP E1 Setup failure message.
   /// \param[in] cause The cause of the failure.
   void send_cu_up_e1_setup_failure(e1ap_cause_t cause);
 
-  ocudulog::basic_logger&  logger = ocudulog::fetch_basic_logger("CU-CP");
-  cu_up_processor_config_t cfg;
+  cu_up_processor_config cfg;
 
   e1ap_message_notifier& e1ap_notifier;
   e1ap_cu_cp_notifier&   cu_cp_notifier;

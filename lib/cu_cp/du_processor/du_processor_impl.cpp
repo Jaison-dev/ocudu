@@ -138,7 +138,7 @@ du_setup_result du_processor_impl::handle_du_setup_request(const du_setup_reques
   }
 
   // Check if CU-CP can accept a new DU connection.
-  if (!du_setup_notif.on_du_setup_request(cfg.du_index, plmn_ids)) {
+  if (!du_setup_notif.on_du_setup_request(plmn_ids)) {
     res.result = du_setup_result::rejected{f1ap_cause_radio_network_t::plmn_not_served_by_the_gnb_cu,
                                            "One or more PLMNs are not served by the GNB CU-CP"};
     return res;

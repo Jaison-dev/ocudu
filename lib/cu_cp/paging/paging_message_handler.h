@@ -12,6 +12,7 @@ namespace ocudu::ocucp {
 class du_processor_repository;
 struct cu_cp_paging_message;
 
+/// Paging message handler dependencies.
 struct paging_message_handler_dependencies {
   du_processor_repository& dus;
   ocudulog::basic_logger&  logger;
@@ -21,7 +22,7 @@ struct paging_message_handler_dependencies {
 class paging_message_handler
 {
 public:
-  explicit paging_message_handler(paging_message_handler_dependencies dependencies);
+  explicit paging_message_handler(const paging_message_handler_dependencies& dependencies);
 
   /// Handle Paging message sent by the core network and distribute across the served DU cells.
   void handle_paging_message(const cu_cp_paging_message& msg) const;

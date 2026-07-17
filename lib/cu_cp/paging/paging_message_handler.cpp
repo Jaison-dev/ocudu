@@ -10,7 +10,7 @@
 using namespace ocudu;
 using namespace ocucp;
 
-paging_message_handler::paging_message_handler(paging_message_handler_dependencies dependencies) :
+paging_message_handler::paging_message_handler(const paging_message_handler_dependencies& dependencies) :
   dus(dependencies.dus), logger(dependencies.logger)
 {
 }

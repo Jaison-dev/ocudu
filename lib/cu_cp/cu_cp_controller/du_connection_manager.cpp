@@ -14,7 +14,7 @@ using namespace ocucp;
 class du_connection_manager::shared_du_connection_context
 {
 public:
-  shared_du_connection_context(du_connection_manager& parent_) : parent(parent_) {}
+  explicit shared_du_connection_context(du_connection_manager& parent_) : parent(parent_) {}
   shared_du_connection_context(const shared_du_connection_context&)            = delete;
   shared_du_connection_context(shared_du_connection_context&&)                 = delete;
   shared_du_connection_context& operator=(const shared_du_connection_context&) = delete;
@@ -103,15 +103,13 @@ private:
   std::shared_ptr<shared_du_connection_context> ctxt;
 };
 
-du_connection_manager::du_connection_manager(unsigned                 max_nof_dus_,
-                                             du_processor_repository& dus_,
-                                             task_executor&           cu_cp_exec_,
-                                             async_task_scheduler&    common_task_sched_) :
-  max_nof_dus(max_nof_dus_),
-  dus(dus_),
-  cu_cp_exec(cu_cp_exec_),
-  common_task_sched(common_task_sched_),
-  logger(ocudulog::fetch_basic_logger("CU-CP"))
+du_connection_manager::du_connection_manager(const du_connection_manager_config&       cfg,
+                                             const du_connection_manager_dependencies& dependencies) :
+  max_nof_dus(cfg.max_nof_dus),
+  dus(dependencies.dus),
+  cu_cp_exec(dependencies.cu_cp_exec),
+  common_task_sched(dependencies.common_task_sched),
+  logger(dependencies.logger)
 {
 }
 

@@ -43,7 +43,7 @@ struct ue_manager_dependencies {
 class ue_manager : public ue_metrics_handler
 {
 public:
-  explicit ue_manager(const ue_manager_config& cfg, const ue_manager_dependencies& dependencies);
+  ue_manager(const ue_manager_config& cfg, const ue_manager_dependencies& dependencies);
 
   /// Stop UE activity.
   void stop();
@@ -131,7 +131,6 @@ public:
 
   /// \brief Update the context of the UE.
   /// \param[in] ue_index Index of the UE.
-  /// \param[in] du_index Index of the DU the UE is connected to.
   /// \param[in] du_id The gNB-DU ID of the DU the UE is connected to.
   /// \param[in] pci The PCI of the cell the UE is connected to.
   /// \param[in] rnti The RNTI of the UE.
@@ -140,7 +139,7 @@ public:
   bool
   update_ue_context(cu_cp_ue_index_t ue_index, gnb_du_id_t du_id, pci_t pci, rnti_t rnti, du_cell_index_t pcell_index);
 
-  /// \brief Find the UE with the given UE index, thats DU context is set up.
+  /// \brief Find the UE with the given UE index, that DU context is set up.
   /// \param[in] ue_index Index of the UE to be found.
   /// \return Pointer to the DU UE if found, nullptr otherwise.
   cu_cp_ue* find_du_ue(cu_cp_ue_index_t ue_index);

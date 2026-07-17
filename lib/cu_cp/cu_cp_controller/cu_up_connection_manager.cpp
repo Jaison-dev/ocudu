@@ -14,7 +14,7 @@ using namespace ocucp;
 class cu_up_connection_manager::shared_cu_up_connection_context
 {
 public:
-  shared_cu_up_connection_context(cu_up_connection_manager& parent_) : parent(parent_) {}
+  explicit shared_cu_up_connection_context(cu_up_connection_manager& parent_) : parent(parent_) {}
   shared_cu_up_connection_context(const shared_cu_up_connection_context&)            = delete;
   shared_cu_up_connection_context(shared_cu_up_connection_context&&)                 = delete;
   shared_cu_up_connection_context& operator=(const shared_cu_up_connection_context&) = delete;
@@ -104,15 +104,13 @@ private:
   std::shared_ptr<shared_cu_up_connection_context> ctxt;
 };
 
-cu_up_connection_manager::cu_up_connection_manager(unsigned                    max_nof_cu_ups_,
-                                                   cu_up_processor_repository& cu_ups_,
-                                                   task_executor&              cu_cp_exec_,
-                                                   async_task_scheduler&       common_task_sched_) :
-  max_nof_cu_ups(max_nof_cu_ups_),
-  cu_ups(cu_ups_),
-  cu_cp_exec(cu_cp_exec_),
-  common_task_sched(common_task_sched_),
-  logger(ocudulog::fetch_basic_logger("CU-CP"))
+cu_up_connection_manager::cu_up_connection_manager(const cu_up_connection_manager_config&       cfg,
+                                                   const cu_up_connection_manager_dependencies& dependencies) :
+  max_nof_cu_ups(cfg.max_nof_cu_ups),
+  cu_ups(dependencies.cu_ups),
+  cu_cp_exec(dependencies.cu_cp_exec),
+  common_task_sched(dependencies.common_task_sched),
+  logger(dependencies.logger)
 {
 }
 

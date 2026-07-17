@@ -5,25 +5,37 @@
 #pragma once
 
 #include "cu_up_processor.h"
+#include "ocudu/e1ap/cu_cp/e1ap_configuration.h"
 #include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/support/async/async_task_scheduler.h"
+#include "ocudu/support/executors/task_executor.h"
+#include "ocudu/support/timers.h"
 #include <map>
 
 namespace ocudu::ocucp {
 
 struct cu_cp_configuration;
 
+/// CU-UP repository configuration.
 struct cu_up_repository_config {
-  const cu_cp_configuration& cu_cp;
-  e1ap_cu_cp_notifier&       e1ap_ev_notifier;
-  async_task_scheduler&      common_task_sched;
-  ocudulog::basic_logger&    logger;
+  e1ap_configuration e1ap;
+  unsigned           max_nof_cu_ups;
+  uint32_t           max_nof_ues;
+};
+
+/// CU-UP repository dependencies.
+struct cu_up_repository_dependencies {
+  task_executor&          cu_cp_executor;
+  timer_manager&          timers;
+  e1ap_cu_cp_notifier&    e1ap_ev_notifier;
+  async_task_scheduler&   common_task_sched;
+  ocudulog::basic_logger& logger;
 };
 
 class cu_up_processor_repository
 {
 public:
-  explicit cu_up_processor_repository(cu_up_repository_config cfg_);
+  cu_up_processor_repository(const cu_up_repository_config& cfg_, const cu_up_repository_dependencies& dependencies);
 
   /// \brief Adds a CU-UP processor object to the CU-CP.
   /// \return The CU-UP index of the added CU-UP processor object.
@@ -33,6 +45,7 @@ public:
   /// \param[in] cu_up_index The index of the CU-UP processor to delete.
   async_task<void> remove_cu_up(cu_cp_cu_up_index_t cu_up_index);
 
+  /// Gets the CU-UP reference for the given index.
   size_t get_nof_cu_ups() const { return cu_up_db.size(); }
 
   cu_up_processor_e1ap_interface& get_cu_up(cu_cp_cu_up_index_t cu_up_index);
@@ -46,9 +59,11 @@ public:
   /// \return The CU-UP index of the selected CU-UP.
   cu_cp_cu_up_index_t select_cu_up();
 
+  /// Gets the number of E1AP UEs.
   size_t get_nof_e1ap_ues();
 
 private:
+  /// CU-UP context.
   struct cu_up_context {
     std::unique_ptr<cu_up_processor> processor;
 
@@ -61,6 +76,11 @@ private:
   cu_cp_cu_up_index_t allocate_cu_up_index();
 
   cu_up_repository_config cfg;
+
+  task_executor&          cu_cp_executor;
+  timer_manager&          timers;
+  e1ap_cu_cp_notifier&    e1ap_ev_notifier;
+  async_task_scheduler&   common_task_sched;
   ocudulog::basic_logger& logger;
 
   std::map<cu_cp_cu_up_index_t, cu_up_context> cu_up_db;

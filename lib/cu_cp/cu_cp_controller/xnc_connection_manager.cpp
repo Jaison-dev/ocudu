@@ -102,23 +102,23 @@ private:
   std::shared_ptr<shared_xnc_connection_context> ctxt;
 };
 
-xnc_connection_manager::xnc_connection_manager(xnap_repository&                            xnaps_,
-                                               const std::vector<xnc_connection_gateway*>& xnc_gws_,
-                                               timer_manager&                              timers_,
-                                               task_executor&                              cu_cp_exec_,
-                                               async_task_scheduler&                       common_task_sched_) :
-  xnaps(xnaps_),
-  xnc_gws(xnc_gws_),
-  timers(timers_),
-  cu_cp_exec(cu_cp_exec_),
-  common_task_sched(common_task_sched_),
-  logger(ocudulog::fetch_basic_logger("CU-CP"))
+xnc_connection_manager::xnc_connection_manager(const xnc_connection_manager_dependencies& dependencies) :
+  xnaps(dependencies.xnaps),
+  xnc_gws(std::move(dependencies.xnc_gws)),
+  timers(dependencies.timers),
+  cu_cp_exec(dependencies.cu_cp_exec),
+  common_task_sched(dependencies.common_task_sched),
+  logger(dependencies.logger)
 {
 }
 
-void xnc_connection_manager::register_peer_gateway(xnc_peer_index_t xnc_idx, xnc_connection_gateway* gateway)
+void xnc_connection_manager::register_peer_gateway(xnc_peer_index_t xnc_idx, xnc_gateway_index_t gw_index)
 {
-  xnc_gateways[xnc_idx] = gateway;
+  if (xnc_gateway_index_to_uint(gw_index) >= xnc_gws.size()) {
+    return;
+  }
+
+  xnc_gateways[xnc_idx] = xnc_gws[xnc_gateway_index_to_uint(gw_index)];
 }
 
 void xnc_connection_manager::start(const xnap_configuration& xnap_cfg_)
