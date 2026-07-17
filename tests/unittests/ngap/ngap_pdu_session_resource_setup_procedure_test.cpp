@@ -211,8 +211,7 @@ TEST_F(ngap_pdu_session_resource_setup_procedure_test,
 
   // Tick timers.
   // Status: NGAP does not receive new PDU Session Resource Setup Request until request_pdu_session_timer has ended.
-  for (unsigned msec_elapsed = 0; msec_elapsed < cu_cp_cfg.ue.request_pdu_session_timeout.count() * 1000;
-       ++msec_elapsed) {
+  for (unsigned msec_elapsed = 0; msec_elapsed < cucfg.ue.request_pdu_session_timeout.count() * 1000; ++msec_elapsed) {
     this->tick();
   }
 

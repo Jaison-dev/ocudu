@@ -19,26 +19,30 @@ using namespace ocudu;
 using namespace ocucp;
 
 ngap_test::ngap_test() :
-  cu_cp_cfg([this]() {
-    cu_cp_configuration conf     = config_helpers::make_default_cu_cp_config();
-    conf.services.timers         = &timers;
-    conf.services.cu_cp_executor = &ctrl_worker;
-    conf.ngap.n2_gws.push_back(&n2_gw);
-    conf.ngap.ngaps.push_back(cu_cp_configuration::ngap_config{{supported_tracking_area{
+  cucfg([]() {
+    cu_cp_config conf = config_helpers::make_default_cu_cp_config();
+    conf.ngap.ngaps.push_back(cu_cp_config::ngap_supported_tas_config{{supported_tracking_area{
         7,
         {plmn_item{plmn_identity::test_value(),
                    std::vector<s_nssai_t>{s_nssai_t{slice_service_type{1}, slice_differentiator{}}}}}}}});
     return conf;
   }()),
+  cudeps([this]() {
+    cu_cp_dependencies deps{
+        .services = cu_cp_dependencies::service_dependencies{.cu_cp_executor = &ctrl_worker, .timers = &timers}};
+
+    deps.ngap.n2_gws.push_back(&n2_gw);
+    return deps;
+  }()),
   ue_cfg([this]() {
-    return ue_manager_config{.gnb_id              = cu_cp_cfg.node.gnb_id,
-                             .max_nof_ues         = cu_cp_cfg.admission.max_nof_ues,
-                             .drb_config          = cu_cp_cfg.bearers.drb_config,
-                             .max_nof_drbs_per_ue = cu_cp_cfg.admission.max_nof_drbs_per_ue,
-                             .int_algo_pref_list  = cu_cp_cfg.security.int_algo_pref_list,
-                             .enc_algo_pref_list  = cu_cp_cfg.security.enc_algo_pref_list,
-                             .enable_rrc_metrics  = cu_cp_cfg.metrics.layers_cfg.enable_rrc_metrics,
-                             .ue                  = cu_cp_cfg.ue};
+    return ue_manager_config{.gnb_id              = cucfg.node.gnb_id,
+                             .max_nof_ues         = cucfg.admission.max_nof_ues,
+                             .drb_config          = cucfg.bearers.drb_config,
+                             .max_nof_drbs_per_ue = cucfg.admission.max_nof_drbs_per_ue,
+                             .int_algo_pref_list  = cucfg.security.int_algo_pref_list,
+                             .enc_algo_pref_list  = cucfg.security.enc_algo_pref_list,
+                             .enable_rrc_metrics  = cucfg.metrics.layers_cfg.enable_rrc_metrics,
+                             .ue                  = cucfg.ue};
   }()),
   ue_dependencies([this]() {
     return ue_manager_dependencies{
@@ -50,11 +54,11 @@ ngap_test::ngap_test() :
   ocudulog::init();
 
   ngap_configuration ngap_cfg{};
-  ngap_cfg.gnb_id                      = cu_cp_cfg.node.gnb_id;
-  ngap_cfg.ran_node_name               = cu_cp_cfg.node.ran_node_name;
-  ngap_cfg.supported_tas               = cu_cp_cfg.ngap.ngaps.front().supported_tas;
-  ngap_cfg.request_pdu_session_timeout = cu_cp_cfg.ue.request_pdu_session_timeout;
-  ngap = create_ngap(ngap_cfg, cu_cp_notifier, *cu_cp_cfg.ngap.n2_gws.front(), timers, ctrl_worker);
+  ngap_cfg.gnb_id                      = cucfg.node.gnb_id;
+  ngap_cfg.ran_node_name               = cucfg.node.ran_node_name;
+  ngap_cfg.supported_tas               = cucfg.ngap.ngaps.front().supported_tas;
+  ngap_cfg.request_pdu_session_timeout = cucfg.ue.request_pdu_session_timeout;
+  ngap = create_ngap(ngap_cfg, cu_cp_notifier, *cucfg.ngap.n2_gws.front(), timers, ctrl_worker);
 
   cu_cp_notifier.connect_ngap(ngap->get_ngap_ue_context_removal_handler());
   n2_gw.attach_handler(&dummy_amf);

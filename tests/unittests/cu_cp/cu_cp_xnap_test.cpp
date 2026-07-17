@@ -39,7 +39,11 @@ public:
           .timers = timers, .cu_cp_executor = ctrl_worker, .logger = ocudulog::fetch_basic_logger("CU-CP")};
     }()),
     ue_mng(ue_cfg, ue_dependencies),
-    xnap_db(xnap_repository_config{get_cu_cp_cfg(), cu_cp_xnap_handler, test_logger})
+    xnap_db(xnap_repository_config{.nof_snaps = static_cast<unsigned>(get_cu_cp_cfg().xnap.xnaps.size())},
+            xnap_repository_dependencies{.cu_cp_notifier = cu_cp_xnap_handler,
+                                         .timers         = timers,
+                                         .cu_cp_executor = ctrl_worker,
+                                         .logger         = test_logger})
   {
   }
 
@@ -54,7 +58,7 @@ public:
   gnb_id_t                default_gnb_id{.id = 411, .bit_length = 22};
   transport_layer_address default_peer_addr = transport_layer_address::create_from_string("127.0.0.1");
   guami_t default_guami{.plmn = plmn_identity::test_value(), .amf_set_id = 1, .amf_pointer = 1, .amf_region_id = 1};
-  xnap_configuration xnap_cfg{.gnb_id           = default_gnb_id,
+  xnap_config xnap_cfg{.gnb_id           = default_gnb_id,
                               .tai_support_list = {default_supported_tracking_area},
                               .guami_list       = {default_guami}};
 };

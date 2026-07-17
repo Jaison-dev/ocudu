@@ -6,7 +6,6 @@
 
 #include "apps/units/application_unit.h"
 #include "apps/units/o_cu_cp/o_cu_cp_builder.h"
-#include <yaml-cpp/node/node.h>
 
 namespace ocudu {
 struct worker_manager_config;
@@ -15,10 +14,10 @@ struct worker_manager_config;
 class o_cu_cp_application_unit : public application_unit
 {
 public:
-  virtual ~o_cu_cp_application_unit() = default;
+  ~o_cu_cp_application_unit() override = default;
 
   /// Creates an O-RAN CU-CP unit with the given dependencies.
-  virtual o_cu_cp_unit create_o_cu_cp(o_cu_cp_unit_dependencies& dependencies) = 0;
+  virtual o_cu_cp_unit create_o_cu_cp(const o_cu_cp_unit_dependencies& dependencies) = 0;
 
   /// Validates the configuration of this application unit. Returns true on success, otherwise false.
   virtual bool on_configuration_validation() const = 0;

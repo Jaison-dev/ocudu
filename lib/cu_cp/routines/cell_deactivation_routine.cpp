@@ -13,7 +13,7 @@ using namespace ocudu;
 using namespace ocudu::ocucp;
 using namespace asn1::rrc_nr;
 
-cell_deactivation_routine::cell_deactivation_routine(const cu_cp_configuration&        cu_cp_cfg_,
+cell_deactivation_routine::cell_deactivation_routine(const cu_cp_config&               cu_cp_cfg_,
                                                      const std::vector<plmn_identity>& plmns_,
                                                      du_processor_repository&          du_db_,
                                                      cu_cp_ue_context_release_handler& ue_release_handler_,

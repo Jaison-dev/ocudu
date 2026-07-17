@@ -10,12 +10,16 @@
 using namespace ocudu;
 using namespace ocucp;
 
-xnap_repository::xnap_repository(xnap_repository_config cfg_) :
-  cfg(cfg_), logger(cfg.logger), xnc_task_sched(cfg.cu_cp.xnap.xnaps.size(), logger)
+xnap_repository::xnap_repository(const xnap_repository_config& cfg, const xnap_repository_dependencies& dependencies) :
+  cu_cp_notifier(dependencies.cu_cp_notifier),
+  timers(dependencies.timers),
+  cu_cp_executor(dependencies.cu_cp_executor),
+  logger(dependencies.logger),
+  xnc_task_sched(cfg.nof_snaps, logger)
 {
 }
 
-std::map<xnc_peer_index_t, xnap_interface*> xnap_repository::get_xnaps()
+std::map<xnc_peer_index_t, xnap_interface*> xnap_repository::get_xnaps() const
 {
   std::map<xnc_peer_index_t, xnap_interface*> xnaps;
   for (auto& peer : xnap_db) {
@@ -26,19 +30,16 @@ std::map<xnc_peer_index_t, xnap_interface*> xnap_repository::get_xnaps()
 
 xnap_interface* xnap_repository::add_xnap(xnc_peer_index_t                            xnc_index,
                                           const std::vector<transport_layer_address>& peer_addrs,
-                                          const xnap_configuration&                   xnap_cfg)
+                                          const xnap_config&                          xnap_cfg)
 {
   auto it = xnap_db.insert(std::make_pair(xnc_index, xnap_context{}));
   ocudu_assert(it.second, "Unable to insert XNAP in map");
   xnap_context& xnap_ctxt = it.first->second;
   xnap_ctxt.peer_addrs    = peer_addrs;
-  xnap_ctxt.xnap_to_cu_cp_notifier.connect_cu_cp(cfg.cu_cp_notifier, xnc_index);
+  xnap_ctxt.xnap_to_cu_cp_notifier.connect_cu_cp(cu_cp_notifier, xnc_index);
 
-  std::unique_ptr<xnap_interface> xnap_entity = create_xnap(xnc_index,
-                                                            xnap_cfg,
-                                                            xnap_ctxt.xnap_to_cu_cp_notifier,
-                                                            *cfg.cu_cp.services.timers,
-                                                            *cfg.cu_cp.services.cu_cp_executor);
+  std::unique_ptr<xnap_interface> xnap_entity =
+      create_xnap(xnc_index, xnap_cfg, xnap_ctxt.xnap_to_cu_cp_notifier, timers, cu_cp_executor);
   if (xnap_entity == nullptr) {
     logger.error("Failed to create XNAP");
     xnap_db.erase(it.first);

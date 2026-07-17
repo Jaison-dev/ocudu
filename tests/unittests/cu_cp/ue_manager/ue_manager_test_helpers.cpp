@@ -13,12 +13,16 @@ using namespace ocucp;
 
 ue_manager_test::ue_manager_test() :
   cu_cp_cfg([this]() {
-    cu_cp_configuration cucfg     = config_helpers::make_default_cu_cp_config();
-    cucfg.services.timers         = &timers;
-    cucfg.services.cu_cp_executor = &cu_worker;
-    cucfg.admission.max_nof_dus   = 6;
-    cucfg.admission.max_nof_ues   = cucfg.admission.max_nof_dus * ues_per_du;
+    cu_cp_config cucfg          = config_helpers::make_default_cu_cp_config();
+    cucfg.admission.max_nof_dus = 6;
+    cucfg.admission.max_nof_ues = cucfg.admission.max_nof_dus * ues_per_du;
     return cucfg;
+  }()),
+  cu_cp_deps([this]() {
+    cu_cp_dependencies dependencies;
+    dependencies.services.timers         = &timers;
+    dependencies.services.cu_cp_executor = &cu_worker;
+    return dependencies;
   }()),
   ue_cfg([this]() {
     return ue_manager_config{.gnb_id              = cu_cp_cfg.node.gnb_id,

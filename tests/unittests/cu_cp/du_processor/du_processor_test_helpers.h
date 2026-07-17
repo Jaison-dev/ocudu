@@ -10,7 +10,7 @@
 #include "lib/cu_cp/ue_manager/ue_manager_impl.h"
 #include "tests/unittests/f1ap/common/test_helpers.h"
 #include "tests/unittests/rrc/test_helpers.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/support/async/async_test_utils.h"
 #include "ocudu/support/executors/manual_task_worker.h"
@@ -30,7 +30,8 @@ protected:
 
   timer_manager           timers;
   manual_task_worker      ctrl_worker{128};
-  cu_cp_configuration     cu_cp_cfg;
+  cu_cp_config            cu_cp_cfg;
+  cu_cp_dependencies      cu_cp_deps;
   ue_manager_config       ue_cfg;
   ue_manager_dependencies ue_dependencies;
 

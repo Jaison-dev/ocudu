@@ -12,6 +12,7 @@ namespace ocudu {
 /// RLC NR modes
 enum class rlc_mode { tm, um_bidir, um_unidir_ul, um_unidir_dl, am };
 
+/// Converts the given string into an RLC mode. Returns true on success, false otherwise.
 inline bool from_string(rlc_mode& mode, const std::string& str)
 {
   if (str == "am") {
@@ -37,7 +38,8 @@ inline bool from_string(rlc_mode& mode, const std::string& str)
   return false;
 }
 
-inline const char* to_string(rlc_mode mode)
+/// Converts the given RLC mode into string
+inline std::string to_string(rlc_mode mode)
 {
   switch (mode) {
     case rlc_mode::am:

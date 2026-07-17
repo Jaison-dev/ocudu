@@ -78,20 +78,25 @@ constexpr uint32_t pdcp_tx_default_max_count_notify = 0xc0000000;
 constexpr uint32_t pdcp_tx_default_max_count_hard   = UINT32_MAX - 1;
 constexpr uint32_t pdcp_rx_default_max_count_notify = 0xc0000000;
 constexpr uint32_t pdcp_rx_default_max_count_hard   = 0xd0000000;
+
+/// Max count for PDCP.
 struct pdcp_max_count {
   uint32_t notify;
   uint32_t hard;
 };
 
+/// PDCP custom configuration base.
 struct pdcp_custom_config_base {
   pdcp_max_count max_count = {pdcp_tx_default_max_count_notify, pdcp_tx_default_max_count_hard};
 };
 
+/// PDCP custom configuration for transmission.
 struct pdcp_custom_config_tx : public pdcp_custom_config_base {
   bool warn_on_drop = false;
   bool test_mode    = false;
 };
 
+/// PDCP custom configuration for reception.
 struct pdcp_custom_config_rx : public pdcp_custom_config_base {
   bool warn_on_drop = false;
 };
@@ -118,12 +123,14 @@ struct pdcp_config_common {
   std::optional<rohc_config> header_compression;
 };
 
+/// PDCP transmission configuration.
 struct pdcp_tx_config : pdcp_config_common {
   std::optional<pdcp_discard_timer> discard_timer;
   bool                              status_report_required;
   pdcp_custom_config_tx             custom;
 };
 
+/// PDCP reception configuration.
 struct pdcp_rx_config : pdcp_config_common {
   bool                  out_of_order_delivery;
   pdcp_t_reordering     t_reordering;
@@ -221,6 +228,7 @@ inline pdcp_config pdcp_make_default_srb_config()
   return config;
 }
 
+/// PDCP SN status information.
 struct pdcp_sn_status_info {
   pdcp_count_info ul_count;
   pdcp_count_info dl_count;

@@ -6,7 +6,7 @@
 
 #include "lib/cu_cp/ue_manager/ue_manager_impl.h"
 #include "lib/xnap/xnap_impl.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/cause/xnap_cause.h"
 #include "ocudu/support/async/async_no_op_task.h"
@@ -194,7 +194,7 @@ protected:
   void TearDown() override;
 
   /// \brief Helper method to successfully run XN setup in XNAP.
-  bool run_xn_setup(const xnap_configuration& peer_cfg);
+  bool run_xn_setup(const xnap_config& peer_cfg);
 
   /// \brief Helper method to successfully create UE instance in ue manager.
   cu_cp_ue_index_t create_ue(rnti_t rnti = rnti_t::MIN_CRNTI);
@@ -216,7 +216,8 @@ protected:
   ocudulog::basic_logger& logger = ocudulog::fetch_basic_logger("TEST", false);
   timer_manager           timers;
   manual_task_worker      ctrl_worker{128};
-  cu_cp_configuration     cu_cp_cfg;
+  cu_cp_config            cu_cp_cfg;
+  cu_cp_dependencies      cu_cp_deps;
   ue_manager_config       ue_cfg;
   ue_manager_dependencies ue_dependencies;
 
@@ -231,7 +232,7 @@ protected:
   tac_t                  local_tac                = {8};
   s_nssai_t              local_slice              = {};
   std::vector<s_nssai_t> local_slice_support_list = {local_slice};
-  xnap_configuration     xnap_local_cfg           = {
+  xnap_config            xnap_local_cfg           = {
       std::chrono::milliseconds{5000},
       std::chrono::milliseconds{10000},
       local_gnb_id,
@@ -245,7 +246,7 @@ protected:
   s_nssai_t              peer_slice              = {};
   std::vector<s_nssai_t> peer_slice_support_list = {peer_slice};
 
-  xnap_configuration xnap_peer_cfg = {
+  xnap_config xnap_peer_cfg = {
       std::chrono::milliseconds{5000},
       std::chrono::milliseconds{10000},
       peer_gnb_id,

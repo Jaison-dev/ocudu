@@ -32,7 +32,7 @@ struct cu_up_connection_manager_dependencies {
 /// \brief This class is responsible for allocating the resources in the CU-CP required to handle the establishment
 /// or drop of E1 GW connections.
 ///
-/// This class acts as a facade, hiding the details associated with the dispatching of E1 GW events to the
+/// This class acts as a facade, hiding the details associated with the dispatching of E1 GW events to
 /// the CU-CP through the appropriate task executors.
 class cu_up_connection_manager : public cu_cp_e1_handler
 {
@@ -44,7 +44,7 @@ public:
   std::unique_ptr<e1ap_message_notifier>
   handle_new_cu_up_connection(std::unique_ptr<e1ap_message_notifier> e1ap_tx_pdu_notifier) override;
 
-  /// Stops teh CU-CP connection manager.
+  /// Stops the connection manager.
   void stop();
 
   /// Returns the number of CU-UPs.

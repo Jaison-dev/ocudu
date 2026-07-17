@@ -5,7 +5,7 @@
 #include "cu_up_processor_repository.h"
 #include "cu_up_processor_config.h"
 #include "cu_up_processor_factory.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/ran/cu_cp_types.h"
 
 using namespace ocudu;
@@ -40,7 +40,6 @@ cu_cp_cu_up_index_t cu_up_processor_repository::add_cu_up(std::unique_ptr<e1ap_m
   cu_up_context& cu_up_ctxt       = it.first->second;
   cu_up_ctxt.e1ap_tx_pdu_notifier = std::move(e1ap_tx_pdu_notifier);
 
-  // TODO: use real config
   auto cu_up_cfg = cu_up_processor_config{
       .name = "ocucp", .cu_up_index = cu_up_index, .e1ap = cfg.e1ap, .max_nof_ues = cfg.max_nof_ues};
   auto                             cu_up_deps = cu_up_processor_dependencies{.cu_cp_executor = cu_cp_executor,

@@ -121,7 +121,7 @@ void xnc_connection_manager::register_peer_gateway(xnc_peer_index_t xnc_idx, xnc
   xnc_gateways[xnc_idx] = xnc_gws[xnc_gateway_index_to_uint(gw_index)];
 }
 
-void xnc_connection_manager::start(const xnap_configuration& xnap_cfg_)
+void xnc_connection_manager::start(const xnap_config& xnap_cfg_)
 {
   xnap_cfg = xnap_cfg_;
 

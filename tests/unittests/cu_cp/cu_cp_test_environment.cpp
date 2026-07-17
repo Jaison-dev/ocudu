@@ -26,7 +26,7 @@
 #include "ocudu/ran/cu_types.h"
 #include "ocudu/ran/plmn_identity.h"
 #include "ocudu/support/executors/task_worker.h"
-#include "ocudu/xnap/xnap_configuration.h"
+#include "ocudu/xnap/xnap_config.h"
 
 using namespace ocudu;
 using namespace ocucp;
@@ -63,8 +63,6 @@ cu_cp_test_environment::cu_cp_test_environment(cu_cp_test_env_params params_) :
 
   // Create CU-CP config.
   cu_cp_cfg                               = config_helpers::make_default_cu_cp_config();
-  cu_cp_cfg.services.cu_cp_executor       = cu_cp_workers->exec.get();
-  cu_cp_cfg.services.timers               = &timers;
   cu_cp_cfg.admission.max_nof_dus         = params.max_nof_dus;
   cu_cp_cfg.admission.max_nof_cu_ups      = params.max_nof_cu_ups;
   cu_cp_cfg.admission.max_nof_ues         = params.max_nof_ues;
@@ -73,16 +71,15 @@ cu_cp_test_environment::cu_cp_test_environment(cu_cp_test_env_params params_) :
   // Fill NGAP config.
   for (const auto& [amf_index, amf_config] : amf_configs) {
     cu_cp_cfg.ngap.n2_gws.push_back(&*amf_config.amf_stub);
-    cu_cp_cfg.ngap.ngaps.push_back(cu_cp_configuration::ngap_config{amf_config.supported_tas});
+    cu_cp_cfg.ngap.ngaps.push_back(cu_cp_config::ngap_supported_tas_config{amf_config.supported_tas});
   }
   // Fill XNAP config. Each peer test stub becomes its own XnAP gateway; record the peer-gateway mapping.
-  for (const auto& [_, peer] : xnc_peers) {
-    const auto peer_idx = uint_to_xnc_peer_index(cu_cp_cfg.xnap.xnaps.size());
-    const auto gw_idx   = uint_to_xnc_gateway_index(cu_cp_cfg.xnap.xnc_gws.size());
-    cu_cp_cfg.xnap.xnc_gws.push_back(peer.get());
+  for ([[maybe_unused]] const auto& peer : xnc_peers) {
+    const auto peer_idx                      = uint_to_xnc_peer_index(cu_cp_cfg.xnap.xnaps.size());
+    const auto gw_idx                        = uint_to_xnc_gateway_index(cu_cp_cfg.xnap.xnaps.size());
     cu_cp_cfg.xnap.peer_to_gateway[peer_idx] = gw_idx;
-    cu_cp_cfg.xnap.xnaps.push_back(
-        cu_cp_configuration::xnap_config{.peer_addrs = {transport_layer_address::create_from_string("127.0.0.1")}});
+    cu_cp_cfg.xnap.xnaps.push_back(cu_cp_config::xnap_transport_layer_config{
+        .peer_addrs = {transport_layer_address::create_from_string("127.0.0.1")}});
     next_xnc_peer_idx++;
   }
 
@@ -103,7 +100,7 @@ cu_cp_test_environment::cu_cp_test_environment(cu_cp_test_env_params params_) :
   cu_cp_cfg.metrics.layers_cfg.enable_rrc_metrics  = true;
 
   // Fill mobility config.
-  cu_cp_cfg.mobility.mobility_mgr_config.trigger_handover_from_measurements = params.trigger_ho_from_measurements;
+  cu_cp_cfg.mobility.mobility_mgr_cfg.trigger_handover_from_measurements = params.trigger_ho_from_measurements;
   {
     // Fill meas manager config.
     cell_meas_manager_config meas_mng_cfg;
@@ -227,7 +224,7 @@ cu_cp_test_environment::cu_cp_test_environment(cu_cp_test_env_params params_) :
         meas_mng_cfg.report_config_ids.emplace(uint_to_report_cfg_id(2), rrc_report_cfg_nr{event_trigger_cfg});
       }
     }
-    cu_cp_cfg.mobility.meas_mgr_config = meas_mng_cfg;
+    cu_cp_cfg.mobility.meas_mgr_cfg = meas_mng_cfg;
   }
 
   // Fill RRC config.
@@ -248,8 +245,22 @@ cu_cp_test_environment::cu_cp_test_environment(cu_cp_test_env_params params_) :
       std::chrono::seconds(10); // procedure timeouts should only occur intentionally
   cu_cp_cfg.ue.enable_rrc_inactive = params.enable_rrc_inactive;
 
+  // Create CU-CP dependencies.
+  cu_cp_deps.services.cu_cp_executor = cu_cp_workers->exec.get();
+  cu_cp_deps.services.timers         = &timers;
+
+  // Fill NGAP depenedncies.
+  for (const auto& [amf_index, amf_config] : amf_configs) {
+    cu_cp_deps.ngap.n2_gws.push_back(&*amf_config.amf_stub);
+  }
+
+  // Fill XNAP dependencies.
+  for (const auto& [_, peer] : xnc_peers) {
+    cu_cp_deps.xnap.xnc_gws.push_back(peer.get());
+  }
+
   // Create CU-CP instance.
-  cu_cp_inst = create_cu_cp(cu_cp_cfg);
+  cu_cp_inst = create_cu_cp(cu_cp_cfg, cu_cp_deps);
 }
 
 cu_cp_test_environment::~cu_cp_test_environment()
@@ -361,12 +372,12 @@ void cu_cp_test_environment::enqueue_procedure_outcome_pdus_and_start_cu_cp()
   for (const auto& [xnc_peer_idx, xnc_peer] : xnc_peers) {
     get_xnc_cu_cp(xnc_peer_idx)
         .enqueue_next_tx_pdu(generate_asn1_xn_setup_response(
-            xnap_configuration{.gnb_id = gnb_id_t{cu_cp_cfg.node.gnb_id.id + 2, cu_cp_cfg.node.gnb_id.bit_length},
-                               .tai_support_list = amf_configs.begin()->second.supported_tas}));
+            xnap_config{.gnb_id           = gnb_id_t{cu_cp_cfg.node.gnb_id.id + 2, cu_cp_cfg.node.gnb_id.bit_length},
+                        .tai_support_list = amf_configs.begin()->second.supported_tas}));
   }
 
   // Attach XN-C handler before starting CU-CP (matching real app startup order).
-  for (auto* gateway : cu_cp_cfg.xnap.xnc_gws) {
+  for (auto* gateway : cu_cp_deps.xnap.xnc_gws) {
     gateway->attach_cu_cp(get_cu_cp().get_xnc_handler());
   }
 

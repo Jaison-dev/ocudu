@@ -12,7 +12,7 @@
 
 namespace ocudu::ocucp {
 
-struct xnap_configuration {
+struct xnap_config {
   std::chrono::milliseconds            procedure_timeout{5000};
   std::chrono::milliseconds            reconnect_timer{10000};
   gnb_id_t                             gnb_id;

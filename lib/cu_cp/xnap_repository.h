@@ -6,26 +6,30 @@
 
 #include "adapters/xnap_adapters.h"
 #include "task_schedulers/xnap_task_scheduler.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
 #include "ocudu/support/io/transport_layer_address.h"
 #include "ocudu/xnap/xnap.h"
-#include "ocudu/xnap/xnap_configuration.h"
+#include "ocudu/xnap/xnap_config.h"
 #include "ocudu/xnap/xnap_message_notifier.h"
 
 namespace ocudu::ocucp {
 
-struct cu_cp_configuration;
-
+/// XNAP repository configuration.
 struct xnap_repository_config {
-  const cu_cp_configuration& cu_cp;
-  cu_cp_xnap_handler&        cu_cp_notifier;
-  ocudulog::basic_logger&    logger;
+  unsigned nof_snaps;
+};
+
+/// XNAP repository dependencies.
+struct xnap_repository_dependencies {
+  cu_cp_xnap_handler&     cu_cp_notifier;
+  timer_manager&          timers;
+  task_executor&          cu_cp_executor;
+  ocudulog::basic_logger& logger;
 };
 
 class xnap_repository
 {
 public:
-  explicit xnap_repository(xnap_repository_config cfg_);
+  xnap_repository(const xnap_repository_config& cfg, const xnap_repository_dependencies& dependencies);
 
   /// \brief Adds an XNAP object to the CU-CP.
   /// \param[in] xnc_index Index of the XN-C peer to which the XNAP object will be connected.
@@ -34,7 +38,7 @@ public:
   /// \return A pointer to the interface of the added XNAP object if it was successfully created, a nullptr otherwise.
   xnap_interface* add_xnap(xnc_peer_index_t                            xnc_index,
                            const std::vector<transport_layer_address>& peer_addrs,
-                           const xnap_configuration&                   xnap_cfg);
+                           const xnap_config&                          xnap_cfg);
 
   /// \brief Find an XNAP object in the repository.
   /// \param[in] xnc_index Index of the XN-C peer to which the XNAP object is connected.
@@ -63,7 +67,7 @@ public:
   std::optional<std::vector<transport_layer_address>> get_peer_addrs(xnc_peer_index_t xnc_index) const;
 
   /// \brief Get the all XNAP interfaces.
-  std::map<xnc_peer_index_t, xnap_interface*> get_xnaps();
+  std::map<xnc_peer_index_t, xnap_interface*> get_xnaps() const;
 
   xnap_task_scheduler& get_xnap_task_scheduler() { return xnc_task_sched; }
 
@@ -75,6 +79,7 @@ public:
   async_task<void> remove_xnap(xnc_peer_index_t idx);
 
 private:
+  /// XNAP context.
   struct xnap_context {
     // Peer addresses (multiple for SCTP multihoming).
     std::vector<transport_layer_address> peer_addrs;
@@ -84,7 +89,9 @@ private:
     std::unique_ptr<xnap_interface> xnap;
   };
 
-  xnap_repository_config  cfg;
+  cu_cp_xnap_handler&     cu_cp_notifier;
+  timer_manager&          timers;
+  task_executor&          cu_cp_executor;
   ocudulog::basic_logger& logger;
 
   xnap_task_scheduler xnc_task_sched;

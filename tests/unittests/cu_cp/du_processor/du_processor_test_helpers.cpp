@@ -106,13 +106,17 @@ private:
 } // namespace
 
 du_processor_test::du_processor_test() :
-  cu_cp_cfg([this]() {
-    cu_cp_configuration cucfg     = config_helpers::make_default_cu_cp_config();
-    cucfg.services.timers         = &timers;
-    cucfg.services.cu_cp_executor = &ctrl_worker;
+  cu_cp_cfg([]() {
+    cu_cp_config cucfg = config_helpers::make_default_cu_cp_config();
     cucfg.ngap.ngaps.push_back(
-        cu_cp_configuration::ngap_config{{{7, {{plmn_identity::test_value(), {{slice_service_type{1}}}}}}}});
+        cu_cp_config::ngap_supported_tas_config{{{7, {{plmn_identity::test_value(), {{slice_service_type{1}}}}}}}});
     return cucfg;
+  }()),
+  cu_cp_deps([this]() {
+    cu_cp_dependencies dependencies;
+    dependencies.services.timers         = &timers;
+    dependencies.services.cu_cp_executor = &ctrl_worker;
+    return dependencies;
   }()),
   ue_cfg([this]() {
     return ue_manager_config{.gnb_id              = cu_cp_cfg.node.gnb_id,

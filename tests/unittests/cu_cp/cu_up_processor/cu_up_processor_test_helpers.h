@@ -25,7 +25,8 @@ protected:
   timer_manager               timers;
   dummy_e1ap_message_notifier e1ap_notifier;
   manual_task_worker          ctrl_worker{128};
-  cu_cp_configuration         cu_cp_cfg;
+  cu_cp_config                cu_cp_cfg;
+  cu_cp_dependencies          cu_cp_deps;
   ue_manager_config           ue_cfg;
   ue_manager_dependencies     ue_dependencies;
 

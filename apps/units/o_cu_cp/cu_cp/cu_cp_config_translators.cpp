@@ -350,18 +350,18 @@ static ocucp::rrc_report_cfg_nr generate_cu_cp_trigger_report_config(const cu_cp
 }
 
 /// Generates the admission configuration and returns it.
-static ocucp::cu_cp_configuration::admission_params generate_admission_conf(const cu_cp_unit_config& cu_cfg)
+static ocucp::cu_cp_config::admission_config generate_admission_conf(const cu_cp_unit_config& cu_cfg)
 {
-  return ocucp::cu_cp_configuration::admission_params{.max_nof_dus         = cu_cfg.max_nof_dus,
-                                                      .max_nof_cu_ups      = cu_cfg.max_nof_cu_ups,
-                                                      .max_nof_ues         = cu_cfg.max_nof_ues,
-                                                      .max_nof_drbs_per_ue = cu_cfg.max_nof_drbs_per_ue};
+  return ocucp::cu_cp_config::admission_config{.max_nof_dus         = cu_cfg.max_nof_dus,
+                                               .max_nof_cu_ups      = cu_cfg.max_nof_cu_ups,
+                                               .max_nof_ues         = cu_cfg.max_nof_ues,
+                                               .max_nof_drbs_per_ue = cu_cfg.max_nof_drbs_per_ue};
 }
 
 /// Generates the node configuration and returns it.
-static ocucp::ran_node_configuration generate_node_conf(const cu_cp_unit_config& cu_cfg)
+static ocucp::cu_cp_config::ran_node_config generate_node_conf(const cu_cp_unit_config& cu_cfg)
 {
-  return ocucp::ran_node_configuration{.gnb_id = cu_cfg.gnb_id, .ran_node_name = cu_cfg.ran_node_name};
+  return ocucp::cu_cp_config::ran_node_config{.gnb_id = cu_cfg.gnb_id, .ran_node_name = cu_cfg.ran_node_name};
 }
 
 /// Gets the supported Tracking Areas for the given items.
@@ -387,37 +387,36 @@ static std::vector<ocucp::supported_tracking_area> get_supported_tas(span<const 
 }
 
 /// Generates the NGAP configuration and returns it.
-static ocucp::cu_cp_configuration::ngap_params generate_ngap_conf(const cu_cp_unit_config& cu_cfg)
+static ocucp::cu_cp_config::ngap_config generate_ngap_conf(const cu_cp_unit_config& cu_cfg)
 {
   const std::vector<ocucp::supported_tracking_area> amf_supported_tas =
       get_supported_tas(cu_cfg.amf_config.amf.supported_tas);
 
-  std::vector<ocucp::cu_cp_configuration::ngap_config> ngaps = {};
-  ngaps.push_back(ocucp::cu_cp_configuration::ngap_config{amf_supported_tas});
+  std::vector<ocucp::cu_cp_config::ngap_supported_tas_config> ngaps = {};
+  ngaps.push_back(ocucp::cu_cp_config::ngap_supported_tas_config{amf_supported_tas});
 
   for (const auto& cfg : cu_cfg.extra_amfs) {
     const std::vector<ocucp::supported_tracking_area> extra_amf_supported_tas = get_supported_tas(cfg.supported_tas);
-    ngaps.push_back(ocucp::cu_cp_configuration::ngap_config{extra_amf_supported_tas});
+    ngaps.push_back(ocucp::cu_cp_config::ngap_supported_tas_config{extra_amf_supported_tas});
   }
 
-  return ocucp::cu_cp_configuration::ngap_params{
+  return ocucp::cu_cp_config::ngap_config{
       .ngaps                       = ngaps,
       .amf_reconnection_retry_time = std::chrono::milliseconds{cu_cfg.amf_config.amf_reconnection_retry_time},
       .procedure_timeout           = std::chrono::milliseconds{cu_cfg.amf_config.procedure_timeout},
-      .no_core                     = cu_cfg.amf_config.no_core,
-      .ng_setup_notifier           = nullptr};
+      .no_core                     = cu_cfg.amf_config.no_core};
 }
 
 /// Generates the XNAP configuration and returns it.
-static ocucp::cu_cp_configuration::xnap_params generate_xnap_conf(const cu_cp_unit_xnap_config& xnap_cfg)
+static ocucp::cu_cp_config::xnap_config generate_xnap_conf(const cu_cp_unit_xnap_config& xnap_cfg)
 {
-  std::vector<ocucp::cu_cp_configuration::xnap_config> xnaps{};
-  std::map<xnc_peer_index_t, xnc_gateway_index_t>      peer_to_gateway;
+  std::vector<ocucp::cu_cp_config::xnap_transport_layer_config> xnaps{};
+  std::map<xnc_peer_index_t, xnc_gateway_index_t>               peer_to_gateway;
 
   unsigned peer_idx = 0;
   for (unsigned gw_idx = 0, gw_e = xnap_cfg.gateways.size(); gw_idx != gw_e; ++gw_idx) {
     for (const auto& conn : xnap_cfg.gateways[gw_idx].connections) {
-      ocucp::cu_cp_configuration::xnap_config xn_config{};
+      ocucp::cu_cp_config::xnap_transport_layer_config xn_config{};
       for (const auto& addr_str : conn.peer_addrs) {
         transport_layer_address addr = transport_layer_address::create_from_string(addr_str);
         addr.set_port(XNAP_PORT);
@@ -429,38 +428,35 @@ static ocucp::cu_cp_configuration::xnap_params generate_xnap_conf(const cu_cp_un
     }
   }
 
-  return ocucp::cu_cp_configuration::xnap_params{.procedure_timeout =
-                                                     std::chrono::milliseconds{xnap_cfg.procedure_timeout},
-                                                 .reconnect_timer = std::chrono::milliseconds{xnap_cfg.reconnect_timer},
-                                                 .no_connection_init = xnap_cfg.no_connection_init,
-                                                 .xnaps              = xnaps,
-                                                 .xnc_gws            = {},
-                                                 .peer_to_gateway    = peer_to_gateway};
+  return ocucp::cu_cp_config::xnap_config{.procedure_timeout  = std::chrono::milliseconds{xnap_cfg.procedure_timeout},
+                                          .reconnect_timer    = std::chrono::milliseconds{xnap_cfg.reconnect_timer},
+                                          .no_connection_init = xnap_cfg.no_connection_init,
+                                          .xnaps              = xnaps,
+                                          .peer_to_gateway    = peer_to_gateway};
 }
 
 /// Generates the RRC configuration and returns it.
-static ocucp::cu_cp_configuration::rrc_params generate_rrc_conf(const cu_cp_unit_rrc_config& rrc_cfg)
+static ocucp::cu_cp_config::rrc_config generate_rrc_conf(const cu_cp_unit_rrc_config& rrc_cfg)
 {
-  return ocucp::cu_cp_configuration::rrc_params{
-      .force_reestablishment_fallback = rrc_cfg.force_reestablishment_fallback,
-      .force_resume_fallback          = rrc_cfg.force_resume_fallback,
-      .rrc_procedure_guard_time_ms    = std::chrono::milliseconds{rrc_cfg.rrc_procedure_guard_time_ms},
-      .rrc_version                    = ocucp::RRC_VERSION};
+  return ocucp::cu_cp_config::rrc_config{.force_reestablishment_fallback = rrc_cfg.force_reestablishment_fallback,
+                                         .force_resume_fallback          = rrc_cfg.force_resume_fallback,
+                                         .rrc_procedure_guard_time_ms =
+                                             std::chrono::milliseconds{rrc_cfg.rrc_procedure_guard_time_ms},
+                                         .rrc_version = ocucp::RRC_VERSION};
 }
 
 /// Generates the bearers configuration and returns it.
-static ocucp::cu_cp_configuration::bearer_params generate_bearers_conf(span<const cu_cp_unit_qos_config> qos_cfg)
+static ocucp::cu_cp_config::bearer_config generate_bearers_conf(span<const cu_cp_unit_qos_config> qos_cfg)
 {
-  return ocucp::cu_cp_configuration::bearer_params{
-      .srb2_cfg   = ocucp::srb_pdcp_config{.t_reordering = pdcp_t_reordering::infinity},
-      .drb_config = generate_cu_cp_qos_config(qos_cfg)};
+  return ocucp::cu_cp_config::bearer_config{.srb2_cfg =
+                                                ocucp::srb_pdcp_config{.t_reordering = pdcp_t_reordering::infinity},
+                                            .drb_config = generate_cu_cp_qos_config(qos_cfg)};
 }
 
 /// Generates the security configuration and returns it.
-static ocucp::cu_cp_configuration::security_params
-generate_security_conf(const cu_cp_unit_security_config& security_config)
+static ocucp::cu_cp_config::security_config generate_security_conf(const cu_cp_unit_security_config& security_config)
 {
-  return ocucp::cu_cp_configuration::security_params{
+  return ocucp::cu_cp_config::security_config{
       .int_algo_pref_list = security_config.nia_preference_list,
       .enc_algo_pref_list = security_config.nea_preference_list,
       .default_security_indication =
@@ -481,14 +477,14 @@ static ocucp::ue_configuration generate_ue_conf(const cu_cp_unit_config& cu_cfg)
 }
 
 /// Generates the metrics configuration and returns it.
-static ocucp::cu_cp_configuration::metrics_params generate_metrics_conf(const cu_cp_unit_metrics_config& metrics_cfg)
+static ocucp::cu_cp_config::metrics_config generate_metrics_conf(const cu_cp_unit_metrics_config& metrics_cfg)
 {
-  return ocucp::cu_cp_configuration::metrics_params{
+  return ocucp::cu_cp_config::metrics_config{
       .statistics_report_period = std::chrono::seconds{metrics_cfg.cu_cp_report_period},
-      .metrics_report_period    = std::chrono::milliseconds(metrics_cfg.cu_cp_report_period),
-      .layers_cfg               = ocucp::cu_cp_configuration::metrics_layers_config{
-                        .enable_ngap_metrics = metrics_cfg.layers_cfg.enable_ngap_metrics,
-                        .enable_rrc_metrics  = metrics_cfg.layers_cfg.enable_rrc_metrics}};
+      .metrics_report_period    = std::chrono::milliseconds{metrics_cfg.cu_cp_report_period},
+      .layers_cfg =
+          ocucp::cu_cp_config::metrics_layers_config{.enable_ngap_metrics = metrics_cfg.layers_cfg.enable_ngap_metrics,
+                                                     .enable_rrc_metrics  = metrics_cfg.layers_cfg.enable_rrc_metrics}};
 }
 
 /// Generates the F1AP configuration and returns it.
@@ -581,12 +577,12 @@ get_rrc_report_config_nr(const cu_cp_unit_config& cu_cfg)
 }
 
 /// Generates the mobility configuration and returns it.
-static ocucp::mobility_configuration generate_mobility_conf(const cu_cp_unit_config& cu_cfg)
+static ocucp::cu_cp_config::mobility_config generate_mobility_conf(const cu_cp_unit_config& cu_cfg)
 {
-  return ocucp::mobility_configuration{
-      .meas_mgr_config     = ocucp::cell_meas_manager_config{.cells             = ge_cell_meas_config(cu_cfg),
-                                                             .report_config_ids = get_rrc_report_config_nr(cu_cfg)},
-      .mobility_mgr_config = ocucp::mobility_manager_config{
+  return ocucp::cu_cp_config::mobility_config{
+      .meas_mgr_cfg     = ocucp::cell_meas_manager_config{.cells             = ge_cell_meas_config(cu_cfg),
+                                                          .report_config_ids = get_rrc_report_config_nr(cu_cfg)},
+      .mobility_mgr_cfg = ocucp::mobility_manager_config{
           .trigger_handover_from_measurements = cu_cfg.mobility_config.trigger_handover_from_measurements,
           .enable_ngap_metrics                = cu_cfg.metrics.layers_cfg.enable_ngap_metrics,
           .enable_rrc_metrics                 = cu_cfg.metrics.layers_cfg.enable_rrc_metrics,
@@ -594,29 +590,20 @@ static ocucp::mobility_configuration generate_mobility_conf(const cu_cp_unit_con
           .cho_timeout                        = std::chrono::milliseconds{cu_cfg.mobility_config.cho_timeout_ms}}};
 }
 
-/// Generates the services configuration and returns it.
-static ocucp::cu_cp_configuration::service_params generate_services_conf()
+ocucp::cu_cp_config ocudu::generate_cu_cp_config(const cu_cp_unit_config& cu_cfg)
 {
-  return ocucp::cu_cp_configuration::service_params{
-      .cu_cp_executor = nullptr, .cu_cp_e2_exec = nullptr, .timers = nullptr};
-}
-
-ocucp::cu_cp_configuration ocudu::generate_cu_cp_config(const cu_cp_unit_config& cu_cfg)
-{
-  auto out_cfg = ocucp::cu_cp_configuration{.node             = generate_node_conf(cu_cfg),
-                                            .admission        = generate_admission_conf(cu_cfg),
-                                            .ngap             = generate_ngap_conf(cu_cfg),
-                                            .xnap             = generate_xnap_conf(cu_cfg.xnap_config),
-                                            .rrc              = generate_rrc_conf(cu_cfg.rrc_config),
-                                            .f1ap             = generate_f1ap_conf(cu_cfg),
-                                            .e1ap             = generate_e1ap_conf(cu_cfg),
-                                            .security         = generate_security_conf(cu_cfg.security_config),
-                                            .bearers          = generate_bearers_conf(cu_cfg.qos_cfg),
-                                            .ue               = generate_ue_conf(cu_cfg),
-                                            .mobility         = generate_mobility_conf(cu_cfg),
-                                            .metrics          = generate_metrics_conf(cu_cfg.metrics),
-                                            .services         = generate_services_conf(),
-                                            .metrics_notifier = nullptr};
+  auto out_cfg = ocucp::cu_cp_config{.node      = generate_node_conf(cu_cfg),
+                                     .admission = generate_admission_conf(cu_cfg),
+                                     .ngap      = generate_ngap_conf(cu_cfg),
+                                     .xnap      = generate_xnap_conf(cu_cfg.xnap_config),
+                                     .rrc       = generate_rrc_conf(cu_cfg.rrc_config),
+                                     .f1ap      = generate_f1ap_conf(cu_cfg),
+                                     .e1ap      = generate_e1ap_conf(cu_cfg),
+                                     .security  = generate_security_conf(cu_cfg.security_config),
+                                     .bearers   = generate_bearers_conf(cu_cfg.qos_cfg),
+                                     .ue        = generate_ue_conf(cu_cfg),
+                                     .mobility  = generate_mobility_conf(cu_cfg),
+                                     .metrics   = generate_metrics_conf(cu_cfg.metrics)};
 
   if (!config_helpers::is_valid_configuration(out_cfg)) {
     report_error("Invalid CU-CP configuration.\n");

@@ -14,8 +14,6 @@
 
 namespace ocudu::ocucp {
 
-struct cu_cp_configuration;
-
 /// CU-UP repository configuration.
 struct cu_up_repository_config {
   e1ap_configuration e1ap;
@@ -32,6 +30,7 @@ struct cu_up_repository_dependencies {
   ocudulog::basic_logger& logger;
 };
 
+/// CU-UP processor repository.
 class cu_up_processor_repository
 {
 public:
@@ -48,6 +47,7 @@ public:
   /// Gets the CU-UP reference for the given index.
   size_t get_nof_cu_ups() const { return cu_up_db.size(); }
 
+  /// Gets the CU-UP reference for the given index.
   cu_up_processor_e1ap_interface& get_cu_up(cu_cp_cu_up_index_t cu_up_index);
 
   /// \brief Find a CU-UP object.

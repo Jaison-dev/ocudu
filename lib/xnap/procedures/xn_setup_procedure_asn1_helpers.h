@@ -9,12 +9,12 @@
 #include "ocudu/asn1/xnap/common.h"
 #include "ocudu/asn1/xnap/xnap_pdu_contents.h"
 #include "ocudu/ran/cause/xnap_cause.h"
-#include "ocudu/xnap/xnap_configuration.h"
+#include "ocudu/xnap/xnap_config.h"
 #include "ocudu/xnap/xnap_message.h"
 
 namespace ocudu::ocucp {
 
-inline xnap_message generate_asn1_xn_setup_request(const xnap_configuration& xnap_cfg)
+inline xnap_message generate_asn1_xn_setup_request(const xnap_config& xnap_cfg)
 {
   xnap_message xn_setup_req;
   xn_setup_req.pdu.set_init_msg();
@@ -73,7 +73,7 @@ inline xnap_message generate_asn1_xn_setup_request(const xnap_configuration& xna
   return xn_setup_req;
 }
 
-inline xnap_message generate_asn1_xn_setup_response(const xnap_configuration& xnap_cfg)
+inline xnap_message generate_asn1_xn_setup_response(const xnap_config& xnap_cfg)
 {
   xnap_message xn_setup_resp;
 

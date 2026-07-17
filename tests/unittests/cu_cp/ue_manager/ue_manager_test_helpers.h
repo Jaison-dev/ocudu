@@ -6,7 +6,7 @@
 
 #include "lib/cu_cp/ue_manager/ue_manager_impl.h"
 #include "tests/unittests/ngap/test_helpers.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/support/executors/manual_task_worker.h"
 #include <gtest/gtest.h>
 
@@ -27,7 +27,8 @@ protected:
 
   timer_manager           timers;
   manual_task_worker      cu_worker{128};
-  cu_cp_configuration     cu_cp_cfg;
+  cu_cp_config            cu_cp_cfg;
+  cu_cp_dependencies      cu_cp_deps;
   ue_manager_config       ue_cfg;
   ue_manager_dependencies ue_dependencies;
 

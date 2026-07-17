@@ -8,7 +8,7 @@
 #include "ocudu/support/async/async_task_scheduler.h"
 #include "ocudu/xnap/cu_cp_xnc_handler.h"
 #include "ocudu/xnap/gateways/xnc_connection_gateway.h"
-#include "ocudu/xnap/xnap_configuration.h"
+#include "ocudu/xnap/xnap_config.h"
 #include <condition_variable>
 #include <mutex>
 
@@ -30,7 +30,7 @@ public:
   explicit xnc_connection_manager(const xnc_connection_manager_dependencies& dependencies);
 
   /// Starts the connection manager.
-  void start(const xnap_configuration& xnap_cfg);
+  void start(const xnap_config& xnap_cfg);
 
   /// Register the XnAP gateway used for outbound connect/reconnect to the given peer.
   void register_peer_gateway(xnc_peer_index_t xnc_idx, xnc_gateway_index_t gw_index);
@@ -63,7 +63,7 @@ private:
   ocudulog::basic_logger&              logger;
 
   /// XNAP configuration used to recreate XNAP instances after connection loss.
-  xnap_configuration xnap_cfg;
+  xnap_config xnap_cfg;
 
   /// XNAP peer to Xn-C gateway mapping, used for outbound connect/reconnect to that peer.
   std::map<xnc_peer_index_t, xnc_connection_gateway*> xnc_gateways;

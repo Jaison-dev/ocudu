@@ -13,7 +13,7 @@ using namespace ocudu::ocucp;
 using namespace asn1::xnap;
 
 xn_setup_procedure::xn_setup_procedure(
-    const xnap_configuration&                                                                    xnap_cfg_,
+    const xnap_config&                                                                           xnap_cfg_,
     std::optional<xnap_context>&                                                                 peer_ctxt_,
     xnap_tx_pdu_notifier_with_logging&                                                           tx_notifier_,
     protocol_transaction_event_source<asn1::xnap::xn_setup_resp_s, asn1::xnap::xn_setup_fail_s>& xn_setup_outcome_,

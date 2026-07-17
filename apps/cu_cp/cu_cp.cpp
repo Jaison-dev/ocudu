@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
+#include "ocudu/cu_cp/cu_cp.h"
 #include "apps/cu_cp/cu_cp_appconfig_cli11_schema.h"
 #include "apps/helpers/e2/e2_config_translators.h"
 #include "apps/helpers/metrics/metrics_helpers.h"
@@ -37,7 +38,6 @@
 #include "ocudu/support/signal_observer.h"
 #include "ocudu/support/sysinfo.h"
 #include "ocudu/support/timers.h"
-#include "ocudu/support/tracing/event_tracing.h"
 #include "ocudu/support/versioning/build_info.h"
 #include "ocudu/support/versioning/version.h"
 #include "ocudu/xnap/gateways/xnc_network_gateway_factory.h"
@@ -220,8 +220,8 @@ int main(int argc, char** argv)
     config_logger.info("CU-CP input configuration (only non-default values): \n{}", app.config_to_str(false, false));
   }
 
-  app_services::application_tracer app_tracer;
   if (not cu_cp_cfg.trace_cfg.filename.empty()) {
+    app_services::application_tracer app_tracer;
     app_tracer.enable_tracer(cu_cp_cfg.trace_cfg.filename,
                              cu_cp_cfg.trace_cfg.max_tracing_events_per_file,
                              cu_cp_cfg.trace_cfg.nof_tracing_events_after_severe,

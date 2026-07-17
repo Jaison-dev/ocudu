@@ -10,7 +10,7 @@
 #include "ocudu/asn1/xnap/xnap_pdu_contents.h"
 #include "ocudu/ran/gnb_id.h"
 #include "ocudu/xnap/xnap.h"
-#include "ocudu/xnap/xnap_configuration.h"
+#include "ocudu/xnap/xnap_config.h"
 #include "ocudu/xnap/xnap_message.h"
 
 namespace ocudu::ocucp {
@@ -18,11 +18,11 @@ namespace ocudu::ocucp {
 class xnap_impl final : public xnap_interface
 {
 public:
-  xnap_impl(xnc_peer_index_t          xnc_index_,
-            const xnap_configuration& xnap_cfg_,
-            xnap_cu_cp_notifier&      cu_cp_notifier_,
-            timer_manager&            timers_,
-            task_executor&            ctrl_exec_);
+  xnap_impl(xnc_peer_index_t     xnc_index_,
+            const xnap_config&   xnap_cfg_,
+            xnap_cu_cp_notifier& cu_cp_notifier_,
+            timer_manager&       timers_,
+            task_executor&       ctrl_exec_);
   ~xnap_impl() override = default;
 
   // XNAP message handling.
@@ -99,7 +99,7 @@ private:
   xnap_ue_context_list ue_ctxt_list;
 
   const xnc_peer_index_t      xnc_index;
-  xnap_configuration          xnap_cfg;
+  xnap_config                 xnap_cfg;
   std::optional<xnap_context> peer_ctxt;
   xnap_cu_cp_notifier&        cu_cp_notifier;
   timer_manager&              timers;

@@ -9,32 +9,33 @@
 #include "../ue_manager/ue_manager_impl.h"
 #include "du_configuration_manager.h"
 #include "du_metrics_handler.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/support/async/async_task.h"
 #include "ocudu/support/async/async_task_scheduler.h"
 
 namespace ocudu::ocucp {
 
-struct cu_cp_configuration;
+struct cu_cp_config;
 
 /// DU processor repository configuration.
 struct du_repository_config {
-  gnb_id_t                                      gnb_id;
-  std::string                                   ran_node_name;
-  std::vector<cu_cp_configuration::ngap_config> ngaps;
-  unsigned                                      max_nof_dus;
-  srb_pdcp_config                               srb2_cfg;
-  std::map<five_qi_t, cu_cp_qos_config>         drb_config;
-  security::preferred_integrity_algorithms      int_algo_pref_list;
-  security::preferred_ciphering_algorithms      enc_algo_pref_list;
-  bool                                          force_reestablishment_fallback;
-  bool                                          force_resume_fallback;
-  std::chrono::milliseconds                     rrc_procedure_guard_time_ms;
-  std::optional<std::chrono::seconds>           rrc_reject_wait_time;
-  unsigned                                      rrc_version;
-  bool                                          enable_rrc_metrics;
-  uint8_t                                       nof_i_rnti_ue_bits;
-  f1ap_configuration                            f1ap;
+  gnb_id_t                                             gnb_id;
+  std::string                                          ran_node_name;
+  std::vector<cu_cp_config::ngap_supported_tas_config> ngaps;
+  unsigned                                             max_nof_dus;
+  srb_pdcp_config                                      srb2_cfg;
+  std::map<five_qi_t, cu_cp_qos_config>                drb_config;
+  security::preferred_integrity_algorithms             int_algo_pref_list;
+  security::preferred_ciphering_algorithms             enc_algo_pref_list;
+  bool                                                 force_reestablishment_fallback;
+  bool                                                 force_resume_fallback;
+  std::chrono::milliseconds                            rrc_procedure_guard_time_ms;
+  std::optional<std::chrono::seconds>                  rrc_reject_wait_time;
+  unsigned                                             rrc_version;
+  bool                                                 enable_rrc_metrics;
+  uint8_t                                              nof_i_rnti_ue_bits;
+  f1ap_configuration                                   f1ap;
 };
 
 /// DU processor repository dependencies.

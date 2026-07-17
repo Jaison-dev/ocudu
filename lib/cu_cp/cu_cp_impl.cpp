@@ -54,24 +54,25 @@
 using namespace ocudu;
 using namespace ocucp;
 
-static void assert_cu_cp_configuration_valid(const cu_cp_configuration& cfg)
+static void assert_cu_cp_configuration_valid(const cu_cp_config& configuration)
 {
-  ocudu_assert(cfg.services.cu_cp_executor != nullptr, "Invalid CU-CP executor");
-  ocudu_assert(!cfg.ngap.ngaps.empty(), "No NGAPs configured");
-  for (const auto* n2_gw : cfg.ngap.n2_gws) {
-    ocudu_assert(n2_gw != nullptr, "Invalid N2 GW client handler");
-  }
-  if (!cfg.xnap.xnaps.empty()) {
-    ocudu_assert(!cfg.xnap.xnc_gws.empty(), "No XN-C gateways configured for XNAP peers");
-  }
-  ocudu_assert(cfg.services.timers != nullptr, "Invalid timers");
+  ocudu_assert(!configuration.ngap.ngaps.empty(), "No NGAPs configured");
+  report_error_if_not(configuration.admission.max_nof_dus <= CU_CP_MAX_NOF_DUS, "Invalid max number of DUs");
+  report_error_if_not(configuration.admission.max_nof_cu_ups <= CU_CP_MAX_NOF_CU_UPS, "Invalid max number of CU-UPs");
+}
 
-  report_error_if_not(cfg.admission.max_nof_dus <= CU_CP_MAX_NOF_DUS, "Invalid max number of DUs");
-  report_error_if_not(cfg.admission.max_nof_cu_ups <= CU_CP_MAX_NOF_CU_UPS, "Invalid max number of CU-UPs");
+static void assert_cu_cp_dependencies_valid(const cu_cp_config& configuration, const cu_cp_dependencies& dependencies)
+{
+  ocudu_assert(dependencies.services.cu_cp_executor != nullptr, "Invalid CU-CP executor");
+  ocudu_assert(dependencies.services.timers != nullptr, "Invalid timers");
+
+  if (!configuration.xnap.xnaps.empty()) {
+    ocudu_assert(!dependencies.xnap.xnc_gws.empty(), "No XN-C gateways configured for XNAP peers");
+  }
 }
 
 static std::vector<supported_tracking_area>
-extract_supported_tas(const std::vector<cu_cp_configuration::ngap_config>& ngap_cfgs)
+extract_supported_tas(const std::vector<cu_cp_config::ngap_supported_tas_config>& ngap_cfgs)
 {
   std::vector<supported_tracking_area> supported_tas;
   for (const auto& ngap_cfg : ngap_cfgs) {
@@ -82,10 +83,10 @@ extract_supported_tas(const std::vector<cu_cp_configuration::ngap_config>& ngap_
   return supported_tas;
 }
 
-cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
-  cfg(config_),
-  cu_cp_executor(*cfg.services.cu_cp_executor),
-  timers(*cfg.services.timers),
+cu_cp_impl::cu_cp_impl(const cu_cp_config& cfg_, const cu_cp_dependencies& dependencies) :
+  cfg(cfg_),
+  cu_cp_executor(*dependencies.services.cu_cp_executor),
+  timers(*dependencies.services.timers),
   ue_mng(ue_manager_config{.gnb_id              = cfg.node.gnb_id,
                            .max_nof_ues         = cfg.admission.max_nof_ues,
                            .drb_config          = cfg.bearers.drb_config,
@@ -94,10 +95,10 @@ cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
                            .enc_algo_pref_list  = cfg.security.enc_algo_pref_list,
                            .enable_rrc_metrics  = cfg.metrics.layers_cfg.enable_rrc_metrics,
                            .ue                  = cfg.ue},
-         ue_manager_dependencies{.timers         = *cfg.services.timers,
-                                 .cu_cp_executor = *cfg.services.cu_cp_executor,
+         ue_manager_dependencies{.timers         = timers,
+                                 .cu_cp_executor = cu_cp_executor,
                                  .logger         = ocudulog::fetch_basic_logger("CU-UEMNG")}),
-  cell_meas_mng(cfg.mobility.meas_mgr_config,
+  cell_meas_mng(cfg.mobility.meas_mgr_cfg,
                 cell_meas_manager_dependencies{.mobility_mng_notifier = cell_meas_mobility_notifier,
                                                .ue_mng                = ue_mng,
                                                .logger                = logger}),
@@ -117,8 +118,8 @@ cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
                              .enable_rrc_metrics             = cfg.metrics.layers_cfg.enable_rrc_metrics,
                              .nof_i_rnti_ue_bits             = cfg.ue.nof_i_rnti_ue_bits,
                              .f1ap                           = cfg.f1ap},
-        du_repository_dependencies{.cu_cp_executor      = *cfg.services.cu_cp_executor,
-                                   .timers              = *cfg.services.timers,
+        du_repository_dependencies{.cu_cp_executor      = *dependencies.services.cu_cp_executor,
+                                   .timers              = *dependencies.services.timers,
                                    .cu_cp_du_handler    = *this,
                                    .meas_config_handler = get_cu_cp_measurement_config_handler(),
                                    .ue_removal_handler  = get_cu_cp_ue_removal_handler(),
@@ -130,8 +131,8 @@ cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
   cu_up_db(cu_up_repository_config{.e1ap           = cfg.e1ap,
                                    .max_nof_cu_ups = cfg.admission.max_nof_cu_ups,
                                    .max_nof_ues    = cfg.admission.max_nof_ues},
-           cu_up_repository_dependencies{.cu_cp_executor    = *cfg.services.cu_cp_executor,
-                                         .timers            = *cfg.services.timers,
+           cu_up_repository_dependencies{.cu_cp_executor    = *dependencies.services.cu_cp_executor,
+                                         .timers            = *dependencies.services.timers,
                                          .e1ap_ev_notifier  = e1ap_ev_notifier,
                                          .common_task_sched = common_task_sched,
                                          .logger            = logger}),
@@ -144,12 +145,16 @@ cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
                                  .enable_ngap_metrics         = cfg.metrics.layers_cfg.enable_ngap_metrics},
           ngap_repository_dependencies{.cu_cp_executor = cu_cp_executor,
                                        .timers         = timers,
-                                       .n2_gws         = cfg.ngap.n2_gws,
+                                       .n2_gws         = dependencies.ngap.n2_gws,
                                        .logger         = logger,
                                        .cu_cp_notifier = get_cu_cp_ngap_handler(),
                                        .paging_handler = paging_handler}),
-  xnap_db(xnap_repository_config{cfg, get_cu_cp_xnap_handler(), ocudulog::fetch_basic_logger("CU-CP")}),
-  mobility_mng(cfg.mobility.mobility_mgr_config,
+  xnap_db(xnap_repository_config{.nof_snaps = static_cast<unsigned>(cfg.xnap.xnaps.size())},
+          xnap_repository_dependencies{.cu_cp_notifier = get_cu_cp_xnap_handler(),
+                                       .timers         = timers,
+                                       .cu_cp_executor = cu_cp_executor,
+                                       .logger         = logger}),
+  mobility_mng(cfg.mobility.mobility_mgr_cfg,
                mobility_manager_dependencies{.cu_cp_notifier = mobility_manager_ev_notifier,
                                              .ngap_db        = ngap_db,
                                              .du_db          = du_db,
@@ -165,11 +170,11 @@ cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
                                     .cu_ups            = cu_up_db,
                                     .dus               = du_db,
                                     .xncs              = xnap_db,
-                                    .xnc_gws           = cfg.xnap.xnc_gws,
-                                    .ctrl_exec         = *cfg.services.cu_cp_executor,
+                                    .xnc_gws           = dependencies.xnap.xnc_gws,
+                                    .ctrl_exec         = cu_cp_executor,
                                     .timers            = timers,
                                     .logger            = logger,
-                                    .ng_setup_notifier = cfg.ngap.ng_setup_notifier}),
+                                    .ng_setup_notifier = dependencies.ngap.ng_setup_notifier}),
   metrics_hdlr(metrics_handler_impl_dependencies{.cu_cp_exec       = cu_cp_executor,
                                                  .timers           = timers,
                                                  .ue_handler       = ue_mng,
@@ -177,22 +182,30 @@ cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
                                                  .ngap_handler     = ngap_db,
                                                  .mobility_handler = mobility_mng,
                                                  .logger           = logger}),
-  cu_cp_cfgtr(mobility_manager_ev_notifier, du_db, ngap_db, ue_mng)
+  metrics_notifier(dependencies.metrics_notifier),
+  cu_cp_cfgtr(cu_configurator_impl_dependencies{.mobility_notif = mobility_manager_ev_notifier,
+                                                .du_db          = du_db,
+                                                .ngap_db        = ngap_db,
+                                                .ue_mng         = ue_mng})
 {
   assert_cu_cp_configuration_valid(cfg);
+  assert_cu_cp_dependencies_valid(cfg, dependencies);
+
+  for (const auto& n2_gw : dependencies.ngap.n2_gws) {
+    ocudu_assert(n2_gw != nullptr, "Invalid N2 GW client handler");
+  }
 
   nrppa_entity = create_nrppa(extract_supported_tas(cfg.ngap.ngaps),
                               nrppa_cu_cp_ev_notifier,
                               common_task_sched,
-                              *cfg.services.timers,
-                              *cfg.services.cu_cp_executor);
+                              *dependencies.services.timers,
+                              *dependencies.services.cu_cp_executor);
 
   // Connect event notifiers to layers.
   nrppa_cu_cp_ev_notifier.connect_cu_cp(get_cu_cp_nrppa_handler());
   mobility_manager_ev_notifier.connect_cu_cp(get_cu_cp_mobility_manager_handler());
   e1ap_ev_notifier.connect_cu_cp(get_cu_cp_e1ap_handler());
   cell_meas_mobility_notifier.connect_mobility_manager(mobility_mng);
-
   conn_notifier.connect_node_connection_handler(controller);
 }
 
@@ -206,14 +219,14 @@ bool cu_cp_impl::start()
   std::promise<bool> p;
   std::future<bool>  fut = p.get_future();
 
-  if (not cfg.services.cu_cp_executor->execute([this, &p]() {
+  if (!cu_cp_executor.execute([this, &p]() {
         // Start statistics report timer.
-        statistics_report_timer = cfg.services.timers->create_unique_timer(*cfg.services.cu_cp_executor);
+        statistics_report_timer = timers.create_unique_timer(cu_cp_executor);
         statistics_report_timer.set(cfg.metrics.statistics_report_period,
                                     [this](timer_id_t /*tid*/) { on_statistics_report_timer_expired(); });
         statistics_report_timer.run();
-        if (cfg.metrics_notifier != nullptr and cfg.metrics.metrics_report_period.count() != 0) {
-          periodic_metric_report_request metric_cfg{cfg.metrics.metrics_report_period, cfg.metrics_notifier};
+        if (metrics_notifier != nullptr and cfg.metrics.metrics_report_period.count() != 0) {
+          periodic_metric_report_request metric_cfg{cfg.metrics.metrics_report_period, metrics_notifier};
           metrics_session = metrics_hdlr.create_periodic_report_session(metric_cfg);
         }
 
@@ -228,13 +241,13 @@ bool cu_cp_impl::start()
   }
 
   // Setup succeeded, add XNAPs and try to connect to peers.
-  if (not cfg.services.cu_cp_executor->execute([this]() {
-        xnap_configuration xnc_cfg{.procedure_timeout  = cfg.xnap.procedure_timeout,
-                                   .reconnect_timer    = cfg.xnap.reconnect_timer,
-                                   .gnb_id             = cfg.node.gnb_id,
-                                   .tai_support_list   = ngap_db.get_supported_tracking_areas(),
-                                   .guami_list         = ngap_db.get_served_guamis(),
-                                   .no_connection_init = cfg.xnap.no_connection_init};
+  if (!cu_cp_executor.execute([this]() {
+        xnap_config xnc_cfg{.procedure_timeout  = cfg.xnap.procedure_timeout,
+                            .reconnect_timer    = cfg.xnap.reconnect_timer,
+                            .gnb_id             = cfg.node.gnb_id,
+                            .tai_support_list   = ngap_db.get_supported_tracking_areas(),
+                            .guami_list         = ngap_db.get_served_guamis(),
+                            .no_connection_init = cfg.xnap.no_connection_init};
 
         uint32_t xnc_idx = 0;
         for (const auto& xnap : cfg.xnap.xnaps) {
@@ -245,8 +258,7 @@ bool cu_cp_impl::start()
                                xnap.peer_addrs.empty() ? transport_layer_address{} : xnap.peer_addrs.front());
           }
           auto gw_it = cfg.xnap.peer_to_gateway.find(peer_idx);
-          if (gw_it != cfg.xnap.peer_to_gateway.end() &&
-              xnc_gateway_index_to_uint(gw_it->second) < cfg.xnap.xnc_gws.size()) {
+          if (gw_it != cfg.xnap.peer_to_gateway.end()) {
             controller.xnc_connection_handler().register_peer_gateway(peer_idx, gw_it->second);
           }
           ++xnc_idx;
@@ -269,7 +281,7 @@ void cu_cp_impl::stop()
 
   // Shut down components from within CU-CP executor.
   sync_event ev;
-  while (not cfg.services.cu_cp_executor->execute([this, token = ev.get_token()]() {
+  while (!cu_cp_executor.execute([this, token = ev.get_token()]() {
     // Stop statistics gathering.
     statistics_report_timer.stop();
     if (metrics_session != nullptr) {

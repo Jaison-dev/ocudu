@@ -6,7 +6,7 @@
 
 #include "../du_processor/du_processor.h"
 #include "../du_processor/du_processor_repository.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu_configuration_update.h"
 #include <unordered_set>
 
@@ -16,7 +16,7 @@ namespace ocudu::ocucp {
 class cell_activation_routine
 {
 public:
-  cell_activation_routine(const cu_cp_configuration&        cu_cp_cfg_,
+  cell_activation_routine(const cu_cp_config&               cu_cp_cfg_,
                           const std::vector<plmn_identity>& plmns_,
                           du_processor_repository&          du_db_,
                           ocudulog::basic_logger&           logger_);
@@ -31,7 +31,7 @@ public:
   bool generate_gnb_cu_configuration_update();
 
 private:
-  const cu_cp_configuration&       cu_cp_cfg;
+  const cu_cp_config&              cu_cp_cfg;
   const std::vector<plmn_identity> plmns;
   du_processor_repository&         du_db;
   ocudulog::basic_logger&          logger;

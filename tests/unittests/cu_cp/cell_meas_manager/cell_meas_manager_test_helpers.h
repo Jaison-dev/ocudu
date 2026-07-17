@@ -6,7 +6,7 @@
 
 #include "../test_helpers.h"
 #include "lib/cu_cp/cell_meas_manager/cell_meas_manager_impl.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/support/executors/manual_task_worker.h"
 #include <gtest/gtest.h>
 #include <optional>
@@ -64,7 +64,8 @@ protected:
   dummy_rrc_ue                       rrc_ue_stub;
   manual_task_worker                 ctrl_worker{128};
   timer_manager                      timers;
-  cu_cp_configuration                cu_cp_cfg;
+  cu_cp_config                       cu_cp_cfg;
+  cu_cp_dependencies                 cu_cp_deps;
   ue_manager_config                  ue_cfg;
   ue_manager_dependencies            ue_dependencies;
 

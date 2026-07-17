@@ -20,12 +20,16 @@ private:
 };
 
 cu_up_processor_test::cu_up_processor_test() :
-  cu_cp_cfg([this]() {
-    cu_cp_configuration cucfg      = config_helpers::make_default_cu_cp_config();
-    cucfg.services.timers          = &timers;
-    cucfg.services.cu_cp_executor  = &ctrl_worker;
+  cu_cp_cfg([]() {
+    cu_cp_config cucfg             = config_helpers::make_default_cu_cp_config();
     cucfg.admission.max_nof_cu_ups = 4;
     return cucfg;
+  }()),
+  cu_cp_deps([this]() {
+    cu_cp_dependencies dependencies;
+    dependencies.services.timers         = &timers;
+    dependencies.services.cu_cp_executor = &ctrl_worker;
+    return dependencies;
   }()),
   ue_cfg([this]() {
     return ue_manager_config{.gnb_id              = cu_cp_cfg.node.gnb_id,
@@ -47,16 +51,21 @@ cu_up_processor_test::cu_up_processor_test() :
   cu_cp_logger.set_level(ocudulog::basic_levels::debug);
   ocudulog::init();
 
-  // create and start CU-UP processor.
-  cu_up_processor_obj = create_cu_up_processor(cu_up_processor_config{.name        = "ocucp",
-                                                                      .cu_up_index = cu_cp_cu_up_index_t::min,
-                                                                      .e1ap        = cu_cp_cfg.e1ap,
-                                                                      .max_nof_ues = cu_cp_cfg.admission.max_nof_ues},
-                                               cu_up_processor_dependencies{.cu_cp_executor    = ctrl_worker,
-                                                                            .timers            = timers,
-                                                                            .e1ap_notifier     = e1ap_notifier,
-                                                                            .cu_cp_notifier    = cu_cp_notifier,
-                                                                            .common_task_sched = *common_task_sched});
+  // create and start CU-UP processor
+  cu_up_processor_obj = create_cu_up_processor(
+      cu_up_processor_config{
+          .name        = cu_cp_cfg.node.ran_node_name,
+          .cu_up_index = cu_cp_cu_up_index_t::min,
+          .e1ap        = cu_cp_cfg.e1ap,
+          .max_nof_ues = cu_cp_cfg.admission.max_nof_ues,
+      },
+      cu_up_processor_dependencies{
+          .cu_cp_executor    = *cu_cp_deps.services.cu_cp_executor,
+          .timers            = *cu_cp_deps.services.timers,
+          .e1ap_notifier     = e1ap_notifier,
+          .cu_cp_notifier    = cu_cp_notifier,
+          .common_task_sched = *common_task_sched,
+      });
 }
 
 cu_up_processor_test::~cu_up_processor_test()

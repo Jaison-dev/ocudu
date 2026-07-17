@@ -4,7 +4,8 @@
 
 #pragma once
 
-#include "ocudu/cu_cp/cu_cp_intra_cu_ho_types.h"
+#include "../../include/ocudu/cu_cp/cu_cp_cho_types.h"
+#include "../../include/ocudu/cu_cp/cu_cp_intra_cu_ho_types.h"
 #include "ocudu/support/async/async_task.h"
 
 namespace ocudu::ocucp {

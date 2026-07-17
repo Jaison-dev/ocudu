@@ -51,18 +51,22 @@ constexpr ran_ue_id_t uint_to_ran_ue_id(std::underlying_type_t<ran_ue_id_t> id)
   return static_cast<ran_ue_id_t>(id);
 }
 
+/// Slice support item.
 struct slice_support_item_t {
   s_nssai_t s_nssai;
 };
 
+/// NR CGI support item.
 struct nr_cgi_support_item_t {
   nr_cell_global_id_t nr_cgi;
 };
 
+/// NG RAN QoS support item.
 struct ng_ran_qos_support_item_t {
   non_dyn_5qi_descriptor non_dyn_5qi_desc;
 };
 
+/// Supported PLMNS item.
 struct supported_plmns_item_t {
   std::string                            plmn_id;
   std::vector<slice_support_item_t>      slice_support_list;
@@ -70,6 +74,7 @@ struct supported_plmns_item_t {
   std::vector<ng_ran_qos_support_item_t> ng_ran_qos_support_list;
 };
 
+/// SDAP configuration.
 struct sdap_config_t {
   pdu_session_id_t           pdu_session = pdu_session_id_t::invalid;
   sdap_hdr_dl_cfg            sdap_hdr_dl = sdap_hdr_dl_cfg::absent;
@@ -79,15 +84,22 @@ struct sdap_config_t {
   std::vector<qos_flow_id_t> mapped_qos_flows_to_release;
 };
 
+/// Integrity protection result.
 enum class integrity_protection_result_t { performed, not_performed };
+
+/// Confidentiality protection result.
 enum class confidentiality_protection_result_t { performed, not_performed };
 
+/// Security result.
 struct security_result_t {
   integrity_protection_result_t       integrity_protection_result;
   confidentiality_protection_result_t confidentiality_protection_result;
 };
 
+/// Integrity protection indication.
 enum class integrity_protection_indication_t { required, preferred, not_needed };
+
+/// Converts the given string into an integrity protection indication. Returns true on success, false otherwise.
 inline bool from_string(integrity_protection_indication_t& integrity_protection_ind, const std::string& str)
 {
   if (str == "required") {
@@ -105,6 +117,7 @@ inline bool from_string(integrity_protection_indication_t& integrity_protection_
   return false;
 }
 
+/// Converts the given integrity protection indication into a string.
 inline const char* to_string(integrity_protection_indication_t integrity_protection_ind)
 {
   switch (integrity_protection_ind) {
@@ -119,7 +132,10 @@ inline const char* to_string(integrity_protection_indication_t integrity_protect
   }
 }
 
+/// Confidentiality protection indication.
 enum class confidentiality_protection_indication_t { required, preferred, not_needed };
+
+/// Converts the given string into a confidentiality protection indication. Returns true on success, false otherwise.
 inline bool from_string(confidentiality_protection_indication_t& confidentiality_protection_ind, const std::string& str)
 {
   if (str == "required") {
@@ -137,6 +153,7 @@ inline bool from_string(confidentiality_protection_indication_t& confidentiality
   return false;
 }
 
+/// Converts the given confidentiality protection indication into a string.
 inline const char* to_string(confidentiality_protection_indication_t confidentiality_protection_ind)
 {
   switch (confidentiality_protection_ind) {
@@ -151,6 +168,7 @@ inline const char* to_string(confidentiality_protection_indication_t confidentia
   }
 }
 
+/// Security indication.
 struct security_indication_t {
   integrity_protection_indication_t       integrity_protection_ind;
   confidentiality_protection_indication_t confidentiality_protection_ind;
@@ -171,6 +189,7 @@ constexpr bool security_result_required(const security_indication_t& security_in
          security_indication.confidentiality_protection_ind == confidentiality_protection_indication_t::preferred;
 }
 
+/// Activity notification level.
 enum class activity_notification_level_t : uint8_t { ue = 0, pdu_session = 1, drb = 2, invalid = 3 };
 
 /// Common type enum for PDU Session types.

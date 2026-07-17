@@ -11,11 +11,15 @@ using namespace ocudu;
 using namespace ocucp;
 
 xnap_test::xnap_test() :
-  cu_cp_cfg([this]() {
-    cu_cp_configuration cucfg     = config_helpers::make_default_cu_cp_config();
-    cucfg.services.timers         = &timers;
-    cucfg.services.cu_cp_executor = &ctrl_worker;
+  cu_cp_cfg([]() {
+    cu_cp_config cucfg = config_helpers::make_default_cu_cp_config();
     return cucfg;
+  }()),
+  cu_cp_deps([this]() {
+    cu_cp_dependencies dependencies;
+    dependencies.services.timers         = &timers;
+    dependencies.services.cu_cp_executor = &ctrl_worker;
+    return dependencies;
   }()),
   ue_cfg([this]() {
     return ue_manager_config{.gnb_id              = cu_cp_cfg.node.gnb_id,
@@ -50,7 +54,7 @@ void xnap_test::TearDown()
   ocudulog::flush();
 }
 
-bool xnap_test::run_xn_setup(const xnap_configuration& peer_cfg)
+bool xnap_test::run_xn_setup(const xnap_config& peer_cfg)
 {
   // Action 1: Launch XN setup procedure
   logger.info("Launch xn setup request procedure...");

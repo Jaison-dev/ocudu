@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/ngap/gateways/n2_connection_client_factory.h"
 
 namespace ocudu {
@@ -14,7 +14,7 @@ struct cu_cp_unit_amf_config_item;
 struct worker_manager_config;
 
 /// Converts and returns the given gnb application configuration to a CU-CP configuration.
-ocucp::cu_cp_configuration generate_cu_cp_config(const cu_cp_unit_config& cu_cfg);
+ocucp::cu_cp_config generate_cu_cp_config(const cu_cp_unit_config& cu_cfg);
 
 /// Converts CU-CP configuration into N2 connection client.
 ocucp::n2_connection_client_config generate_n2_client_config(bool                              no_core,

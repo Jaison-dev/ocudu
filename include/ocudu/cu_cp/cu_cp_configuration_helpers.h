@@ -4,12 +4,12 @@
 
 #pragma once
 
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 
 namespace ocudu::config_helpers {
 
 /// Generates default QoS configuration used by gNB CU-CP. The default configuration should be valid.
-/// The default values are picked to try to acheive the QoS requirements defined in
+/// The default values are picked to try to achieve the QoS requirements defined in
 /// TS 23.501 -- System architecture for the 5G System, table 5.7.4-1.
 ///
 /// Dependencies between timers should be considered:
@@ -198,7 +198,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
   // Non-Guaranteed Bitrate 5QIs
   //
   {
-    // 5QI = 5 e.g IMS signaling
+    // 5QI = 5 e.g. IMS signaling
     // PDB = 100ms PER = 10^-6
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -222,7 +222,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(5)] = cfg;
   }
   {
-    // 5QI = 6 e.g Video (Buffered Streaming)
+    // 5QI = 6 e.g. Video (Buffered Streaming)
     // PDB = 300ms PER = 10^-6
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -246,7 +246,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(6)] = cfg;
   }
   {
-    // 5QI = 7 e.g Voice,Video (Live Streaming)
+    // 5QI = 7 e.g. Voice,Video (Live Streaming)
     // PDB = 100ms PER = 10^-3
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -270,7 +270,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(7)] = cfg;
   }
   {
-    // 5QI = 8 e.g Video (Buffered Streaming)
+    // 5QI = 8 e.g. Video (Buffered Streaming)
     // PDB = 300ms PER = 10^-6
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -294,7 +294,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(8)] = cfg;
   }
   {
-    // 5QI = 9 e.g Video (Buffered Streaming)
+    // 5QI = 9 e.g. Video (Buffered Streaming)
     // PDB = 300ms PER = 10^-6
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -318,7 +318,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(9)] = cfg;
   }
   {
-    // 5QI = 10 e.g Video (Buffered Streaming)
+    // 5QI = 10 e.g. Video (Buffered Streaming)
     // PDB = 1100ms PER = 10^-6
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -342,7 +342,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(10)] = cfg;
   }
   {
-    // 5QI = 69 e.g Mission Critical delay sensitive signalling
+    // 5QI = 69 e.g. Mission Critical delay sensitive signalling
     // PDB = 60ms PER = 10^-6
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -366,7 +366,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(69)] = cfg;
   }
   {
-    // 5QI = 70 e.g Mission Critical Data
+    // 5QI = 70 e.g. Mission Critical Data
     // PDB = 200ms PER = 10^-6
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -390,7 +390,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(70)] = cfg;
   }
   {
-    // 5QI = 80 e.g Low Latency eMBB Applications
+    // 5QI = 80 e.g. Low Latency eMBB Applications
     // PDB = 10ms PER = 10^-6
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -417,7 +417,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
   // Delay-critical Guaranteed Bitrate 5QIs
   //
   {
-    // 5QI = 82 e.g Discrete Automation
+    // 5QI = 82 e.g. Discrete Automation
     // PDB = 10ms PER = 10^-4
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -441,7 +441,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(82)] = cfg;
   }
   {
-    // 5QI = 83 e.g Discrete Automation
+    // 5QI = 83 e.g. Discrete Automation
     // PDB = 10ms PER = 10^-4
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -465,7 +465,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(83)] = cfg;
   }
   {
-    // 5QI = 84 e.g Intelligent transport systems
+    // 5QI = 84 e.g. Intelligent transport systems
     // PDB = 30ms PER = 10^-5
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -489,7 +489,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(84)] = cfg;
   }
   {
-    // 5QI = 85 e.g Electricity Distribution-high voltage
+    // 5QI = 85 e.g. Electricity Distribution-high voltage
     // PDB = 5ms PER = 10^-5
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -513,7 +513,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(85)] = cfg;
   }
   {
-    // 5QI = 86 e.g V2X messages
+    // 5QI = 86 e.g. V2X messages
     // PDB = 5ms PER = 10^-4
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -537,7 +537,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(86)] = cfg;
   }
   {
-    // 5QI = 87 e.g Interactive Service-Motion tracking data
+    // 5QI = 87 e.g. Interactive Service-Motion tracking data
     // PDB = 5ms PER = 10^-3
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -561,7 +561,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(87)] = cfg;
   }
   {
-    // 5QI = 88 e.g Interactive Service-Motion tracking data
+    // 5QI = 88 e.g. Interactive Service-Motion tracking data
     // PDB = 10ms PER = 10^-3
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -585,7 +585,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(88)] = cfg;
   }
   {
-    // 5QI = 89 e.g Visual content for cloud/edge/split rendering
+    // 5QI = 89 e.g. Visual content for cloud/edge/split rendering
     // PDB = 15ms PER = 10^-4
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -609,7 +609,7 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
     qos_list[uint_to_five_qi(89)] = cfg;
   }
   {
-    // 5QI = 90 e.g Visual content for cloud/edge/split rendering
+    // 5QI = 90 e.g. Visual content for cloud/edge/split rendering
     // PDB = 20ms PER = 10^-4
     ocucp::cu_cp_qos_config cfg{};
     pdcp_config             pdcp_cfg{};
@@ -636,9 +636,9 @@ inline std::map<five_qi_t, ocucp::cu_cp_qos_config> make_default_cu_cp_qos_confi
 }
 
 /// Generates default cell configuration used by gNB DU. The default configuration should be valid.
-inline ocucp::cu_cp_configuration make_default_cu_cp_config()
+inline ocucp::cu_cp_config make_default_cu_cp_config()
 {
-  ocucp::cu_cp_configuration cfg{};
+  ocucp::cu_cp_config cfg{};
   // DRBs
   cfg.bearers.drb_config = config_helpers::make_default_cu_cp_qos_config_list();
   // Security.
@@ -653,9 +653,9 @@ inline ocucp::cu_cp_configuration make_default_cu_cp_config()
   return cfg;
 }
 
-inline bool is_valid_configuration(const ocucp::mobility_configuration& config)
+inline bool is_valid_configuration(const ocucp::cu_cp_config::mobility_config& config)
 {
-  if (!is_valid_configuration(config.meas_mgr_config)) {
+  if (!is_valid_configuration(config.meas_mgr_cfg)) {
     fmt::print("Invalid meas manager configuration.\n");
     return false;
   }
@@ -664,7 +664,7 @@ inline bool is_valid_configuration(const ocucp::mobility_configuration& config)
 }
 
 /// Returns true if the given CU-CP configuration is valid, otherwise false.
-inline bool is_valid_configuration(const ocucp::cu_cp_configuration& config)
+inline bool is_valid_configuration(const ocucp::cu_cp_config& config)
 {
   // Notifiers aren't checked here.
   if (config.node.ran_node_name.empty()) {
@@ -680,7 +680,8 @@ inline bool is_valid_configuration(const ocucp::cu_cp_configuration& config)
   return true;
 }
 
-inline std::vector<plmn_identity> get_supported_plmns(const std::vector<ocucp::cu_cp_configuration::ngap_config>& ngaps)
+inline std::vector<plmn_identity>
+get_supported_plmns(const std::vector<ocucp::cu_cp_config::ngap_supported_tas_config>& ngaps)
 {
   std::vector<plmn_identity> plmns;
 

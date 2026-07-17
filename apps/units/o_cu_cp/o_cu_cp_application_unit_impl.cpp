@@ -49,7 +49,7 @@ bool o_cu_cp_application_unit_impl::are_metrics_enabled() const
   return unit_cfg.cucp_cfg.metrics.layers_cfg.are_metrics_enabled();
 }
 
-o_cu_cp_unit o_cu_cp_application_unit_impl::create_o_cu_cp(o_cu_cp_unit_dependencies& dependencies)
+o_cu_cp_unit o_cu_cp_application_unit_impl::create_o_cu_cp(const o_cu_cp_unit_dependencies& dependencies)
 {
   return build_o_cu_cp(unit_cfg, dependencies);
 }

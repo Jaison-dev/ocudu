@@ -61,7 +61,7 @@ class rrc_ue_test_helper
 protected:
   rrc_ue_test_helper() :
     cu_cp_cfg([]() {
-      cu_cp_configuration cucfg             = config_helpers::make_default_cu_cp_config();
+      cu_cp_config cucfg                    = config_helpers::make_default_cu_cp_config();
       cucfg.rrc.rrc_procedure_guard_time_ms = std::chrono::milliseconds{10000};
       return cucfg;
     }()),
@@ -454,7 +454,7 @@ protected:
   dummy_rrc_ue_ngap_adapter   rrc_ue_ngap_notifier;
   dummy_rrc_ue_cu_cp_adapter  rrc_ue_cu_cp_notifier;
   dummy_rrc_ue_rrc_du_adapter rrc_ue_rrc_du_notifier;
-  cu_cp_configuration         cu_cp_cfg;
+  cu_cp_config                cu_cp_cfg;
   ue_manager_config           ue_cfg;
   ue_manager_dependencies     ue_dependencies;
 

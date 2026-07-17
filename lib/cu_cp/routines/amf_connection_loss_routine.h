@@ -15,7 +15,7 @@ class amf_connection_loss_routine
 {
 public:
   amf_connection_loss_routine(cu_cp_amf_index_t                 amf_index_,
-                              const cu_cp_configuration&        cu_cp_cfg_,
+                              const cu_cp_config&               cu_cp_cfg_,
                               std::vector<plmn_identity>&       plmns_,
                               du_processor_repository&          du_db_,
                               cu_cp_ue_context_release_handler& ue_release_handler_,
@@ -29,7 +29,7 @@ public:
 
 private:
   const cu_cp_amf_index_t           amf_index;
-  const cu_cp_configuration&        cu_cp_cfg;
+  const cu_cp_config&               cu_cp_cfg;
   std::vector<plmn_identity>&       plmns;
   du_processor_repository&          du_db;
   cu_cp_ue_context_release_handler& ue_release_handler;

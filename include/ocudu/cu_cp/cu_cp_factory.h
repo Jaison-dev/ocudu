@@ -5,12 +5,13 @@
 #pragma once
 
 #include "ocudu/cu_cp/cu_cp.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include <memory>
 
 namespace ocudu {
 
 /// Creates an instance of an CU-CP.
-std::unique_ptr<ocucp::cu_cp> create_cu_cp(const ocucp::cu_cp_configuration& cfg_);
+std::unique_ptr<ocucp::cu_cp> create_cu_cp(const ocucp::cu_cp_config&       cfg,
+                                           const ocucp::cu_cp_dependencies& dependencies);
 
 } // namespace ocudu

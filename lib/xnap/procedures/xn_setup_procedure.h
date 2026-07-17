@@ -10,7 +10,7 @@
 #include "ocudu/ocudulog/logger.h"
 #include "ocudu/support/async/protocol_transaction_manager.h"
 #include "ocudu/xnap/xnap.h"
-#include "ocudu/xnap/xnap_configuration.h"
+#include "ocudu/xnap/xnap_config.h"
 #include "ocudu/xnap/xnap_message.h"
 
 namespace ocudu::ocucp {
@@ -19,7 +19,7 @@ class xn_setup_procedure
 {
 public:
   xn_setup_procedure(
-      const xnap_configuration&                                                                    xnap_cfg_,
+      const xnap_config&                                                                           xnap_cfg_,
       std::optional<xnap_context>&                                                                 peer_ctxt_,
       xnap_tx_pdu_notifier_with_logging&                                                           tx_notifier_,
       protocol_transaction_event_source<asn1::xnap::xn_setup_resp_s, asn1::xnap::xn_setup_fail_s>& xn_setup_outcome_,
@@ -36,7 +36,7 @@ private:
 
   static bool is_failure_misconfiguration(const asn1::xnap::cause_c& cause);
 
-  const xnap_configuration&                                                                    xnap_cfg;
+  const xnap_config&                                                                           xnap_cfg;
   std::optional<xnap_context>&                                                                 peer_ctxt;
   xnap_tx_pdu_notifier_with_logging&                                                           tx_notifier;
   protocol_transaction_event_source<asn1::xnap::xn_setup_resp_s, asn1::xnap::xn_setup_fail_s>& xn_setup_outcome;

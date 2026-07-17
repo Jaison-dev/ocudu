@@ -4,7 +4,6 @@
 
 #include "cu_up_processor_factory.h"
 #include "cu_up_processor_impl.h"
-#include "ocudu/support/async/async_task_scheduler.h"
 
 /// Notice this would be the only place were we include concrete class implementation files.
 

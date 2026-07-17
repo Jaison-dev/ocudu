@@ -7,7 +7,7 @@
 #include "../du_processor/du_processor.h"
 #include "../ue_manager/ue_manager_impl.h"
 #include "ocudu/adt/expected.h"
-#include "ocudu/cu_cp/cu_cp_configuration.h"
+#include "ocudu/cu_cp/cu_cp_config.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu_configuration_update.h"
 #include "ocudu/support/async/eager_async_task.h"
 #include <unordered_set>
@@ -18,7 +18,7 @@ namespace ocudu::ocucp {
 class cell_deactivation_routine
 {
 public:
-  cell_deactivation_routine(const cu_cp_configuration&        cu_cp_cfg_,
+  cell_deactivation_routine(const cu_cp_config&               cu_cp_cfg_,
                             const std::vector<plmn_identity>& plmns_,
                             du_processor_repository&          du_db_,
                             cu_cp_ue_context_release_handler& ue_release_handler_,
@@ -37,7 +37,7 @@ public:
   bool generate_gnb_cu_configuration_update();
 
 private:
-  const cu_cp_configuration&        cu_cp_cfg;
+  const cu_cp_config&               cu_cp_cfg;
   const std::vector<plmn_identity>  plmns;
   du_processor_repository&          du_db;
   cu_cp_ue_context_release_handler& ue_release_handler;

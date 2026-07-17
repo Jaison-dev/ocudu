@@ -10,7 +10,7 @@ using namespace ocudu;
 using namespace ocucp;
 
 amf_connection_loss_routine::amf_connection_loss_routine(const cu_cp_amf_index_t           amf_index_,
-                                                         const cu_cp_configuration&        cu_cp_cfg_,
+                                                         const cu_cp_config&               cu_cp_cfg_,
                                                          std::vector<plmn_identity>&       plmns_,
                                                          du_processor_repository&          du_db_,
                                                          cu_cp_ue_context_release_handler& ue_release_handler_,
