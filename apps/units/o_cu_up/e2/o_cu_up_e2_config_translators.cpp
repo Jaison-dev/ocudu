@@ -9,12 +9,12 @@
 
 using namespace ocudu;
 
-e2ap_configuration ocudu::generate_e2_config(const e2_config&              config,
+e2ap_config ocudu::generate_e2_config(const e2_config&              config,
                                              gnb_id_t                      gnb_id,
                                              const std::string&            plmn,
                                              std::optional<gnb_cu_up_id_t> gnb_cu_up_id)
 {
-  e2ap_configuration out_cfg = ocudu::config_helpers::make_default_e2ap_config();
+  e2ap_config out_cfg = ocudu::config_helpers::make_default_e2ap_config();
   out_cfg.gnb_id             = gnb_id;
   out_cfg.plmn               = plmn;
   out_cfg.gnb_cu_up_id       = gnb_cu_up_id;

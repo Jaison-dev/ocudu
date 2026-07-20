@@ -31,7 +31,7 @@ std::unique_ptr<o_cu_cp> ocucp::create_o_cu_cp(const o_cu_cp_config& config, con
 
   auto cu = create_cu_cp(cu_cp_cfg);
 
-  auto e2agent = create_e2_cu_cp_agent(config.e2ap_config,
+  auto e2agent = create_e2_cu_cp_agent(config.e2ap_cfg,
                                        *dependencies.e2_client,
                                        dependencies.e2_cu_metric_iface,
                                        &cu->get_cu_configurator(),
