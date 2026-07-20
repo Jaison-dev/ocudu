@@ -237,6 +237,28 @@ static bool validate_pdcch_unit_config(const du_high_unit_base_cell_config& base
     return false;
   }
 
+  // Validate that the paging DCI aggregation level has at least one candidate in the common search space.
+  const unsigned al  = base_cell.scheduler_cfg.paging_dci_aggr_lev;
+  const unsigned idx = log2_ceil(al);
+  if (base_cell.paging_cfg.paging_search_space_id == 0) {
+    // Type0-PDCCH CSS (SS#0) has fixed candidate counts per TS 38.213, Table 10.1-1.
+    // AL1 and AL2 always have 0 candidates and are therefore invalid for paging.
+    if (al < 4) {
+      fmt::print("Paging aggregation level {} has no PDCCH candidates in Type0-PDCCH CSS (SearchSpace#0). "
+                 "Only AL {{4, 8, 16}} are valid. Adjust --paging_dci_aggr_lev.\n",
+                 al);
+      return false;
+    }
+  } else if (base_cell.paging_cfg.paging_search_space_id == 1) {
+    // SS#1 candidate counts are user-configurable via ss1_n_candidates.
+    if (base_cell.pdcch_cfg.common.ss1_n_candidates[idx] == 0) {
+      fmt::print("Paging aggregation level {} has no PDCCH candidates in SearchSpace#1. "
+                 "Adjust --ss1_n_candidates or --paging_dci_aggr_lev.\n",
+                 al);
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -442,7 +464,7 @@ static bool validate_pusch_cell_unit_config(const du_high_unit_pusch_config& con
   return true;
 }
 
-static bool validate_global_ntn_config(const std::vector<du_high_unit_ntn_satellite_config>& ntn_satellites)
+static bool validate_global_ntn_config(const std::vector<ntn_satellite_config>& ntn_satellites)
 {
   bool               valid = true;
   std::set<unsigned> seen_indices;
@@ -471,10 +493,10 @@ static bool validate_global_ntn_config(const std::vector<du_high_unit_ntn_satell
   return valid;
 }
 
-static bool validate_ntn_satellite_refs(const std::vector<du_high_unit_cell_config>&          cells,
-                                        const std::vector<du_high_unit_ntn_satellite_config>& ntn_satellites)
+static bool validate_ntn_satellite_refs(const std::vector<du_high_unit_cell_config>& cells,
+                                        const std::vector<ntn_satellite_config>&     ntn_satellites)
 {
-  std::unordered_map<unsigned, const du_high_unit_ntn_satellite_config*> available;
+  std::unordered_map<unsigned, const ntn_satellite_config*> available;
   for (const auto& sat : ntn_satellites) {
     available.emplace(*sat.satellite_idx, &sat);
   }
@@ -618,6 +640,24 @@ static bool validate_ntn_config(const du_high_unit_cell_ntn_config& ntn_cfg, nr_
       // Per TS 38.331, t-ServiceStart has no documented behavior for absence, and it's the only field in
       // SatSwitchWithReSync that tells the UE *when* to use the target satellite's parameters.
       fmt::print("sat_switch_with_resync: t_service_start is required.\n");
+      valid = false;
+    }
+    if (!serving.t_service.has_value()) {
+      // Per TS 38.331 clause 5.7.19, the UE only initiates satellite switch with resynchronization when both
+      // SatSwitchWithReSync and t-Service are included in SIB19; t-Service is also the instant the switch executes.
+      fmt::print("sat_switch_with_resync: t_service is required in the serving cell NTN config.\n");
+      valid = false;
+    }
+    if ((sw.cell_specific_koffset && *sw.cell_specific_koffset != serving.cell_specific_koffset) ||
+        (sw.k_mac && sw.k_mac != serving.k_mac)) {
+      // The gNB cannot reconfigure the scheduling offsets at runtime, so they cannot change across a satellite
+      // switch.
+      fmt::print("sat_switch_with_resync: cell_specific_koffset and k_mac must match the serving cell values; "
+                 "changing them across a satellite switch is not supported.\n");
+      valid = false;
+    }
+    if (sw.promote_neighbors && !sw.promote_to_serving) {
+      fmt::print("sat_switch_with_resync: promote_neighbors has no effect unless promote_to_serving is enabled.\n");
       valid = false;
     }
     if (sw.ssb_time_offset_sf && *sw.ssb_time_offset_sf % 5 != 0) {
@@ -1170,6 +1210,11 @@ validate_prach_cell_unit_config(const du_high_unit_rach_config& config, nr_band 
     }
   }
 
+  if (config.backoff_indicator_max_preambles == 0) {
+    fmt::print("backoff_indicator_max_preambles must be greater than 0.\n");
+    return false;
+  }
+
   return true;
 }
 
@@ -1372,6 +1417,15 @@ static bool validate_cell_sib_config(const du_high_unit_base_cell_config& cell_c
       fmt::print("SIB19 cannot be included in the SI messages together with other SIBs.\n");
       return false;
     }
+
+    // Check if SIB6/7/8 (PWS) are included together with any other SIB, which is not allowed.
+    const bool any_pws_sib = std::any_of(si_msg.sib_mapping_info.begin(), si_msg.sib_mapping_info.end(), [](uint8_t t) {
+      return t == 6 || t == 7 || t == 8;
+    });
+    if (any_pws_sib && si_msg.sib_mapping_info.size() > 1) {
+      fmt::print("SIB6/7/8 cannot be included in the SI messages together with other SIBs.\n");
+      return false;
+    }
   }
 
   std::vector<uint8_t>  sibs_included;
@@ -1527,6 +1581,34 @@ static bool validate_ntn_tn_cell_config(const du_high_unit_cell_ntn_config& ntn,
   return validate_ntn_neighbor_cells(ntn);
 }
 
+static bool validate_cell_cg_config(const du_high_configured_grants& cg_cfg, unsigned nof_crbs, unsigned max_nof_harqs)
+{
+  if (cg_cfg.max_nof_cell_cg_rbs > nof_crbs) {
+    fmt::print("Max number of RBs {} for configured grant exceeds the number of BWP RBs {}.\n",
+               cg_cfg.max_nof_cell_cg_rbs,
+               nof_crbs);
+    return false;
+  }
+
+  if (cg_cfg.nof_rbs > cg_cfg.max_nof_cell_cg_rbs) {
+    fmt::print(
+        "Number of UE RBs {} for configured grant (CG) exceeds the max number of CG RBs {} allocated to the cell.\n",
+        cg_cfg.nof_rbs,
+        cg_cfg.max_nof_cell_cg_rbs);
+    return false;
+  }
+
+  if (cg_cfg.nof_harq_processes >= max_nof_harqs) {
+    fmt::print("Too many UE HARQ processes {} reserved for configured grant (CG). Its value shouldn't exceed the total"
+               " maximum number of PUSCH HARQ processes {} - 1.\n",
+               cg_cfg.nof_harq_processes,
+               max_nof_harqs);
+    return false;
+  }
+
+  return true;
+}
+
 /// Validates the given cell application configuration. Returns true on success, otherwise false.
 static bool validate_base_cell_unit_config(const du_high_unit_base_cell_config& config)
 {
@@ -1651,6 +1733,11 @@ static bool validate_base_cell_unit_config(const du_high_unit_base_cell_config& 
     if (not validate_cell_slicing_config(slice_cfg)) {
       return false;
     }
+  }
+
+  if (config.cg_cfg.periodicity_slots.has_value() and
+      !validate_cell_cg_config(config.cg_cfg, nof_crbs, config.pusch_cfg.nof_harqs)) {
+    return false;
   }
 
   return true;
@@ -1903,7 +1990,7 @@ static bool validate_rlc_um_appconfig(five_qi_t five_qi, const du_high_unit_rlc_
   return true;
 }
 
-static bool validate_rlc_unit_config(five_qi_t five_qi, const du_high_unit_rlc_config& config)
+static bool validate_rlc_unit_config(five_qi_t five_qi, const du_high_unit_rlc_bearer_config& config)
 {
   // Check mode.
   if (config.mode != "am" && config.mode != "um-bidir") {
@@ -1973,7 +2060,28 @@ static bool validate_custom_freq_bands(const std::vector<du_high_unit_custom_ban
   return true;
 }
 
-/// Validates the given QoS configuration. Returns true on success, otherwise false.
+/// Validates the given RLC configuration. Returns true on success, otherwise false.
+static bool validate_rlc_config(const du_high_unit_rlc_config& config)
+{
+  if (config.drb_rx_window_seg_pool_size == 0) {
+    fmt::print("Invalid RLC configuration: drb_rx_window_seg_pool_size must be greater than 0\n");
+    return false;
+  }
+  if (config.drb_tx_window_seg_pool_size == 0) {
+    fmt::print("Invalid RLC configuration: drb_tx_window_seg_pool_size must be greater than 0\n");
+    return false;
+  }
+  if (config.srb_rx_window_seg_pool_size == 0) {
+    fmt::print("Invalid RLC configuration: srb_rx_window_seg_pool_size must be greater than 0\n");
+    return false;
+  }
+  if (config.srb_tx_window_seg_pool_size == 0) {
+    fmt::print("Invalid RLC configuration: srb_tx_window_seg_pool_size must be greater than 0\n");
+    return false;
+  }
+  return true;
+}
+
 static bool validate_qos_config(span<const du_high_unit_qos_config> config)
 {
   for (const auto& qos : config) {
@@ -1994,6 +2102,10 @@ static bool validate_qos_config(span<const du_high_unit_qos_config> config)
 
 bool ocudu::validate_du_high_config(const du_high_unit_config& config)
 {
+  if (!validate_rlc_config(config.rlc_cfg)) {
+    return false;
+  }
+
   if (!validate_custom_freq_bands(config.custom_freq_bands)) {
     return false;
   }

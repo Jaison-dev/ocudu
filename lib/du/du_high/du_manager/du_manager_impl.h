@@ -12,7 +12,9 @@
 #include "procedures/du_proc_context_view.h"
 #include "ran_resource_management/du_ran_resource_manager_impl.h"
 #include "ocudu/du/du_high/du_manager/du_manager.h"
+#include "ocudu/du/du_high/du_manager/du_manager_mem_resources.h"
 #include "ocudu/du/du_high/du_manager/du_manager_params.h"
+#include "ocudu/rlc/rlc_window_seg_pool_factory.h"
 
 namespace ocudu {
 namespace odu {
@@ -20,6 +22,7 @@ namespace odu {
 class du_manager_impl final : public du_manager,
                               public du_manager_mac_event_handler,
                               public du_manager_f1ap_event_handler,
+                              public du_manager_pws_handler,
                               public du_configurator
 {
 public:
@@ -35,6 +38,9 @@ public:
 
   // Task scheduling interface.
   du_manager_f1ap_event_handler& get_f1ap_event_handler() override { return *this; }
+  du_manager_pws_handler&        get_pws_handler() override { return *this; }
+  async_task<std::vector<du_cell_index_t>>
+       handle_write_replace_warning(const write_replace_warning_information& req) override;
   void schedule_async_task(async_task<void>&& task) override { main_ctrl_loop.schedule(std::move(task)); }
   void schedule_async_task(du_ue_index_t ue_index, async_task<void>&& task) override
   {
@@ -82,6 +88,9 @@ private:
   // DU manager configuration that will be visible to all running procedures
   du_manager_params       params;
   ocudulog::basic_logger& logger;
+
+  // Resources owned by the DU manager, available to its procedures and sub-structures.
+  du_manager_mem_resources mem_resources;
 
   // Handler for DU tasks.
   fifo_async_task_scheduler main_ctrl_loop;

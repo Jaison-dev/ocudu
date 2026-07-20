@@ -6,12 +6,14 @@
 
 #include "apps/helpers/metrics/metrics_config.h"
 #include "apps/helpers/network/sctp_appconfig.h"
+#include "apps/helpers/ntn/ntn_satellite_config.h"
 #include "apps/units/o_cu_cp/cu_cp/cu_cp_unit_pcap_config.h"
 #include "cu_cp_unit_logger_config.h"
 #include "ocudu/ran/arfcn.h"
 #include "ocudu/ran/gnb_id.h"
 #include "ocudu/ran/meas_types.h"
 #include "ocudu/ran/nr_band.h"
+#include "ocudu/ran/ntn.h"
 #include "ocudu/ran/pci.h"
 #include "ocudu/ran/qos/five_qi.h"
 #include "ocudu/ran/s_nssai.h"
@@ -94,6 +96,18 @@ struct cu_cp_unit_report_config {
       duration; ///< T1: duration in seconds (each step=100ms, range [0.1..600])
 };
 
+/// NTN configuration of a cell. When this cell is listed as a neighbour of another cell, it is used to periodically
+/// generate ntn-NeighbourCellInfo-r18 in that cell's MeasObjectNR. The satellite is either a reference to a
+/// globally-defined satellite_idx or an inline definition, the same way as in the DU NTN cell configuration.
+struct cu_cp_unit_cell_ntn_config {
+  /// Reference to the cell's satellite (global reference or inline definition).
+  ntn_satellite_config sat_ref;
+  /// 2-D reference location of the cell (lat/lon degrees). Optional.
+  std::optional<geodetic_coordinates_t> reference_location;
+  /// Service link DL/UL polarization (ntn-PolarizationDL/UL-r17). Optional.
+  std::optional<ntn_polarization_t> polarization;
+};
+
 struct cu_cp_unit_neighbor_cell_config_item {
   /// Cell id.
   uint64_t nr_cell_id;
@@ -128,6 +142,8 @@ struct cu_cp_unit_cell_config_item {
   std::optional<unsigned> ssb_offset;
   /// SSB duration.
   std::optional<unsigned> ssb_duration;
+  /// NTN configuration of this cell (ntn-NeighbourCellInfo-r18 generated when this cell is a neighbour). Optional.
+  std::optional<cu_cp_unit_cell_ntn_config> ntn_cfg;
   /// Vector of cells that are a neighbor of this cell.
   std::vector<cu_cp_unit_neighbor_cell_config_item> ncells;
   // TODO: Add optional SSB parameters.
@@ -145,6 +161,8 @@ struct cu_cp_unit_mobility_config {
   bool trigger_cho_on_ue_setup = false;
   /// Timeout used for auto-triggered CHO and as default timeout for manual CHO command in milliseconds.
   unsigned cho_timeout_ms = 10000;
+  /// Period, in milliseconds, of the NTN neighbour cell info updates in the measurement configuration.
+  unsigned ntn_update_period_ms = 1000;
 };
 
 /// RRC specific configuration parameters.
@@ -185,6 +203,15 @@ struct cu_cp_unit_f1ap_config {
 struct cu_cp_unit_e1ap_config {
   /// Timeout for the E1AP procedures in milliseconds.
   unsigned procedure_timeout = 1000;
+};
+
+/// Public Warning System (PWS) configuration parameters.
+struct cu_cp_unit_pws_config {
+  /// Maximum number of bytes carried in a single SIB7 or SIB8 warning message segment.
+  /// The Warning Message Contents (up to 9600 bytes per TS 38.413 section 9.3.1.42) is split into chunks of this
+  /// size; each chunk is encoded as a separate SIB and carried in the Additional SIB Message List IE
+  /// (TS 38.473 section 9.3.1.86). Must be >= 1.
+  uint32_t max_warning_message_segment_size = 150;
 };
 
 /// XnAP peer configuration parameters.
@@ -423,10 +450,16 @@ struct cu_cp_unit_config {
   cu_cp_unit_f1ap_config f1ap_config;
   /// E1AP configuration.
   cu_cp_unit_e1ap_config e1ap_config;
+  /// Public Warning System configuration.
+  cu_cp_unit_pws_config pws_config;
   /// QoS configuration.
   std::vector<cu_cp_unit_qos_config> qos_cfg;
   /// Network slice configuration.
   std::vector<s_nssai_t> slice_cfg = {s_nssai_t{slice_service_type{1}}};
+  /// Globally-defined NTN satellites, referenced by satellite_idx from the neighbor cell NTN configs. In the gnb
+  /// application this list is shared with the DU (parsed once from the global ntn section); the standalone CU-CP
+  /// application parses it from its own ntn section.
+  std::vector<ntn_satellite_config> ntn_satellites;
 };
 
 } // namespace ocudu

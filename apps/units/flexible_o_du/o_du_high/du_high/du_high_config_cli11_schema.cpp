@@ -5,6 +5,7 @@
 #include "du_high_config_cli11_schema.h"
 #include "apps/helpers/logger/logger_appconfig_cli11_utils.h"
 #include "apps/helpers/metrics/metrics_config_cli11_schema.h"
+#include "apps/helpers/ntn/ntn_config_cli11_schema.h"
 #include "du_high_config.h"
 #include "ntn/du_high_ntn_config_cli11_schema.h"
 #include "ocudu/adt/ranges/transform.h"
@@ -12,6 +13,7 @@
 #include "ocudu/ran/drx_config.h"
 #include "ocudu/ran/du_types.h"
 #include "ocudu/ran/duplex_mode.h"
+#include "ocudu/ran/prach/ra_helper.h"
 #include "ocudu/ran/pucch/pucch_mapping.h"
 #include "ocudu/ran/slot_point_extended.h"
 #include "ocudu/scheduler/config/scheduler_expert_config.h"
@@ -452,11 +454,32 @@ static void configure_cli11_pdsch_args(CLI::App& app, du_high_unit_pdsch_config&
       ->capture_default_str();
 }
 
-static void configure_cli11_du_args(CLI::App& app, bool& warn_on_drop)
+static void configure_cli11_du_rlc_args(CLI::App& app, du_high_unit_rlc_config& rlc_cfg)
 {
   add_option(
-      app, "--warn_on_drop", warn_on_drop, "Log a warning for dropped packets in F1-U, RLC and MAC due to full queues")
+      app, "--drb_rx_window_seg_pool_size", rlc_cfg.drb_rx_window_seg_pool_size, "DRB RX window segment pool size")
       ->capture_default_str();
+  add_option(
+      app, "--drb_tx_window_seg_pool_size", rlc_cfg.drb_tx_window_seg_pool_size, "DRB TX window segment pool size")
+      ->capture_default_str();
+  add_option(
+      app, "--srb_rx_window_seg_pool_size", rlc_cfg.srb_rx_window_seg_pool_size, "SRB RX window segment pool size")
+      ->capture_default_str();
+  add_option(
+      app, "--srb_tx_window_seg_pool_size", rlc_cfg.srb_tx_window_seg_pool_size, "SRB TX window segment pool size")
+      ->capture_default_str();
+}
+
+static void configure_cli11_du_args(CLI::App& app, du_high_unit_config& du_high_params)
+{
+  add_option(app,
+             "--warn_on_drop",
+             du_high_params.warn_on_drop,
+             "Log a warning for dropped packets in F1-U, RLC and MAC due to full queues")
+      ->capture_default_str();
+
+  CLI::App* rlc_subcmd = add_subcommand(app, "rlc", "RLC configuration")->configurable();
+  configure_cli11_du_rlc_args(*rlc_subcmd, du_high_params.rlc_cfg);
 }
 
 static void configure_cli11_mac_bsr_args(CLI::App& app, mac_bsr_unit_config& bsr_params)
@@ -768,6 +791,22 @@ static void configure_cli11_scheduler_args(CLI::App& app, du_high_unit_scheduler
              "applied to the pre-selected UEs.")
       ->capture_default_str()
       ->check(CLI::Range(1U, (unsigned)MAX_NOF_DU_UES));
+
+  add_option(app, "--paging_mcs_index", sched_params.paging_mcs_index, "MCS index used for Paging PDSCH.")
+      ->capture_default_str()
+      ->check(CLI::Range(0U, 28U));
+
+  add_option(app, "--paging_dci_aggr_lev", sched_params.paging_dci_aggr_lev, "Aggregation level for Paging DCI.")
+      ->capture_default_str()
+      ->check(CLI::IsMember({1U, 2U, 4U, 8U, 16U}));
+
+  add_option(app,
+             "--max_paging_retries",
+             sched_params.max_paging_retries,
+             "Maximum number of times a paging message is retransmitted before being dropped.")
+      ->capture_default_str()
+      ->check(CLI::Range(1U, 10U));
+
   CLI::App* policy_cfg_cmd =
       add_subcommand(app, "policy", "Scheduler policy configuration. By default, time-domain QoS-aware policy is used.")
           ->configurable();
@@ -1438,6 +1477,36 @@ static void configure_cli11_srs_args(CLI::App& app, du_high_unit_srs_config& srs
       "within the [-202, 24] interval.  Default: -84");
 }
 
+static void configure_cli11_cg_args(CLI::App& app, du_high_configured_grants& cg_params)
+{
+  add_option(app,
+             "--periodicity_slots",
+             cg_params.periodicity_slots,
+             "CG periodicity in slots. When absent, Configured Grants are disabled. Valid values for 14-symbol slots: "
+             "{1,2,4,5,8,10,16,20,32,40,64,80,128,160,256,320,512,640,1024,1280,2560,5120}")
+      ->capture_default_str()
+      ->check(CLI::IsMember({1U,  2U,   4U,   5U,   8U,   10U,  16U,  20U,   32U,   40U,   64U,
+                             80U, 128U, 160U, 256U, 320U, 512U, 640U, 1024U, 1280U, 2560U, 5120U}));
+  add_option(app, "--nof_rbs", cg_params.nof_rbs, "Number of PRBs allocated to the CG resource. Values: {1,...,275}")
+      ->capture_default_str()
+      ->check(CLI::Range(1U, 275U));
+  add_option(app, "--mcs", cg_params.mcs, "MCS index for the CG PUSCH. Values: {0,...,27}")
+      ->capture_default_str()
+      ->check(CLI::Range(0U, 27U));
+  add_option(app,
+             "--nof_harq_processes",
+             cg_params.nof_harq_processes,
+             "Number of HARQ processes for CG transmissions. Values: {1,...,16}")
+      ->capture_default_str()
+      ->check(CLI::Range(1U, 16U));
+  add_option(app,
+             "--max_nof_cg_rbs",
+             cg_params.max_nof_cell_cg_rbs,
+             "Maximum number of RBs that can be allocated to CG resources at cell-level. Values: {1,...,275}")
+      ->capture_default_str()
+      ->check(CLI::Range(1U, 275U));
+}
+
 static void configure_cli11_si_sched_info(CLI::App& app, du_high_unit_sib_config::si_sched_info_config& si_sched_info)
 {
   add_option(app, "--si_period", si_sched_info.si_period_rf, "SI message scheduling period in radio frames")
@@ -1524,6 +1593,8 @@ static void configure_cli11_two_step_rach_args(CLI::App& app, du_high_unit_rach_
 
 static void configure_cli11_prach_args(CLI::App& app, du_high_unit_rach_config& prach_params)
 {
+  auto to_uint = [](std::chrono::milliseconds msec) -> unsigned { return msec.count(); };
+
   add_option(app,
              "--prach_config_index",
              prach_params.prach_config_index,
@@ -1547,6 +1618,25 @@ static void configure_cli11_prach_args(CLI::App& app, du_high_unit_rach_config& 
       app, "--max_msg3_harq_retx", prach_params.max_msg3_harq_retx, "Maximum number of message 3 HARQ retransmissions")
       ->capture_default_str()
       ->check(CLI::Range(0, 4));
+  add_option(app,
+             "--backoff_indicator_snr_threshold",
+             prach_params.backoff_indicator_snr_threshold,
+             "SNR threshold in dB below which a detected PRACH preamble is excluded from the RAR and triggers a "
+             "Backoff Indicator. Disabled if not set")
+      ->capture_default_str();
+  add_option(app,
+             "--backoff_indicator_max_preambles",
+             prach_params.backoff_indicator_max_preambles,
+             "Maximum number of preambles accepted per PRACH occasion. Excess preambles (weakest by SNR first) are "
+             "excluded from the RAR and trigger a Backoff Indicator")
+      ->capture_default_str()
+      ->check(CLI::Range(1, 64));
+  add_option(app,
+             "--backoff_indicator_duration_ms",
+             prach_params.backoff_indicator_duration_ms,
+             "Backoff Indicator duration, in ms, signalled in the RAR when a Backoff Indicator is triggered")
+      ->capture_default_str()
+      ->check(CLI::IsMember(views::transform(ra_helper::get_backoff_indicator_values(), to_uint)));
   add_option(app,
              "--total_nof_ra_preambles",
              prach_params.total_nof_ra_preambles,
@@ -2212,7 +2302,8 @@ static void configure_cli11_sib_args(CLI::App& app, du_high_unit_sib_config& sib
   };
   sib16_subcmd->parse_complete_callback(sib16_verify_callback);
 
-  CLI::App* etws_subcmd = add_subcommand(app, "etws", "ETWS configuration parameters");
+  CLI::App* etws_subcmd = add_subcommand(
+      app, "etws", "Testing parameters to automatically and permanently broadcast a fixed ETWS message over SIB6/7");
   static du_high_unit_sib_config::etws_config etws_cfg;
   configure_cli11_etws_args(*etws_subcmd, etws_cfg);
   auto etws_verify_callback = [&]() {
@@ -2226,7 +2317,8 @@ static void configure_cli11_sib_args(CLI::App& app, du_high_unit_sib_config& sib
   etws_subcmd->parse_complete_callback(etws_verify_callback);
 
   static du_high_unit_sib_config::cmas_config cmas_cfg;
-  CLI::App* cmas_subcmd = add_subcommand(app, "cmas", "CMAS configuration parameters");
+  CLI::App*                                   cmas_subcmd = add_subcommand(
+      app, "cmas", "Testing parameters to automatically and permanently broadcast a fixed CMAS message over SIB8");
   configure_cli11_cmas_args(*cmas_subcmd, cmas_cfg);
   auto cmas_verify_callback = [&]() {
     CLI::App* cmas_sub_cmd = app.get_subcommand("cmas");
@@ -2520,6 +2612,10 @@ static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_ce
   CLI::App* srs_subcmd = add_subcommand(app, "srs", "SRS parameters");
   configure_cli11_srs_args(*srs_subcmd, cell_params.srs_cfg);
 
+  // Configured Grant configuration.
+  CLI::App* cg_subcmd = add_subcommand(app, "cg", "Configured Grant parameters");
+  configure_cli11_cg_args(*cg_subcmd, cell_params.cg_cfg);
+
   // PRACH configuration.
   CLI::App* prach_subcmd = add_subcommand(app, "prach", "PRACH parameters");
   configure_cli11_prach_args(*prach_subcmd, cell_params.prach_cfg);
@@ -2772,7 +2868,7 @@ static void configure_cli11_rlc_um_args(CLI::App& app, du_high_unit_rlc_um_confi
       ->capture_default_str();
 }
 
-static void configure_cli11_rlc_args(CLI::App& app, du_high_unit_rlc_config& rlc_params)
+static void configure_cli11_rlc_args(CLI::App& app, du_high_unit_rlc_bearer_config& rlc_params)
 {
   add_option(app, "--mode", rlc_params.mode, "RLC mode")->capture_default_str();
 
@@ -2893,7 +2989,7 @@ void ocudu::configure_cli11_with_du_high_config_schema(CLI::App& app, du_high_pa
 
   // DU section.
   CLI::App* du_subcmd = app.add_subcommand("du", "DU parameters")->configurable();
-  configure_cli11_du_args(*du_subcmd, parsed_cfg.config.warn_on_drop);
+  configure_cli11_du_args(*du_subcmd, parsed_cfg.config);
 
   // Expert execution section.
   CLI::App* expert_subcmd = add_subcommand(app, "expert_execution", "Expert execution configuration")->configurable();

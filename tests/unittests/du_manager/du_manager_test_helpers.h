@@ -7,6 +7,7 @@
 #include "lib/du/du_high/du_manager/du_cell_manager.h"
 #include "lib/du/du_high/du_manager/ran_resource_management/du_ran_resource_manager.h"
 #include "lib/gtpu/gtpu_teid_pool_impl.h"
+#include "ocudu/du/du_high/du_manager/du_manager_mem_resources.h"
 #include "ocudu/du/du_high/du_manager/du_manager_params.h"
 #include "ocudu/gtpu/gtpu_teid_pool.h"
 #include "ocudu/mac/mac_cell_manager.h"
@@ -15,6 +16,7 @@
 #include "ocudu/mac/mac_positioning_measurement_handler.h"
 #include "ocudu/mac/mac_subframe_time_mapper.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/rlc/rlc_window_seg_pool_factory.h"
 #include "ocudu/support/async/async_task.h"
 #include "ocudu/support/async/async_test_utils.h"
 #include "ocudu/support/executors/manual_task_worker.h"
@@ -280,7 +282,7 @@ public:
     async_task<mac_cell_reconfig_response> reconfigure(const mac_cell_reconfig_request& request) override
     {
       last_cell_recfg_req = request;
-      return launch_no_op_task(mac_cell_reconfig_response{true});
+      return launch_no_op_task(mac_cell_reconfig_response{true, true});
     }
   };
 
@@ -372,6 +374,8 @@ public:
                                                        const ue_capability_summary*          reestablished_ue_caps) override;
     void                                        config_applied() override {}
     const du_ue_resource_config&                get() override;
+    void                                        set_cs_rnti(rnti_t cs_rnti) override {}
+    void                                        clear_cs_rnti() override {}
     const std::optional<ue_capability_summary>& ue_capabilities() const override;
 
     du_ue_index_t                           ue_index;
@@ -416,7 +420,8 @@ public:
   mac_test_dummy      mac;
   null_rlc_pcap       rlc_pcap;
   du_manager_params   params;
-  du_cell_manager     cell_mng;
+  du_manager_mem_resources               mem_resources;
+  du_cell_manager                        cell_mng;
   dummy_ue_resource_configurator_factory cell_res_alloc;
   ocudulog::basic_logger&                logger;
 };

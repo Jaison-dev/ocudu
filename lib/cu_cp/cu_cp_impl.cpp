@@ -32,9 +32,11 @@
 #include "routines/ue_suspend_routine.h"
 #include "routines/ue_transaction_info_release_routine.h"
 #include "routines/write_replace_warning_routine.h"
+#include "ocudu/cu_cp/cu_cp_ntn_ref_time_store.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu.h"
 #include "ocudu/nrppa/nrppa.h"
 #include "ocudu/nrppa/nrppa_factory.h"
+#include "ocudu/ntn/ntn_configuration_manager.h"
 #include "ocudu/ran/cause/common.h"
 #include "ocudu/ran/cause/e1ap_cause_converters.h"
 #include "ocudu/ran/cause/ngap_cause.h"
@@ -153,6 +155,22 @@ cu_cp_impl::cu_cp_impl(const cu_cp_configuration& config_) :
   cell_meas_mobility_notifier.connect_mobility_manager(mobility_mng);
 
   conn_notifier.connect_node_connection_handler(controller);
+
+  // Create the NTN components when the configuration carries NTN cells. The reference time store is wired as the
+  // CU-CP reference time notifier (read by the DU processors when a DU reports Reference Time Information), and the
+  // configuration manager periodically refreshes the NTN neighbour cell info of the measurement configuration.
+  if (cfg.ntn.has_value() && !cfg.ntn->cells.empty()) {
+    std::vector<nr_cell_identity> ntn_cell_ids;
+    ntn_cell_ids.reserve(cfg.ntn->cells.size());
+    for (const ocudu_ntn::ntn_cell_config& ntn_cell : cfg.ntn->cells) {
+      ntn_cell_ids.push_back(ntn_cell.nr_cgi.nci);
+    }
+    ntn_ref_time_store           = std::make_unique<cu_cp_ntn_ref_time_store>(ntn_cell_ids);
+    cfg.ref_time_report_notifier = ntn_ref_time_store.get();
+
+    ntn_config_manager = create_cu_cp_ntn_configuration_manager(
+        *cfg.ntn, *ntn_ref_time_store, get_ntn_meas_update_handler(), timers, cu_cp_executor);
+  }
 }
 
 cu_cp_impl::~cu_cp_impl()
@@ -600,6 +618,10 @@ async_task<bool> cu_cp_impl::handle_ue_context_transfer(cu_cp_ue_index_t ue_inde
     // Transfer E1AP UE Context to new UE and remove old context.
     cu_up_db.find_cu_up_processor(source_ue->get_cu_up_index())->update_ue_index(ue_index, old_ue_index);
 
+    // Transfer NRPPA UE Context (if any) to new UE and remove old context.
+    nrppa_entity->get_nrppa_ue_context_removal_handler().update_ue_index(
+        ue_index, old_ue_index, ue_mng.find_ue(ue_index)->get_nrppa_cu_cp_ue_notifier());
+
     // Transfer location reporting configuration from source UE to new UE.
     ue->get_location_manager().set_config(source_ue->get_location_manager().get_config());
 
@@ -696,6 +718,10 @@ void cu_cp_impl::handle_handover_ue_context_push(cu_cp_ue_index_t source_ue_inde
   }
   // Transfer E1AP UE Context to new UE and remove old context.
   cu_up_db.find_cu_up_processor(ue->get_cu_up_index())->update_ue_index(target_ue_index, source_ue_index);
+
+  // Transfer NRPPA UE Context (if any) to new UE and remove old context.
+  nrppa_entity->get_nrppa_ue_context_removal_handler().update_ue_index(
+      target_ue_index, source_ue_index, ue->get_nrppa_cu_cp_ue_notifier());
 
   // Transfer location reporting configuration and UE AMBR from source UE to target UE.
   auto* source_ue = ue_mng.find_ue(source_ue_index);
@@ -1435,7 +1461,8 @@ void cu_cp_impl::handle_n2_disconnection(cu_cp_amf_index_t amf_index)
 async_task<ngap_write_replace_warning_response>
 cu_cp_impl::handle_write_replace_warning_request(const ngap_write_replace_warning_request& request)
 {
-  return launch_async<cu_cp_write_replace_warning_routine>(request, du_db, logger);
+  return launch_async<cu_cp_write_replace_warning_routine>(
+      request, du_db, cfg.pws.max_warning_message_segment_size, logger);
 }
 
 std::optional<rrc_meas_cfg>
@@ -1456,6 +1483,18 @@ void cu_cp_impl::handle_measurement_report(cu_cp_ue_index_t ue_index, const rrc_
 bool cu_cp_impl::handle_cell_config_update_request(nr_cell_identity nci, const serving_cell_meas_config& serv_cell_cfg)
 {
   return cell_meas_mng.update_cell_config(nci, serv_cell_cfg);
+}
+
+void cu_cp_impl::update_ntn_neighbour_info(nr_cell_identity                              serving_nci,
+                                           std::vector<rrc_ntn_neighbour_cell_info_item> ncells)
+{
+  // Called from an external execution context (e.g. the NTN configuration manager timer), so dispatch to the CU-CP
+  // executor before touching the cell measurement manager.
+  if (not cu_cp_executor.execute([this, serving_nci, ncells = std::move(ncells)]() {
+        cell_meas_mng.update_ntn_neighbour_info(serving_nci, ncells);
+      })) {
+    logger.warning("Failed to dispatch NTN neighbour info update for serving cell nci={:#x}", serving_nci);
+  }
 }
 
 async_task<cu_cp_intra_cu_handover_response>

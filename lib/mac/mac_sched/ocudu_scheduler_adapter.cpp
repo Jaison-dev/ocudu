@@ -31,6 +31,7 @@ make_scheduler_ue_reconfiguration_request(const mac_ue_reconfiguration_request& 
   ret.ue_index = request.ue_index;
   ret.crnti    = request.crnti;
   ret.cfg      = request.sched_cfg;
+  ret.cs_rnti  = request.assigned_cs_rnti;
   return ret;
 }
 
@@ -312,6 +313,14 @@ void ocudu_scheduler_adapter::handle_si_change_indication(const si_scheduling_up
   sched_impl->handle_si_update_request(request);
 }
 
+void ocudu_scheduler_adapter::handle_pws_broadcast_indication(du_cell_index_t         cell_idx,
+                                                              unsigned                si_msg_idx,
+                                                              std::optional<unsigned> nof_segments,
+                                                              units::bytes            msg_len)
+{
+  sched_impl->handle_pws_broadcast_indication({cell_idx, si_msg_idx, nof_segments, msg_len});
+}
+
 void ocudu_scheduler_adapter::handle_slice_reconfiguration_request(const du_cell_slice_reconfig_request& req)
 {
   // Update RRM policies in the scheduler.
@@ -382,6 +391,7 @@ void ocudu_scheduler_adapter::cell_handler::handle_crc(const mac_crc_indication_
     pdu.rnti                       = mac_pdu.rnti;
     pdu.ue_index                   = parent.rnti_mng[mac_pdu.rnti];
     pdu.harq_id                    = to_harq_id(mac_pdu.harq_id);
+    pdu.rapid                      = mac_pdu.rapid;
     pdu.tb_crc_success             = mac_pdu.tb_crc_success;
     pdu.ul_sinr_dB                 = mac_pdu.ul_sinr_dB;
     pdu.ul_rsrp_dBFS               = mac_pdu.ul_rsrp_dBFS;

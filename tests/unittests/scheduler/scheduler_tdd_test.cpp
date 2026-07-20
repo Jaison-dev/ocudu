@@ -8,11 +8,11 @@
 #include "test_utils/indication_generators.h"
 #include "test_utils/scheduler_test_simulator.h"
 #include "tests/test_doubles/scheduler/cell_config_builder_profiles.h"
-#include "tests/test_doubles/scheduler/pucch_res_test_builder_helper.h"
 #include "tests/test_doubles/scheduler/scheduler_config_helper.h"
 #include "tests/test_doubles/utils/test_rng.h"
 #include "ocudu/du/du_update_config_helpers.h"
 #include "ocudu/ran/tdd/tdd_ul_dl_config_formatters.h"
+#include "ocudu/scheduler/rrm/pucch_resource_manager.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -106,7 +106,7 @@ protected:
     this->add_cell(cell_req);
 
     // Setup PUCCH resource builder.
-    pucch_builder.setup(cell_cfg().params);
+    pucch_builder.add_cell(to_du_cell_index(0), cell_cfg().params);
   }
 
   // Build a UE creation request, allocating a distinct dedicated PUCCH config (SR/CSI/HARQ) from the cell resource pool
@@ -117,7 +117,7 @@ protected:
     auto ue_cfg     = sched_config_helper::create_default_sched_ue_creation_request(cell_cfg().params, lcids);
     ue_cfg.ue_index = idx;
     ue_cfg.crnti    = rnti;
-    report_fatal_error_if_not(pucch_builder.add_build_new_ue_pucch_cfg((*ue_cfg.cfg.cells)[0]),
+    report_fatal_error_if_not(pucch_builder.alloc_resources((*ue_cfg.cfg.cells)[0]),
                               "Failed to allocate PUCCH resources for UE {}",
                               fmt::underlying(idx));
     return ue_cfg;
@@ -125,7 +125,7 @@ protected:
 
   cell_config_builder_params params;
   // Builds a distinct per-UE dedicated PUCCH config from the cell pool for every UE created by these tests.
-  pucch_res_builder_test_helper pucch_builder{120};
+  pucch_resource_manager pucch_builder{120};
 };
 
 // ------------------------------------ single-UE case --------------------------------------------
@@ -569,7 +569,7 @@ protected:
           CORO_AWAIT(launch_run_until(false_until_slots(ack_margin_slots)));
           CORO_AWAIT(launch_rem_ue_task(idx));
           // Free the UE's PUCCH resources so the next transient UE reusing this index gets a fresh allocation.
-          pucch_builder.remove_ue_pucch_cfg(ue_pucch_cfg);
+          pucch_builder.dealloc_resources(ue_pucch_cfg);
           transient_pool.push_back(idx);
 
           CORO_RETURN();
@@ -708,16 +708,23 @@ INSTANTIATE_TEST_SUITE_P(
   multiue_tdd_test_params{{subcarrier_spacing::kHz30, {10, 3, 5, 6, 0}}, 4,     8, 16, 2, 20},
   // DDSU with min_k=4.
   multiue_tdd_test_params{{subcarrier_spacing::kHz30, {4, 2, 9, 1, 0}}, 4,      8, 16, 1, 8},
-  // High-scale DDDSU: 100 background UEs saturate the single UL slot; fallback UEs contend for the ConRes-ACK common
-  // PUCCH against the UE-dedicated HARQ, with min_k=4 (single reachable UL slot for the ConRes ACK) vs min_k=2 (wider
-  // k1 range).
-  // Single-burst arrivals:
-  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 4, 100, 20, 20, 5},
-  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 2, 100, 55, 55, 5},
-  // Sustained-stream arrivals (~waves of fallback UEs per TDD period):
+  // Single-burst arrivals: ues_per_wave is derived from measured performance, not the 3GPP spec. Sitting right at the
+  // ConRes-timer-expiry cliff made this case flaky across random seeds (rare PUCCH-layout draws still tip it over),
+  // so a margin below the cliff is kept; if a scheduler change shifts the cliff, re-sweep across many
+  // --gtest_random_seed values (not just a handful) and update this value to keep the same margin below the new one.
+  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 4, 100, 22, 22, 5},
+  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 2, 100, 85, 85, 5},
+  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDDDDSUUU), 4, 100, 40, 40, 5},
+  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDDDDSUUU), 2, 100, 60, 60, 5},
+  // Sustained-stream arrivals (~waves of fallback UEs per TDD period): ues_per_wave is derived from measured
+  // performance, not the 3GPP spec. Kept with a margin below the ConRes-timer-expiry cliff (sitting right on the
+  // cliff flaked across random seeds); if a scheduler change shifts either cliff, re-sweep across many
+  // --gtest_random_seed values (not just a handful) and update these values to keep the same margin below the new
+  // one.
   multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 4, 100, 100, 1, 5},
-  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 2, 100, 100, 4, 5},
-  // Sustained stream, but fallback UEs arrive via the full RACH procedure (RAR + Msg3):
+  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 2, 100, 100, 14, 5},
+  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDDDDSUUU), 4, 100, 100, 2, 5},
+  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDDDDSUUU), 2, 100, 100, 6, 5},
   multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 4, 100, 100, 1, 5, true}
 ));
 // clang-format on
@@ -769,7 +776,10 @@ INSTANTIATE_TEST_SUITE_P(
   // DDDDDDSUUU with 5 DL symbols in the special slot.
   multiue_tdd_test_params{ {subcarrier_spacing::kHz30, {10, 6, 5, 3, 4}}, 2,        16, 8, 1, 20, false, multiue_bg_traffic::ul_only},
   // DDSU (single full-UL slot per period) with min_k=4.
-  multiue_tdd_test_params{ {subcarrier_spacing::kHz30, {4, 2, 9, 1, 0}}, 4,         16, 8, 1, 8, false, multiue_bg_traffic::ul_only}
+  multiue_tdd_test_params{ {subcarrier_spacing::kHz30, {4, 2, 9, 1, 0}}, 4,         16, 8, 1, 8, false, multiue_bg_traffic::ul_only},
+  // DDDSU (single full-UL slot per period) with min_k=1. Considering it is a DL-heavy scenario, only k2=1 will be
+  // used and PUSCHs will be scheduled from the special slot.
+  multiue_tdd_test_params{ create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 1, 16, 8, 1, 8, false, multiue_bg_traffic::ul_only}
 ));
 // clang-format on
 

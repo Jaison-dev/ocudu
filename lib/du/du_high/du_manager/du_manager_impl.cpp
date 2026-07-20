@@ -3,11 +3,13 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "du_manager_impl.h"
+#include "du_manager_mem_resources_factory.h"
 #include "du_positioning_handler_factory.h"
 #include "procedures/cu_configuration_procedure.h"
 #include "procedures/du_cell_stop_procedure.h"
 #include "procedures/du_mac_ntn_param_update_procedure.h"
 #include "procedures/du_param_config_procedure.h"
+#include "procedures/du_pws_broadcast_procedure.h"
 #include "procedures/du_ue_reset_procedure.h"
 #include "procedures/du_ue_ric_configuration_procedure.h"
 #include "procedures/f1c_disconnection_handling_procedure.h"
@@ -23,11 +25,12 @@ using namespace odu;
 du_manager_impl::du_manager_impl(const du_manager_params& params_) :
   params(params_),
   logger(ocudulog::fetch_basic_logger("DU-MNG")),
+  mem_resources(create_du_manager_mem_resources(params)),
   main_ctrl_loop(128),
   cell_mng(params),
   cell_res_alloc(params.ran.cells, params.mac.sched_cfg, params.ran.srbs, params.ran.qos, params.test_cfg),
   metrics(params.metrics, params.services.du_mng_exec, params.services.timers, params.f1ap.metrics),
-  ue_mng(params, cell_res_alloc, cell_mng, metrics.get_proc_collector()),
+  ue_mng(params, mem_resources, cell_res_alloc, cell_mng, metrics.get_proc_collector()),
   positioning_handler(create_du_positioning_handler(params, cell_mng, ue_mng, logger)),
   proc_ctxt{params, ctxt, cell_mng, ue_mng, cell_res_alloc, metrics, logger},
   controller(proc_ctxt, main_ctrl_loop)
@@ -190,4 +193,10 @@ void du_manager_impl::handle_ntn_param_update(const du_ntn_param_update_request&
 
     CORO_RETURN();
   }));
+}
+
+async_task<std::vector<du_cell_index_t>>
+du_manager_impl::handle_write_replace_warning(const write_replace_warning_information& req)
+{
+  return launch_async<du_pws_broadcast_procedure>(req, params, cell_mng);
 }

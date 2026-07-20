@@ -25,6 +25,10 @@ static auto make_dl_dci_log_entry(const dci_dl_info& dci)
   std::optional<uint8_t> dai;
   std::optional<bool>    vrb_prb;
 
+  dci_1_0_p_rnti_configuration::payload_info short_messages_indicator =
+      dci_1_0_p_rnti_configuration::payload_info::scheduling_information;
+  uint8_t short_messages = 0;
+
   switch (dci.type()) {
     case dci_dl_rnti_config_type::c_rnti_f1_0: {
       const auto& dci1_0 = dci.as_c_rnti_f1_0();
@@ -56,12 +60,49 @@ static auto make_dl_dci_log_entry(const dci_dl_info& dci)
         dai = dci.as_c_rnti_f1_1().downlink_assignment_index;
       }
     } break;
+    case dci_dl_rnti_config_type::p_rnti_f1_0: {
+      const auto& dci1_0       = dci.as_p_rnti_f1_0();
+      short_messages_indicator = dci1_0.short_messages_indicator;
+      short_messages           = dci1_0.short_messages;
+    } break;
     default:
       is_formattable = false;
       break;
   }
-  return make_formattable([is_formattable, h_id, ndi, rv, mcs, pucch_res_id, dai, tpc_cmd, vrb_prb](auto& ctx) {
-    if (is_formattable) {
+  return make_formattable([is_formattable,
+                           dci_rnti_type = dci.type(),
+                           h_id,
+                           ndi,
+                           rv,
+                           mcs,
+                           pucch_res_id,
+                           dai,
+                           tpc_cmd,
+                           vrb_prb,
+                           short_messages_indicator,
+                           short_messages](auto& ctx) {
+    if (dci_rnti_type == dci_dl_rnti_config_type::p_rnti_f1_0) {
+      // Short Message bit positions, as per TS 38.331, Table 6.5-1.
+      static constexpr unsigned si_modification_short_message = 0b10000000;
+      static constexpr unsigned etws_cmas_short_message       = 0b01000000;
+
+      const bool has_paging_info =
+          short_messages_indicator != dci_1_0_p_rnti_configuration::payload_info::short_messages;
+      const bool has_short_message =
+          short_messages_indicator != dci_1_0_p_rnti_configuration::payload_info::scheduling_information;
+
+      fmt::format_to(ctx.out(),
+                     "dci: paging_ind={} short_msg_ind={}",
+                     has_paging_info ? "yes" : "no",
+                     has_short_message ? "yes" : "no");
+      if (has_short_message) {
+        fmt::format_to(ctx.out(),
+                       " short_msg=0x{:02x} (sysInfoMod={} etwsCmas={})",
+                       short_messages,
+                       (short_messages & si_modification_short_message) != 0 ? "yes" : "no",
+                       (short_messages & etws_cmas_short_message) != 0 ? "yes" : "no");
+      }
+    } else if (is_formattable) {
       fmt::format_to(
           ctx.out(), "dci: h_id={} ndi={} rv={} mcs={} res_ind={}", h_id, ndi ? 1 : 0, rv, mcs, pucch_res_id);
       if (tpc_cmd.has_value()) {
@@ -209,28 +250,42 @@ static auto make_rar_info_log_entry(const rar_information& rar_info)
 
 static auto make_ue_dl_msg_info_log_entry(const dl_msg_alloc& ue_msg)
 {
-  return make_formattable([ue_msg](auto& ctx) {
-    const auto& pdsch = ue_msg.pdsch_cfg;
+  // Capture only the fields needed for formatting instead of the entire dl_msg_alloc struct (~2.5 KiB),
+  // which exceeds the type_list_buffer_stream segment size (2048 bytes) and would be silently dropped.
+  const auto& pdsch   = ue_msg.pdsch_cfg;
+  const bool  has_cw1 = pdsch.codewords.size() > 1;
+
+  return make_formattable([ue_idx   = ue_msg.context.ue_index,
+                           rnti     = pdsch.rnti,
+                           h_id     = pdsch.harq_id,
+                           ss_id    = ue_msg.context.ss_id,
+                           rb       = pdsch.rbs,
+                           k1       = ue_msg.context.k1,
+                           new_data = pdsch.codewords[0].new_data,
+                           rv       = pdsch.codewords[0].rv_index,
+                           tbs      = pdsch.codewords[0].tb_size_bytes,
+                           has_cw1,
+                           new_data_cw1 = has_cw1 && pdsch.codewords[1].new_data,
+                           rv_cw1       = has_cw1 ? pdsch.codewords[1].rv_index : uint8_t{0},
+                           tbs_cw1      = has_cw1 ? pdsch.codewords[1].tb_size_bytes : units::bytes{0},
+                           nof_layers   = pdsch.nof_layers,
+                           dl_bo        = ue_msg.context.buffer_occupancy](auto& ctx) {
     fmt::format_to(ctx.out(),
                    "DL: ue={} c-rnti={} h_id={} ss_id={} rb={} k1={} cw[0]: newtx={} rv={} tbs={}",
-                   fmt::underlying(ue_msg.context.ue_index),
-                   pdsch.rnti,
-                   fmt::underlying(pdsch.harq_id),
-                   fmt::underlying(ue_msg.context.ss_id),
-                   pdsch.rbs,
-                   ue_msg.context.k1,
-                   pdsch.codewords[0].new_data,
-                   pdsch.codewords[0].rv_index,
-                   pdsch.codewords[0].tb_size_bytes);
-    if (pdsch.codewords.size() > 1) {
-      fmt::format_to(ctx.out(),
-                     " cw[1]: newtx={} rv={} tbs={}",
-                     pdsch.codewords[1].new_data,
-                     pdsch.codewords[1].rv_index,
-                     pdsch.codewords[1].tb_size_bytes);
+                   fmt::underlying(ue_idx),
+                   rnti,
+                   fmt::underlying(h_id),
+                   fmt::underlying(ss_id),
+                   rb,
+                   k1,
+                   new_data,
+                   rv,
+                   tbs);
+    if (has_cw1) {
+      fmt::format_to(ctx.out(), " cw[1]: newtx={} rv={} tbs={}", new_data_cw1, rv_cw1, tbs_cw1);
     }
-    if (pdsch.codewords[0].new_data or (pdsch.codewords.size() > 1 and pdsch.codewords[1].new_data)) {
-      fmt::format_to(ctx.out(), " ri={} dl_bo={}", pdsch.nof_layers, ue_msg.context.buffer_occupancy);
+    if (new_data or new_data_cw1) {
+      fmt::format_to(ctx.out(), " ri={} dl_bo={}", nof_layers, dl_bo);
     }
     return ctx.out();
   });
@@ -287,7 +342,7 @@ static auto make_paging_info_log_entry(const dl_paging_allocation& pg_info)
   });
 }
 
-static auto make_info_log_entry(const sched_result& result, bool log_broadcast)
+static auto make_info_log_entry(const sched_result& result, bool log_broadcast, bool& push_failed)
 {
   using sib_entry_t    = decltype(make_sib_info_log_entry(std::declval<sib_information>()));
   using rar_entry_t    = decltype(make_rar_info_log_entry(std::declval<rar_information>()));
@@ -299,22 +354,28 @@ static auto make_info_log_entry(const sched_result& result, bool log_broadcast)
                      get_default_fallback_byte_buffer_segment_pool())
                      .value();
 
+  auto checked_push = [&entries, &push_failed](auto&& entry) {
+    if (entries.push(std::forward<decltype(entry)>(entry)) == nullptr) {
+      push_failed = true;
+    }
+  };
+
   if (log_broadcast) {
     for (const auto& sib : result.dl.bc.sibs) {
-      entries.push(make_sib_info_log_entry(sib));
+      checked_push(make_sib_info_log_entry(sib));
     }
   }
   for (const auto& rar : result.dl.rar_grants) {
-    entries.push(make_rar_info_log_entry(rar));
+    checked_push(make_rar_info_log_entry(rar));
   }
   for (const auto& ue_msg : result.dl.ue_grants) {
-    entries.push(make_ue_dl_msg_info_log_entry(ue_msg));
+    checked_push(make_ue_dl_msg_info_log_entry(ue_msg));
   }
   for (const auto& ue_msg : result.ul.puschs) {
-    entries.push(make_ue_ul_msg_info_log_entry(ue_msg));
+    checked_push(make_ue_ul_msg_info_log_entry(ue_msg));
   }
   for (const auto& pg : result.dl.paging_grants) {
-    entries.push(make_paging_info_log_entry(pg));
+    checked_push(make_paging_info_log_entry(pg));
   }
 
   return make_formattable([entries = std::move(entries)](auto& ctx) {
@@ -444,50 +505,75 @@ static auto make_rar_debug_log_entry(const rar_information& rar_info)
 
 static auto make_ue_dl_msg_debug_log_entry(const dl_msg_alloc& ue_grant)
 {
-  return make_formattable([ue_grant](auto& ctx) {
-    const auto& pdsch = ue_grant.pdsch_cfg;
+  // Capture only the fields needed for formatting instead of the entire dl_msg_alloc struct (~2.5 KiB),
+  // which exceeds the type_list_buffer_stream segment size (2048 bytes) and would be silently dropped.
+  std::optional<precoding_matrix_indicator> first_prg;
+  if (ue_grant.pdsch_cfg.precoding.has_value() and not ue_grant.pdsch_cfg.precoding.value().prg_infos.empty()) {
+    first_prg = ue_grant.pdsch_cfg.precoding->prg_infos[0];
+  }
+
+  // Capture second codeword fields if present.
+  const bool has_cw1 = ue_grant.pdsch_cfg.codewords.size() > 1;
+
+  return make_formattable([ue_idx     = ue_grant.context.ue_index,
+                           rnti       = ue_grant.pdsch_cfg.rnti,
+                           h_id       = ue_grant.pdsch_cfg.harq_id,
+                           rb         = ue_grant.pdsch_cfg.rbs,
+                           symbols    = ue_grant.pdsch_cfg.symbols,
+                           tbs        = ue_grant.pdsch_cfg.codewords[0].tb_size_bytes,
+                           mcs        = ue_grant.pdsch_cfg.codewords[0].mcs_index,
+                           rv         = ue_grant.pdsch_cfg.codewords[0].rv_index,
+                           new_data   = ue_grant.pdsch_cfg.codewords[0].new_data,
+                           nof_retxs  = ue_grant.context.nof_retxs,
+                           k1         = ue_grant.context.k1,
+                           nof_layers = ue_grant.pdsch_cfg.nof_layers,
+                           first_prg  = std::move(first_prg),
+                           has_cw1,
+                           tbs_cw1       = has_cw1 ? ue_grant.pdsch_cfg.codewords[1].tb_size_bytes : units::bytes{0},
+                           mcs_cw1       = has_cw1 ? ue_grant.pdsch_cfg.codewords[1].mcs_index : sch_mcs_index{0},
+                           rv_cw1        = has_cw1 ? ue_grant.pdsch_cfg.codewords[1].rv_index : uint8_t{0},
+                           new_data_cw1  = has_cw1 && ue_grant.pdsch_cfg.codewords[1].new_data,
+                           dl_bo         = ue_grant.context.buffer_occupancy,
+                           olla          = ue_grant.context.olla_offset,
+                           lc_grants     = ue_grant.tb_list.empty() ? static_vector<dl_msg_lc_info, MAX_LC_PER_TB>{}
+                                                                    : ue_grant.tb_list[0].lc_chs_to_sched,
+                           lc_grants_cw1 = ue_grant.tb_list.size() > 1
+                                               ? ue_grant.tb_list[1].lc_chs_to_sched
+                                               : static_vector<dl_msg_lc_info, MAX_LC_PER_TB>{}](auto& ctx) {
     fmt::format_to(ctx.out(),
                    "\n- UE PDSCH: ue={} c-rnti={} h_id={} rb={} symb={} cw[0]: tbs={} mcs={} rv={} nrtx={} k1={}",
-                   fmt::underlying(ue_grant.context.ue_index),
-                   pdsch.rnti,
-                   fmt::underlying(pdsch.harq_id),
-                   pdsch.rbs,
-                   pdsch.symbols,
-                   pdsch.codewords[0].tb_size_bytes,
-                   pdsch.codewords[0].mcs_index,
-                   pdsch.codewords[0].rv_index,
-                   ue_grant.context.nof_retxs,
-                   ue_grant.context.k1);
-    if (pdsch.codewords.size() > 1) {
-      fmt::format_to(ctx.out(),
-                     " cw[1]: tbs={} mcs={} rv={}",
-                     pdsch.codewords[1].tb_size_bytes,
-                     pdsch.codewords[1].mcs_index,
-                     pdsch.codewords[1].rv_index);
+                   fmt::underlying(ue_idx),
+                   rnti,
+                   fmt::underlying(h_id),
+                   rb,
+                   symbols,
+                   tbs,
+                   mcs,
+                   rv,
+                   nof_retxs,
+                   k1);
+    if (has_cw1) {
+      fmt::format_to(ctx.out(), " cw[1]: tbs={} mcs={} rv={}", tbs_cw1, mcs_cw1, rv_cw1);
     }
-    if (pdsch.precoding.has_value() and not pdsch.precoding.value().prg_infos.empty()) {
-      const auto& prg_type = pdsch.precoding->prg_infos[0];
-      fmt::format_to(ctx.out(), " ri={} {}", pdsch.nof_layers, precoding_matrix_indicator{prg_type});
+    if (first_prg.has_value()) {
+      fmt::format_to(ctx.out(), " ri={} {}", nof_layers, *first_prg);
     }
-    if (pdsch.codewords[0].new_data or (pdsch.codewords.size() > 1 and pdsch.codewords[1].new_data)) {
-      fmt::format_to(ctx.out(), " dl_bo={}", ue_grant.context.buffer_occupancy);
+    if (new_data or new_data_cw1) {
+      fmt::format_to(ctx.out(), " dl_bo={}", dl_bo);
     }
-    if (ue_grant.context.olla_offset.has_value()) {
-      fmt::format_to(ctx.out(), " olla={:.3}", *ue_grant.context.olla_offset);
+    if (olla.has_value()) {
+      fmt::format_to(ctx.out(), " olla={:.3}", *olla);
     }
-    if (not ue_grant.tb_list.empty()) {
-      for (const dl_msg_lc_info& lc : ue_grant.tb_list[0].lc_chs_to_sched) {
-        fmt::format_to(ctx.out(),
-                       "{}lcid={}: size={}",
-                       (&lc == &ue_grant.tb_list[0].lc_chs_to_sched.front()) ? " grants: " : ", ",
-                       lc.lcid,
-                       lc.sched_bytes);
+    if (not lc_grants.empty()) {
+      for (const dl_msg_lc_info& lc : lc_grants) {
+        fmt::format_to(
+            ctx.out(), "{}lcid={}: size={}", (&lc == &lc_grants.front()) ? " grants: " : ", ", lc.lcid, lc.sched_bytes);
       }
-      if (ue_grant.tb_list.size() > 1) {
-        for (const dl_msg_lc_info& lc : ue_grant.tb_list[1].lc_chs_to_sched) {
+      if (not lc_grants_cw1.empty()) {
+        for (const dl_msg_lc_info& lc : lc_grants_cw1) {
           fmt::format_to(ctx.out(),
                          "{}lcid={}: size={}",
-                         (&lc == &ue_grant.tb_list[1].lc_chs_to_sched.front()) ? " cw[1] grants: " : ", ",
+                         (&lc == &lc_grants_cw1.front()) ? " cw[1] grants: " : ", ",
                          lc.lcid,
                          lc.sched_bytes);
         }
@@ -672,7 +758,7 @@ static auto make_prach_debug_log_entry(const prach_occasion_info& prach)
   });
 }
 
-static auto make_debug_log_entry(const sched_result& result, bool log_broadcast)
+static auto make_debug_log_entry(const sched_result& result, bool log_broadcast, bool& push_failed)
 {
   using ssb_entry_t      = decltype(make_ssb_debug_log_entry(std::declval<ssb_information>()));
   using dl_pdcch_entry_t = decltype(make_dl_pdcch_log_entry(std::declval<pdcch_dl_information>()));
@@ -701,46 +787,52 @@ static auto make_debug_log_entry(const sched_result& result, bool log_broadcast)
                                          prach_entry_t>::make(get_default_fallback_byte_buffer_segment_pool())
                      .value();
 
+  auto checked_push = [&entries, &push_failed](auto&& entry) {
+    if (entries.push(std::forward<decltype(entry)>(entry)) == nullptr) {
+      push_failed = true;
+    }
+  };
+
   if (log_broadcast) {
     for (const auto& ssb : result.dl.bc.ssb_info) {
-      entries.push(make_ssb_debug_log_entry(ssb));
+      checked_push(make_ssb_debug_log_entry(ssb));
     }
     for (const auto& csi : result.dl.csi_rs) {
-      entries.push(make_csi_rs_log_entry(csi));
+      checked_push(make_csi_rs_log_entry(csi));
     }
     for (const auto& sib : result.dl.bc.sibs) {
-      entries.push(make_sib_debug_log_entry(sib));
+      checked_push(make_sib_debug_log_entry(sib));
     }
   }
   for (const auto& pdcch : result.dl.dl_pdcchs) {
     if (log_broadcast or pdcch.ctx.rnti != rnti_t::SI_RNTI) {
-      entries.push(make_dl_pdcch_log_entry(pdcch));
+      checked_push(make_dl_pdcch_log_entry(pdcch));
     }
   }
   for (const auto& pdcch : result.dl.ul_pdcchs) {
-    entries.push(make_ul_pdcch_log_entry(pdcch));
+    checked_push(make_ul_pdcch_log_entry(pdcch));
   }
   for (const auto& rar : result.dl.rar_grants) {
-    entries.push(make_rar_debug_log_entry(rar));
+    checked_push(make_rar_debug_log_entry(rar));
   }
   for (const auto& grant : result.dl.ue_grants) {
-    entries.push(make_ue_dl_msg_debug_log_entry(grant));
+    checked_push(make_ue_dl_msg_debug_log_entry(grant));
   }
   for (const auto& pg : result.dl.paging_grants) {
-    entries.push(make_paging_debug_log_entry(pg));
+    checked_push(make_paging_debug_log_entry(pg));
   }
   for (const auto& pusch : result.ul.puschs) {
-    entries.push(make_pusch_debug_log_entry(pusch));
+    checked_push(make_pusch_debug_log_entry(pusch));
   }
   for (const auto& pucch : result.ul.pucchs) {
-    entries.push(make_pucch_debug_log_entry(pucch));
+    checked_push(make_pucch_debug_log_entry(pucch));
   }
   for (const auto& srs : result.ul.srss) {
-    entries.push(make_srs_debug_log_entry(srs));
+    checked_push(make_srs_debug_log_entry(srs));
   }
   if (log_broadcast) {
     for (const auto& prach : result.ul.prachs) {
-      entries.push(make_prach_debug_log_entry(prach));
+      checked_push(make_prach_debug_log_entry(prach));
     }
   }
 
@@ -784,6 +876,7 @@ void scheduler_result_logger::log_debug(const sched_result& result, std::chrono:
     const unsigned nof_pucchs       = result.ul.pucchs.size();
     const unsigned nof_failed_pdcch = result.failed_attempts.dl_pdcch + result.failed_attempts.ul_pdcch;
     const unsigned nof_failed_uci   = result.failed_attempts.uci;
+    bool           push_failed      = false;
     logger.debug("Slot decisions pci={} t={}us ({} PDSCH{}, {} PUSCH{}, {} PUCCH{}, {} attempted PDCCH{}, {} attempted "
                  "UCI{}):{}",
                  pci,
@@ -798,7 +891,10 @@ void scheduler_result_logger::log_debug(const sched_result& result, std::chrono:
                  nof_failed_pdcch == 1 ? "" : "s",
                  nof_failed_uci,
                  nof_failed_uci == 1 ? "" : "s",
-                 make_debug_log_entry(result, log_broadcast));
+                 make_debug_log_entry(result, log_broadcast, push_failed));
+    if (push_failed) {
+      logger.error("Scheduler result log entry exceeded segment size and was dropped");
+    }
   }
 }
 
@@ -815,8 +911,9 @@ void scheduler_result_logger::log_info(const sched_result& result, std::chrono::
     if (log_broadcast) {
       nof_pdschs += result.dl.bc.sibs.size();
     }
-    const unsigned nof_puschs = result.ul.puschs.size();
-    const unsigned nof_pucchs = result.ul.pucchs.size();
+    const unsigned nof_puschs  = result.ul.puschs.size();
+    const unsigned nof_pucchs  = result.ul.pucchs.size();
+    bool           push_failed = false;
     logger.info("Slot decisions pci={} t={}us ({} PDSCH{}, {} PUSCH{}, {} PUCCH{}): {}",
                 pci,
                 decision_latency.count(),
@@ -826,7 +923,10 @@ void scheduler_result_logger::log_info(const sched_result& result, std::chrono::
                 nof_puschs == 1 ? "" : "s",
                 nof_pucchs,
                 nof_pucchs == 1 ? "" : "s",
-                make_info_log_entry(result, log_broadcast));
+                make_info_log_entry(result, log_broadcast, push_failed));
+    if (push_failed) {
+      logger.error("Scheduler result log entry exceeded segment size and was dropped");
+    }
   }
 }
 

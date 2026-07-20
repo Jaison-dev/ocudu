@@ -29,9 +29,13 @@ si_scheduling_config ocudu::odu::make_si_scheduling_info_config(const du_cell_co
     sched_req.si_window_len_slots = du_cfg.si.si_config->si_window_len_slots;
     sched_req.si_messages.resize(du_cfg.si.si_config->si_sched_info.size());
     for (unsigned i = 0, sz = du_cfg.si.si_config->si_sched_info.size(); i != sz; ++i) {
-      sched_req.si_messages[i].period_radio_frames = du_cfg.si.si_config->si_sched_info[i].si_period_radio_frames;
-      sched_req.si_messages[i].msg_len             = si_message_lens[i];
-      sched_req.si_messages[i].si_window_position  = du_cfg.si.si_config->si_sched_info[i].si_window_position;
+      const auto& si_sched = du_cfg.si.si_config->si_sched_info[i];
+
+      sched_req.si_messages[i].period_radio_frames      = si_sched.si_period_radio_frames;
+      sched_req.si_messages[i].msg_len                  = si_message_lens[i];
+      sched_req.si_messages[i].si_window_position       = si_sched.si_window_position;
+      sched_req.si_messages[i].requires_activation      = si_sched.requires_activation;
+      sched_req.si_messages[i].test_mode_auto_broadcast = si_sched.auto_broadcast;
     }
   }
 

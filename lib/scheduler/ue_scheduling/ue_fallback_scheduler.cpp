@@ -343,7 +343,6 @@ ue_fallback_scheduler::schedule_dl_srb(cell_resource_allocator&              res
                                        ue&                                   u,
                                        std::optional<dl_harq_process_handle> h_dl_retx)
 {
-  const auto& bwp_cfg_common = cell_cfg.params.dl_cfg_common.init_dl_bwp;
   // Search valid PDSCH time domain resource.
 
   const bool is_retx = h_dl_retx.has_value();
@@ -409,8 +408,7 @@ ue_fallback_scheduler::schedule_dl_srb(cell_resource_allocator&              res
 
     // Instead of looping through all pdsch_time_res_idx values, pick the one with the largest number of symbols that
     // fits within the current DL slots.
-    std::optional<unsigned> time_res_idx =
-        get_pdsch_time_res_idx(bwp_cfg_common.pdsch_common, pdsch_alloc.slot, h_dl_retx);
+    std::optional<unsigned> time_res_idx = get_pdsch_time_res_idx(pdsch_alloc.slot, h_dl_retx);
     if (not time_res_idx.has_value()) {
       continue;
     }
@@ -982,112 +980,100 @@ ue_fallback_scheduler::ul_srb_sched_outcome ue_fallback_scheduler::schedule_ul_u
   }
 
   // Fetch applicable PUSCH Time Domain resource index list.
-  // NOTE: We run cell_cfg.ul_cfg_common.init_ul_bwp.pusch_cfg_common.has_value() sanity check in the constructor.
-  constexpr bool                                                       is_fallback = true;
-  static_vector<uint8_t, pusch_constants::MAX_NOF_PUSCH_TD_RES_ALLOCS> pusch_td_res_index_list =
-      get_pusch_td_resource_indices(
-          pdcch_slot,
-          cell_cfg.params.tdd_cfg,
-          cell_cfg.params.ul_cfg_common.init_ul_bwp.pusch_cfg_common.value().pusch_td_alloc_list,
-          cell_cfg.init_bwp.ul.td_mapper().dedicated_k1_candidates()[0],
-          is_fallback);
+  auto pusch_td_res_index_list = cell_cfg.init_bwp.ul.td_mapper().pusch_td_res_indices(pdcch_slot.count());
 
   if (is_retx) {
     ocudu_sanity_check(h_ul_retx->get_grant_params().dci_cfg_type == dci_ul_rnti_config_type::c_rnti_f0_0,
                        "Invalid DCI type for UL retransmission for fallback UE");
   }
-  static_vector<const search_space_info*, MAX_NOF_SEARCH_SPACE_PER_BWP> search_spaces =
-      u.get_pcell().get_active_ul_search_spaces(pdcch_slot, dci_ul_rnti_config_type::c_rnti_f0_0);
 
-  for (const auto* ss : search_spaces) {
-    for (uint8_t pusch_td_res_idx : pusch_td_res_index_list) {
-      const pusch_time_domain_resource_allocation& pusch_td    = ss->pusch_time_domain_list[pusch_td_res_idx];
-      cell_slot_resource_allocator&                pusch_alloc = res_alloc[pusch_td.k2 + cell_cfg.ntn_cs_koffset];
-      const slot_point                             pusch_slot  = pusch_alloc.slot;
+  auto& ue_cell = u.get_pcell();
+  if (ue_cell.get_active_ul_search_spaces(pdcch_slot, dci_ul_rnti_config_type::c_rnti_f0_0).empty()) {
+    // No active UL SearchSpace found for this UE in this slot.
+    return ul_srb_sched_outcome::next_ue;
+  }
 
-      if (not cell_cfg.is_ul_enabled(pusch_slot)) {
-        continue;
-      }
+  for (uint8_t pusch_td_res_idx : pusch_td_res_index_list) {
+    const pusch_time_domain_resource_allocation& pusch_td =
+        cell_cfg.init_bwp.ul.td_mapper().pusch_td_resources()[pusch_td_res_idx];
+    cell_slot_resource_allocator& pusch_alloc = res_alloc[pusch_td.k2 + cell_cfg.ntn_cs_koffset];
+    const slot_point              pusch_slot  = pusch_alloc.slot;
 
-      const unsigned start_ul_symbols =
-          NOF_OFDM_SYM_PER_SLOT_NORMAL_CP - cell_cfg.get_nof_ul_symbol_per_slot(pusch_slot);
+    // If it is a retx, we need to ensure we use a time_domain_resource with the same number of symbols as used for
+    // the first transmission.
+    if (is_retx and pusch_td.symbols.length() != h_ul_retx->get_grant_params().nof_symbols) {
+      continue;
+    }
 
-      // If it is a retx, we need to ensure we use a time_domain_resource with the same number of symbols as used for
-      // the first transmission.
-      const bool sym_length_match_prev_grant_for_retx =
-          is_retx ? pusch_td.symbols.length() == h_ul_retx->get_grant_params().nof_symbols : true;
-      if (pusch_td.symbols.start() < start_ul_symbols or
-          pusch_td.symbols.stop() > (start_ul_symbols + cell_cfg.get_nof_ul_symbol_per_slot(pusch_slot)) or
-          !sym_length_match_prev_grant_for_retx) {
-        // Try next PUSCH time domain resource value.
-        continue;
-      }
+    if (not ue_cell.is_pusch_enabled(pdcch_slot, pusch_slot)) {
+      // Skip PUSCH as the UE is not in conditions to receive it in this slot.
+      continue;
+    }
 
-      // When checking the number of remaining grants for PUSCH, take into account that the PUCCH grants for this UE
-      // will be removed when multiplexing the UCI on PUSCH.
-      const auto max_puschs = std::min<unsigned>(
-          {static_cast<unsigned>(pusch_alloc.result.ul.puschs.capacity()),
-           expert_cfg.max_puschs_per_slot,
-           expert_cfg.max_ul_grants_per_slot - static_cast<unsigned>(pusch_alloc.result.ul.pucchs.size())});
-      if (pusch_alloc.result.ul.puschs.size() >= max_puschs) {
-        logger.info("ue={} rnti={}: Failed to allocate fallback PUSCH grant in slot={}. Cause: Max number of UL "
-                    "grants per slot {} was reached.",
-                    u.ue_index,
-                    u.crnti,
-                    pusch_alloc.slot,
-                    max_puschs);
-        continue;
-      }
+    // When checking the number of remaining grants for PUSCH, take into account that the PUCCH grants for this UE
+    // will be removed when multiplexing the UCI on PUSCH.
+    const auto max_puschs = std::min<unsigned>(
+        {static_cast<unsigned>(pusch_alloc.result.ul.puschs.capacity()),
+         expert_cfg.max_puschs_per_slot,
+         expert_cfg.max_ul_grants_per_slot - static_cast<unsigned>(pusch_alloc.result.ul.pucchs.size())});
+    if (pusch_alloc.result.ul.puschs.size() >= max_puschs) {
+      logger.info("ue={} rnti={}: Failed to allocate fallback PUSCH grant in slot={}. Cause: Max number of UL "
+                  "grants per slot {} was reached.",
+                  u.ue_index,
+                  u.crnti,
+                  pusch_alloc.slot,
+                  max_puschs);
+      continue;
+    }
 
-      const bool existing_pusch =
-          pusch_alloc.result.ul.puschs.end() !=
-          std::find_if(pusch_alloc.result.ul.puschs.begin(),
-                       pusch_alloc.result.ul.puschs.end(),
-                       [rnti = u.crnti](const ul_sched_info& pusch) { return pusch.pusch_cfg.rnti == rnti; });
+    const bool existing_pusch =
+        pusch_alloc.result.ul.puschs.end() !=
+        std::find_if(pusch_alloc.result.ul.puschs.begin(),
+                     pusch_alloc.result.ul.puschs.end(),
+                     [rnti = u.crnti](const ul_sched_info& pusch) { return pusch.pusch_cfg.rnti == rnti; });
 
-      if (existing_pusch) {
-        // Only one PUSCH per UE per slot.
-        continue;
-      }
+    if (existing_pusch) {
+      // Only one PUSCH per UE per slot.
+      continue;
+    }
 
-      span<const pucch_info> pucchs         = pusch_alloc.result.ul.pucchs.unsorted();
-      const auto*            existing_pucch = std::find_if(
+    span<const pucch_info> pucchs         = pusch_alloc.result.ul.pucchs.unsorted();
+    const auto*            existing_pucch = std::find_if(
+        pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) { return pucch.crnti == rnti; });
+
+    bool remove_pucch = false;
+    if (existing_pucch != pucchs.end()) {
+      auto existing_pucch_count = std::count_if(
           pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) { return pucch.crnti == rnti; });
 
-      bool remove_pucch = false;
-      if (existing_pucch != pucchs.end()) {
-        auto existing_pucch_count = std::count_if(
-            pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) { return pucch.crnti == rnti; });
-
-        // [Implementation-defined]
-        // Given that we don't support multiplexing of UCI on PUSCH at this point, removal of an existing PUCCH grant
-        // requires careful consideration since we can have multiple PUCCH grants. Following are the possible options:
-        //
-        // - PUCCH common only (very unlikely, but a possibility)
-        // - PUCCH common (1 HARQ bit) + 1 PUCCH F1 dedicated (1 HARQ bit)
-        // - PUCCH common (1 HARQ bit) + 2 PUCCH F1 dedicated (1 HARQ bit, 1 HARQ bit + SR bit)
-        // - PUCCH common (1 HARQ bit) + 1 PUCCH F2 dedicated (with CSI + HARQ bit)
-        // - PUCCH F1 dedicated only (SR bit)
-        // - PUCCH F2 dedicated only (CSI)
-        //
-        // We remove PUCCH grant only if there exists only ONE PUCCH grant, and it's a PUCCH F1 dedicated with only SR
-        // bit.
-        if (existing_pucch_count > 0) {
-          if (existing_pucch_count == 1 and existing_pucch->format() == pucch_format::FORMAT_1 and
-              existing_pucch->uci_bits.sr_bits != sr_nof_bits::no_sr and
-              existing_pucch->uci_bits.harq_ack_nof_bits == 0) {
-            // No PUSCH in slots with PUCCH. We cannot remove the PUCCH here, as we need to make sure the PUSCH will be
-            // allocated. If not, we risk removing a PUCCH with SR opportunity.
-            remove_pucch = true;
-          } else {
-            continue;
-          }
+      // [Implementation-defined]
+      // Given that we don't support multiplexing of UCI on PUSCH at this point, removal of an existing PUCCH grant
+      // requires careful consideration since we can have multiple PUCCH grants. Following are the possible options:
+      //
+      // - PUCCH common only (very unlikely, but a possibility)
+      // - PUCCH common (1 HARQ bit) + 1 PUCCH F1 dedicated (1 HARQ bit)
+      // - PUCCH common (1 HARQ bit) + 2 PUCCH F1 dedicated (1 HARQ bit, 1 HARQ bit + SR bit)
+      // - PUCCH common (1 HARQ bit) + 1 PUCCH F2 dedicated (with CSI + HARQ bit)
+      // - PUCCH F1 dedicated only (SR bit)
+      // - PUCCH F2 dedicated only (CSI)
+      //
+      // We remove PUCCH grant only if there exists only ONE PUCCH grant, and it's a PUCCH F1 dedicated with only SR
+      // bit.
+      if (existing_pucch_count > 0) {
+        if (existing_pucch_count == 1 and existing_pucch->format() == pucch_format::FORMAT_1 and
+            existing_pucch->uci_bits.sr_bits != sr_nof_bits::no_sr and
+            existing_pucch->uci_bits.harq_ack_nof_bits == 0) {
+          // No PUSCH in slots with PUCCH. We cannot remove the PUCCH here, as we need to make sure the PUSCH will be
+          // allocated. If not, we risk removing a PUCCH with SR opportunity.
+          remove_pucch = true;
+        } else {
+          continue;
         }
       }
-      ul_srb_sched_outcome outcome = schedule_ul_srb(u, res_alloc, pusch_td_res_idx, pusch_td, h_ul_retx, remove_pucch);
-      if (outcome != ul_srb_sched_outcome::next_slot) {
-        return outcome;
-      }
+    }
+    ul_srb_sched_outcome outcome = schedule_ul_srb(u, res_alloc, pusch_td_res_idx, pusch_td, h_ul_retx, remove_pucch);
+    if (outcome != ul_srb_sched_outcome::next_slot) {
+      return outcome;
     }
   }
   return ul_srb_sched_outcome::next_ue;
@@ -1339,26 +1325,18 @@ void ue_fallback_scheduler::fill_ul_srb_grant(ue&                               
 
 const pdsch_time_domain_resource_allocation& ue_fallback_scheduler::get_pdsch_td_cfg(unsigned pdsch_time_res_idx) const
 {
-  return cell_cfg.params.dl_cfg_common.init_dl_bwp.pdsch_common.pdsch_td_alloc_list[pdsch_time_res_idx];
+  // Fallback scheduling always relies on DCI format 1_0, so only the common PDSCH TD resource list applies.
+  return cell_cfg.init_bwp.dl.td_mapper().common_pdsch_td_resources()[pdsch_time_res_idx];
 }
 
 std::optional<unsigned>
-ue_fallback_scheduler::get_pdsch_time_res_idx(const pdsch_config_common&                   pdsch_cfg,
-                                              slot_point                                   sl_tx,
+ue_fallback_scheduler::get_pdsch_time_res_idx(slot_point                                   sl_tx,
                                               const std::optional<dl_harq_process_handle>& h_dl_retx) const
 {
   std::optional<unsigned> candidate_pdsch_time_res_idx;
-  for (unsigned time_res_idx = 0; time_res_idx != pdsch_cfg.pdsch_td_alloc_list.size(); ++time_res_idx) {
+  auto pdsch_td_res_indices = cell_cfg.init_bwp.dl.td_mapper().common_pdsch_td_res_indices(sl_tx.count());
+  for (uint8_t time_res_idx : pdsch_td_res_indices) {
     const pdsch_time_domain_resource_allocation& pdsch_td_cfg = get_pdsch_td_cfg(time_res_idx);
-    // Check whether PDSCH time domain resource does not overlap with CORESET.
-    if (pdsch_td_cfg.symbols.start() < ss_cfg.get_first_symbol_index() + cs_cfg.duration()) {
-      continue;
-    }
-
-    // Check whether PDSCH time domain resource fits in DL symbols of the slot.
-    if (pdsch_td_cfg.symbols.stop() > cell_cfg.get_nof_dl_symbol_per_slot(sl_tx)) {
-      continue;
-    }
 
     // For retransmissions, we want to make sure we use the same number of symbols as the original transmission.
     if (h_dl_retx.has_value()) {
@@ -1368,6 +1346,7 @@ ue_fallback_scheduler::get_pdsch_time_res_idx(const pdsch_config_common&        
       candidate_pdsch_time_res_idx = time_res_idx;
       return candidate_pdsch_time_res_idx;
     }
+
     // For new transmissions, we want to search for the PDSCH time domain resource with the largest number of symbols.
     if (candidate_pdsch_time_res_idx.has_value() and
         pdsch_td_cfg.symbols.length() < get_pdsch_td_cfg(candidate_pdsch_time_res_idx.value()).symbols.length()) {

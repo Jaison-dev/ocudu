@@ -4,6 +4,7 @@
 
 #include "du_high_config_yaml_writer.h"
 #include "apps/helpers/metrics/metrics_config_yaml_writer.h"
+#include "apps/helpers/ntn/ntn_config_yaml_writer.h"
 #include "du_high_config.h"
 #include "ntn/du_high_ntn_config_yaml_writer.h"
 #include "ocudu/adt/span.h"
@@ -80,6 +81,13 @@ static YAML::Node build_du_section(const du_high_unit_config& config)
   YAML::Node node;
 
   node["warn_on_drop"] = config.warn_on_drop;
+
+  YAML::Node rlc_node;
+  rlc_node["drb_rx_window_seg_pool_size"] = config.rlc_cfg.drb_rx_window_seg_pool_size;
+  rlc_node["drb_tx_window_seg_pool_size"] = config.rlc_cfg.drb_tx_window_seg_pool_size;
+  rlc_node["srb_rx_window_seg_pool_size"] = config.rlc_cfg.srb_rx_window_seg_pool_size;
+  rlc_node["srb_tx_window_seg_pool_size"] = config.rlc_cfg.srb_tx_window_seg_pool_size;
+  node["rlc"]                             = rlc_node;
 
   return node;
 }
@@ -467,12 +475,17 @@ static YAML::Node build_du_high_prach_section(const du_high_unit_rach_config& co
   node["zero_correlation_zone"]     = config.zero_correlation_zone;
   node["fixed_msg3_mcs"]            = config.fixed_msg3_mcs;
   node["max_msg3_harq_retx"]        = config.max_msg3_harq_retx;
-  node["preamble_rx_target_pw"]     = config.preamble_rx_target_pw;
-  node["preamble_trans_max"]        = static_cast<unsigned>(config.preamble_trans_max);
-  node["power_ramping_step_db"]     = static_cast<unsigned>(config.power_ramping_step_db);
-  node["nof_ssb_per_ro"]            = static_cast<unsigned>(ssb_per_rach_occ_to_float(config.nof_ssb_per_ro));
-  node["nof_cb_preambles_per_ssb"]  = static_cast<unsigned>(config.nof_cb_preambles_per_ssb);
-  node["nof_prach_guardbands_rbs"]  = config.nof_prach_guardbands_rbs;
+  if (config.backoff_indicator_snr_threshold.has_value()) {
+    node["backoff_indicator_snr_threshold"] = config.backoff_indicator_snr_threshold.value();
+  }
+  node["backoff_indicator_max_preambles"] = config.backoff_indicator_max_preambles;
+  node["backoff_indicator_duration_ms"]   = config.backoff_indicator_duration_ms;
+  node["preamble_rx_target_pw"]           = config.preamble_rx_target_pw;
+  node["preamble_trans_max"]              = static_cast<unsigned>(config.preamble_trans_max);
+  node["power_ramping_step_db"]           = static_cast<unsigned>(config.power_ramping_step_db);
+  node["nof_ssb_per_ro"]                  = static_cast<unsigned>(ssb_per_rach_occ_to_float(config.nof_ssb_per_ro));
+  node["nof_cb_preambles_per_ssb"]        = static_cast<unsigned>(config.nof_cb_preambles_per_ssb);
+  node["nof_prach_guardbands_rbs"]        = config.nof_prach_guardbands_rbs;
   for (auto id : config.ports) {
     node["ports"].push_back(static_cast<unsigned>(id));
   }
@@ -591,8 +604,13 @@ static YAML::Node build_du_high_csi_section(const du_high_unit_csi_config& confi
 
 static void fill_du_high_sched_expert_section(YAML::Node& node, const du_high_unit_scheduler_config& config)
 {
+  YAML::Node sched_node;
+  sched_node["nof_preselected_newtx_ues"] = config.nof_preselected_newtx_ues;
+  sched_node["paging_mcs_index"]          = config.paging_mcs_index;
+  sched_node["paging_dci_aggr_lev"]       = config.paging_dci_aggr_lev;
+  sched_node["max_paging_retries"]        = config.max_paging_retries;
+
   if (config.policy_cfg.has_value() and std::holds_alternative<time_qos_scheduler_config>(*config.policy_cfg)) {
-    YAML::Node sched_node;
     YAML::Node policy_node;
     YAML::Node policy_pf_node;
     policy_pf_node["pf_fairness_coeff"] = std::get<time_qos_scheduler_config>(*config.policy_cfg).pf_fairness_coeff;
@@ -600,8 +618,8 @@ static void fill_du_high_sched_expert_section(YAML::Node& node, const du_high_un
 
     policy_node["qos_sched"] = policy_pf_node;
     sched_node["policy"]     = policy_node;
-    node["scheduler"]        = sched_node;
   }
+  node["scheduler"] = sched_node;
 }
 
 static YAML::Node build_du_high_srs_section(const du_high_unit_srs_config& config)
@@ -753,7 +771,7 @@ static void fill_du_high_um_bidir_section(YAML::Node node, const du_high_unit_rl
   }
 }
 
-static void fill_du_high_rlc_qos_section(YAML::Node node, const du_high_unit_rlc_config& config)
+static void fill_du_high_rlc_qos_section(YAML::Node node, const du_high_unit_rlc_bearer_config& config)
 {
   node["mode"] = config.mode;
   if (config.mode == "am") {

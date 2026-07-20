@@ -103,6 +103,7 @@ public:
   void handle_ue_config_applied(du_ue_index_t ue_index) override {}
   void handle_ue_deactivation_request(du_ue_index_t ue_index) override {}
   void handle_si_update_request(const si_scheduling_update_request& req) override {}
+  void handle_pws_broadcast_indication(const pws_broadcast_request& req) override {}
   void handle_ul_bsr_indication(const ul_bsr_indication_message& bsr) override {}
   void handle_crc_indication(const ul_crc_indication& crc) override {}
   void handle_uci_indication(const uci_indication& uci) override {}
@@ -165,6 +166,22 @@ public:
   }
 
   void handle_si_change_indication(const si_scheduling_update_request& request) override {}
+
+  unsigned                nof_pws_broadcast_indications = 0;
+  unsigned                last_pws_si_msg_idx           = 0;
+  std::optional<unsigned> last_pws_nof_segments;
+  units::bytes            last_pws_msg_len{0};
+
+  void handle_pws_broadcast_indication(du_cell_index_t         cell_idx,
+                                       unsigned                si_msg_idx,
+                                       std::optional<unsigned> nof_segments,
+                                       units::bytes            msg_len) override
+  {
+    ++nof_pws_broadcast_indications;
+    last_pws_si_msg_idx   = si_msg_idx;
+    last_pws_nof_segments = nof_segments;
+    last_pws_msg_len      = msg_len;
+  }
 
   void handle_slice_reconfiguration_request(const du_cell_slice_reconfig_request& req) override {}
 };
