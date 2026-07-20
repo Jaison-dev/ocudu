@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "sctp_network_server_impl.h"
+#include "sctp_dtls.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/synchronization/sync_event.h"
 #include <netinet/sctp.h>
@@ -48,15 +49,15 @@ public:
 
     transport_layer_address::native_type dest_addr  = client_addr.native();
     int                                  bytes_sent = ::sctp_sendmsg(fd,
-                                    pdu_span.data(),
-                                    pdu_span.size(),
-                                    const_cast<struct sockaddr*>(dest_addr.addr),
-                                    dest_addr.addrlen,
-                                    htonl(ppid),
-                                    0,
-                                    stream_no,
-                                    0,
-                                    0);
+                                                                     pdu_span.data(),
+                                                                     pdu_span.size(),
+                                                                     const_cast<struct sockaddr*>(dest_addr.addr),
+                                                                     dest_addr.addrlen,
+                                                                     htonl(ppid),
+                                                                     0,
+                                                                     stream_no,
+                                                                     0,
+                                                                     0);
     if (bytes_sent == -1) {
       logger.error("{} assoc={}: Closing SCTP association. Cause: Couldn't send {} B of data. errno={}",
                    if_name,
@@ -80,15 +81,15 @@ private:
     // Send EOF to SCTP client.
     transport_layer_address::native_type dest_addr  = client_addr.native();
     int                                  bytes_sent = ::sctp_sendmsg(fd,
-                                    nullptr,
-                                    0,
-                                    const_cast<struct sockaddr*>(dest_addr.addr),
-                                    dest_addr.addrlen,
-                                    htonl(ppid),
-                                    SCTP_EOF,
-                                    stream_no,
-                                    0,
-                                    0);
+                                                                     nullptr,
+                                                                     0,
+                                                                     const_cast<struct sockaddr*>(dest_addr.addr),
+                                                                     dest_addr.addrlen,
+                                                                     htonl(ppid),
+                                                                     SCTP_EOF,
+                                                                     stream_no,
+                                                                     0,
+                                                                     0);
 
     if (bytes_sent == -1) {
       // Failed to send EOF.
@@ -159,7 +160,16 @@ void sctp_network_server_impl::stop()
 
 bool sctp_network_server_impl::create_and_bind()
 {
-  return this->create_and_bind_common();
+  if (not this->create_and_bind_common()) {
+    return false;
+  }
+  if (OCUDU_DTLS_SCTP_SUPPORT and dtls_cfg.has_value()) {
+    dtls_ctxt = create_dtls_context(*dtls_cfg);
+    if (not dtls_ctxt->init(socket.fd().value())) {
+      report_error("Could not initialize DTLS context in SCTP gateway. if={}", node_cfg.if_name);
+    }
+  }
+  return true;
 }
 
 void sctp_network_server_impl::receive()
