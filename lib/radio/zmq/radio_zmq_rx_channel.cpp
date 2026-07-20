@@ -24,7 +24,7 @@ radio_zmq_rx_channel::radio_zmq_rx_channel(void*                      zmq_contex
   socket_type(config.socket_type),
   logger(ocudulog::fetch_basic_logger(config.channel_id_str, false)),
   circular_buffer(config.buffer_size),
-  buffer(config.buffer_size * sizeof(cf_t)),
+  buffer(config.buffer_size),
   notification_handler(notification_handler_),
   async_executor(async_executor_)
 {
@@ -126,7 +126,7 @@ void radio_zmq_rx_channel::send_request()
 void radio_zmq_rx_channel::receive_response()
 {
   // Otherwise, send samples over socket.
-  int sample_size = sizeof(cf_t);
+  int sample_size = sizeof(ci16_t);
   int nbytes      = buffer.size() * sample_size;
   int n           = ::zmq_recv(sock, (void*)buffer.data(), nbytes, ZMQ_DONTWAIT);
 
@@ -226,7 +226,7 @@ void radio_zmq_rx_channel::run_async()
   }
 }
 
-void radio_zmq_rx_channel::receive(span<cf_t> data)
+void radio_zmq_rx_channel::receive(span<ci16_t> data)
 {
   auto token = stop_control.get_token();
   if (OCUDU_UNLIKELY(token.is_stop_requested())) {

@@ -8,8 +8,6 @@
 
 using namespace ocudu;
 
-/// Scaling factor for converting from complex float to 16-bit complex integer.
-static constexpr float scaling_factor_cf_to_ci16 = std::numeric_limits<int16_t>::max();
 /// Alignment timeout. Waits this time before padding zeros.
 static constexpr std::chrono::milliseconds RECEIVE_TS_ALIGN_TIMEOUT = std::chrono::milliseconds(100);
 
@@ -18,7 +16,7 @@ radio_zmq_rx_stream::radio_zmq_rx_stream(void*                         zmq_conte
                                          task_executor&                async_executor_,
                                          radio_zmq_tx_align_interface& tx_align_,
                                          radio_event_notifier&         notification_handler) :
-  tx_align(tx_align_), cf_buffer(config.buffer_size)
+  tx_align(tx_align_), cf_buffer(config.buffer_size), ci16_buffer(config.buffer_size)
 {
   channels.reserve(config.address.size());
   // For each channel...
@@ -82,13 +80,24 @@ baseband_gateway_receiver::metadata radio_zmq_rx_stream::receive(baseband_gatewa
 
   // Receive samples for each channel.
   for (unsigned channel_id = 0, channel_id_end = channels.size(); channel_id != channel_id_end; ++channel_id) {
-    span<cf_t> view = span<cf_t>(cf_buffer).first(data.get_channel_buffer(channel_id).size());
-    channels[channel_id]->receive(view);
-    float gain = channel_gains[channel_id].load(std::memory_order_relaxed);
-    if (gain != 1.0f) {
-      ocuduvec::sc_prod(view, view, gain);
+    span<ci16_t> out  = data.get_channel_buffer(channel_id);
+    float        gain = channel_gains[channel_id].load(std::memory_order_relaxed);
+
+    // Unity gain: receive the 16-bit samples directly into the output without conversion or copy.
+    if (gain == 1.0f) {
+      channels[channel_id]->receive(out);
+      continue;
     }
-    ocuduvec::convert(data.get_channel_buffer(channel_id), view, scaling_factor_cf_to_ci16);
+
+    // Non-unity gain: receive into a scratch buffer, then apply the gain in the floating-point domain. The convert()
+    // scale of 1.0 means "cast int16<->float with no rescaling" (it cancels across the round trip), so the only
+    // operation applied to the samples is the gain multiply.
+    span<ci16_t> tmp  = span<ci16_t>(ci16_buffer).first(out.size());
+    span<cf_t>   view = span<cf_t>(cf_buffer).first(out.size());
+    channels[channel_id]->receive(tmp);
+    ocuduvec::convert(view, tmp, 1.0f);
+    ocuduvec::sc_prod(view, view, gain);
+    ocuduvec::convert(out, view, 1.0f);
   }
 
   // Increment the number of samples.
