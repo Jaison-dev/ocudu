@@ -830,10 +830,14 @@ struct du_high_unit_sib_config {
     std::vector<freq_priority_slicing_config> freq_prio_list_slicing;
   };
 
-  /// \brief Earthquake and Tsunami Warning System (ETWS) message parameters.
+  /// \brief Earthquake and Tsunami Warning System (ETWS) message parameters, for testing purposes.
   ///
   /// ETWS messages are broadcasted over SIB 6 and SIB 7. SIB 6 carries the ETWS primary notification, while SIB-7
   /// carries the secondary notification.
+  ///
+  /// \remark Only used by cells that schedule SIB6/7 in their \ref si_sched_info. This is a testing aid, not part of
+  /// the real Write-Replace Warning feature: if set, SIB6/7 immediately and permanently broadcast this fixed content,
+  /// instead of staying dormant until an actual F1AP Write-Replace Warning is received.
   struct etws_config {
     /// \brief ETWS message ID (see \ref sib6_info::message_id). Values: {0, ..., 0xffff}
     /// \remark See TS23.041 Section 9.4.1.2.2 for a list of meaningful values.
@@ -858,16 +862,18 @@ struct du_high_unit_sib_config {
     /// \remark See TS23.038 Section 5 for a list of meaningful values.
     unsigned data_coding_scheme = 0x00;
     /// \brief ETWS warning message.
-    ///
-    /// Character support depends on the chosen coding scheme (see \ref data_coding_scheme).
-    ///
-    /// \remark Required if SIB-7 is scheduled in \ref si_sched_info, otherwise leave unset.
-    std::optional<std::string> warning_message;
+    /// \remark Character support depends on the chosen coding scheme (see \ref data_coding_scheme). Must not be
+    /// empty.
+    std::string warning_message = "Test ETWS warning message.";
   };
 
-  /// \brief Commercial Mobile Alert Service (CMAS) message parameters.
+  /// \brief Commercial Mobile Alert Service (CMAS) message parameters, for testing purposes.
   ///
   /// CMAS messages are broadcasted over SIB 8.
+  ///
+  /// \remark Only used by cells that schedule SIB8 in their \ref si_sched_info. This is a testing aid, not part of the
+  /// real Write-Replace Warning feature: if set, SIB8 immediately and permanently broadcasts this fixed content,
+  /// instead of staying dormant until an actual F1AP Write-Replace Warning is received.
   struct cmas_config {
     /// \brief CMAS message ID (see \ref sib8_info::message_id). Values: {0, ..., 0xffff}
     /// \remark See TS23.041 Section 9.4.1.2.2 for a list of meaningful values.
@@ -889,8 +895,9 @@ struct du_high_unit_sib_config {
     /// \remark See TS23.038 Section 5 for a list of meaningful values.
     unsigned data_coding_scheme = 0x00;
     /// \brief CMAS warning message.
-    /// \remark Character support depends on the chosen coding scheme (see \ref data_coding_scheme).
-    std::string warning_message;
+    /// \remark Character support depends on the chosen coding scheme (see \ref data_coding_scheme). Must not be
+    /// empty.
+    std::string warning_message = "Test CMAS warning message.";
   };
 
   struct sib_ue_timers_and_constants {

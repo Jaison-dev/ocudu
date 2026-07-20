@@ -2302,7 +2302,8 @@ static void configure_cli11_sib_args(CLI::App& app, du_high_unit_sib_config& sib
   };
   sib16_subcmd->parse_complete_callback(sib16_verify_callback);
 
-  CLI::App* etws_subcmd = add_subcommand(app, "etws", "ETWS configuration parameters");
+  CLI::App* etws_subcmd = add_subcommand(
+      app, "etws", "Testing parameters to automatically and permanently broadcast a fixed ETWS message over SIB6/7");
   static du_high_unit_sib_config::etws_config etws_cfg;
   configure_cli11_etws_args(*etws_subcmd, etws_cfg);
   auto etws_verify_callback = [&]() {
@@ -2316,7 +2317,8 @@ static void configure_cli11_sib_args(CLI::App& app, du_high_unit_sib_config& sib
   etws_subcmd->parse_complete_callback(etws_verify_callback);
 
   static du_high_unit_sib_config::cmas_config cmas_cfg;
-  CLI::App* cmas_subcmd = add_subcommand(app, "cmas", "CMAS configuration parameters");
+  CLI::App*                                   cmas_subcmd = add_subcommand(
+      app, "cmas", "Testing parameters to automatically and permanently broadcast a fixed CMAS message over SIB8");
   configure_cli11_cmas_args(*cmas_subcmd, cmas_cfg);
   auto cmas_verify_callback = [&]() {
     CLI::App* cmas_sub_cmd = app.get_subcommand("cmas");

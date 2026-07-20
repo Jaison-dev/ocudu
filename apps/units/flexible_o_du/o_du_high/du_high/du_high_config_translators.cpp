@@ -167,48 +167,37 @@ static sib5_info create_sib5_info(const du_high_unit_sib_config::sib5_config& co
   return sib5;
 }
 
-static sib6_info create_sib6_info(const du_high_unit_sib_config::etws_config& etws_cfg)
+static sib6_info create_sib6_info(const du_high_unit_sib_config::etws_config& cfg)
 {
   sib6_info sib6;
 
-  sib6.message_id    = etws_cfg.message_id;
-  sib6.serial_number = etws_cfg.serial_num;
-  sib6.warning_type  = etws_cfg.warning_type;
+  sib6.message_id    = cfg.message_id;
+  sib6.serial_number = cfg.serial_num;
+  sib6.warning_type  = cfg.warning_type;
 
   return sib6;
 }
 
-static sib7_info create_sib7_info(const du_high_unit_sib_config::etws_config& etws_cfg)
+static sib7_info create_sib7_info(const du_high_unit_sib_config::etws_config& cfg)
 {
-  if (!etws_cfg.warning_message.has_value()) {
-    report_error("Scheduled SIB-7 but no ETWS warning message is configured.");
-  }
-  if (etws_cfg.warning_message.value().empty()) {
-    report_error("Scheduled SIB-7 but ETWS warning message is empty.");
-  }
-
   sib7_info sib7;
 
-  sib7.message_id              = etws_cfg.message_id;
-  sib7.serial_number           = etws_cfg.serial_num;
-  sib7.data_coding_scheme      = etws_cfg.data_coding_scheme;
-  sib7.warning_message_segment = etws_cfg.warning_message.value();
+  sib7.message_id              = cfg.message_id;
+  sib7.serial_number           = cfg.serial_num;
+  sib7.data_coding_scheme      = cfg.data_coding_scheme;
+  sib7.warning_message_segment = cfg.warning_message;
 
   return sib7;
 }
 
-static sib8_info create_sib8_info(const du_high_unit_sib_config::cmas_config& cmas_cfg)
+static sib8_info create_sib8_info(const du_high_unit_sib_config::cmas_config& cfg)
 {
-  if (cmas_cfg.warning_message.empty()) {
-    report_error("Scheduled SIB-8 but CMAS warning message is empty.");
-  }
-
   sib8_info sib8;
 
-  sib8.message_id              = cmas_cfg.message_id;
-  sib8.serial_number           = cmas_cfg.serial_num;
-  sib8.data_coding_scheme      = cmas_cfg.data_coding_scheme;
-  sib8.warning_message_segment = cmas_cfg.warning_message;
+  sib8.message_id              = cfg.message_id;
+  sib8.serial_number           = cfg.serial_num;
+  sib8.data_coding_scheme      = cfg.data_coding_scheme;
+  sib8.warning_message_segment = cfg.warning_message;
   return sib8;
 }
 
@@ -423,14 +412,29 @@ static std::optional<si_scheduling_info_config> make_si_sched_info_config(const 
   // Set SIB mapping info.
   out.si_sched_info.resize(sib_cfg.si_sched_info.size());
   std::vector<uint8_t> sibs_included;
+  auto                 is_pws_sib = [](uint8_t t) { return t >= 6 && t <= 8; };
   for (unsigned i = 0; i != sib_cfg.si_sched_info.size(); ++i) {
     auto& out_si                  = out.si_sched_info[i];
     out_si.si_period_radio_frames = sib_cfg.si_sched_info[i].si_period_rf;
     out_si.sib_mapping_info.resize(sib_cfg.si_sched_info[i].sib_mapping_info.size());
     out_si.si_window_position = sib_cfg.si_sched_info[i].si_window_position;
-    for (unsigned j = 0; j != sib_cfg.si_sched_info[i].sib_mapping_info.size(); ++j) {
-      sibs_included.push_back(sib_cfg.si_sched_info[i].sib_mapping_info[j]);
-      out_si.sib_mapping_info[j] = static_cast<sib_type>(sibs_included.back());
+
+    const auto& sib_mapping_info = sib_cfg.si_sched_info[i].sib_mapping_info;
+    // An SI-message that carries SIB6/7/8 requires explicit activation before being scheduled: it keeps a reserved
+    // occasion in schedulingInfoList, but has no real content until an F1AP Write-Replace Warning activates it.
+    // Unless its (testing-only) content is explicitly configured, in which case it is broadcast right away,
+    // indefinitely.
+    out_si.requires_activation = std::any_of(sib_mapping_info.begin(), sib_mapping_info.end(), is_pws_sib);
+    if (out_si.requires_activation) {
+      out_si.auto_broadcast = std::any_of(sib_mapping_info.begin(), sib_mapping_info.end(), [&sib_cfg](uint8_t t) {
+        return t == 8 ? sib_cfg.cmas_cfg.has_value() : sib_cfg.etws_cfg.has_value();
+      });
+    }
+
+    for (unsigned j = 0; j != sib_mapping_info.size(); ++j) {
+      const uint8_t sib_id = sib_mapping_info[j];
+      sibs_included.push_back(sib_id);
+      out_si.sib_mapping_info[j] = static_cast<sib_type>(sib_id);
     }
   }
 
@@ -468,22 +472,19 @@ static std::optional<si_scheduling_info_config> make_si_sched_info_config(const 
       } break;
       case 6: {
         if (!sib_cfg.etws_cfg.has_value()) {
-          report_error("SIB-6 cannot be scheduled without ETWS config. Set the ETWS config or remove SIB-6 from "
-                       "the si_sched_info list");
+          continue;
         }
         item = create_sib6_info(sib_cfg.etws_cfg.value());
       } break;
       case 7: {
         if (!sib_cfg.etws_cfg.has_value()) {
-          report_error("SIB-7 cannot be scheduled without ETWS config. Set the ETWS config or remove SIB-7 from "
-                       "the si_sched_info list");
+          continue;
         }
         item = create_sib7_info(sib_cfg.etws_cfg.value());
       } break;
       case 8: {
         if (!sib_cfg.cmas_cfg.has_value()) {
-          report_error("SIB-8 cannot be scheduled without CMAS config. Set the CMAS config or remove SIB-8 from "
-                       "the si_sched_info list");
+          continue;
         }
         item = create_sib8_info(sib_cfg.cmas_cfg.value());
       } break;

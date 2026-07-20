@@ -22,6 +22,13 @@ struct si_message_scheduling_config {
   /// SI window position of the associated SI-message. See TS 38.331, \c SchedulingInfo2-r17. Values: {1,...,256}.
   /// \remark This field is only applicable for release 17 \c SI-SchedulingInfo.
   std::optional<unsigned> si_window_position;
+  /// \brief Whether this SI-message requires explicit activation before it is actually scheduled (e.g. PWS).
+  bool requires_activation = false;
+  /// \brief Whether this SI-message should be activated at cell startup and broadcast indefinitely, rather than
+  /// waiting for a Write-Replace Warning.
+  ///
+  /// Only meaningful when \c requires_activation is true. Used for test_mode-configured ETWS/CMAS content.
+  bool test_mode_auto_broadcast = false;
 };
 
 /// \brief Configuration of the SI message scheduling.

@@ -38,7 +38,7 @@ public:
   /// Notifier MAC -> DU manager.
   du_manager_mac_event_indicator mac_ev_notifier;
 
-  /// Notifier F1AP -> DU manager
+  /// Notifier F1AP -> DU manager.
   f1ap_du_configurator_adapter f1_to_du_notifier;
 
   /// Notifier F1AP -> MAC for paging PDUs.
@@ -65,6 +65,7 @@ du_high_impl::du_high_impl(const du_high_configuration& config_, const du_high_d
                      dependencies.exec_mapper->du_control_executor(),
                      dependencies.exec_mapper->ue_mapper(),
                      adapters->f1ap_paging_notifier,
+                     adapters->f1_to_du_notifier,
                      timers);
 
   mac = create_mac(mac_config{adapters->mac_ev_notifier,
