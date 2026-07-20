@@ -25,7 +25,10 @@ struct ntn_serving_cell_config {
   /// If present, overrides the epoch time SFN/subframe broadcast in SIB19. Usually not needed.
   std::optional<epoch_time_t> epoch_time;
   /// Validity duration for UL sync assistance info in seconds. Exempt from SI change determination.
-  std::optional<unsigned> ntn_ul_sync_validity_dur;
+  /// Per TS 38.331, ntn-UlSyncValidityDuration is mandatory present for the serving cell in SIB19 (Cond SIB19), so
+  /// this field is not optional.
+  /// [Implementation-defined] Defaults to the smallest allowed value.
+  unsigned ntn_ul_sync_validity_dur = 5;
 
   /// SIB19 fields tracked by SIB1 valuetag (changes require valuetag modification).
   /// Reference location for NTN quasi-Earth fixed cell (in degrees).
@@ -57,7 +60,13 @@ struct ntn_serving_cell_config {
 /// Neighbor NTN cell configuration: static (non-satellite-computed) fields only.
 /// Dynamic fields (ephemeris, ta_info, epoch_time) are filled by the generator from the orbital state.
 struct ntn_neighbor_cell_config {
-  unsigned                                 satellite_index;
+  unsigned satellite_index;
+  /// NR cell identity of the neighbour cell. Required to publish measurement-related NTN neighbour info
+  /// (ntn-NeighbourCellInfo-r18); ignored by the SIB19 path.
+  std::optional<nr_cell_identity> nci;
+  /// 2-D reference location of the neighbour cell (in degrees). Only used for measurement-related NTN neighbour info;
+  /// ignored by the SIB19 path.
+  std::optional<geodetic_coordinates_t>    reference_location;
   std::optional<arfcn_t>                   carrier_freq;
   std::optional<pci_t>                     phys_cell_id;
   std::optional<std::chrono::milliseconds> cell_specific_koffset;
@@ -80,6 +89,23 @@ struct ntn_sat_switch_config {
   std::optional<ntn_polarization_t>                          polarization;
   std::optional<bool>                                        ta_report;
   std::optional<bool>                                        use_state_vector;
+  /// Whether this sat-switch's target-satellite parameters get promoted to become the serving cell's NTN config at
+  /// the serving cell's t_service -- the moment the source satellite stops serving and the UE executes the switch
+  /// per TS 38.331 clause 5.7.19 -- in addition to being advertised in SIB19's SatSwitchWithReSync up to that
+  /// point. Requires ntn_cfg->t_service to be set. See derive_post_switch_config().
+  bool promote_to_serving = false;
+  /// When promote_to_serving is enabled, whether the pre-switch neighbor cell list (ncells) is kept unchanged in
+  /// the promoted config (true) or cleared (false), since neighbor relations from before the switch may not hold
+  /// for the new serving satellite. Has no effect when promote_to_serving is disabled.
+  bool promote_neighbors = false;
+};
+
+/// SIB19 scheduling information of a cell.
+struct ntn_si_scheduling_info {
+  unsigned si_msg_idx;
+  unsigned si_period_rf;
+  unsigned si_window_len_slots;
+  unsigned si_window_position;
 };
 
 /// NTN Cell configuration.
@@ -88,11 +114,14 @@ struct ntn_cell_config {
   nr_cell_global_id_t nr_cgi;
   /// Sector Id (4-14 bits).
   std::optional<unsigned> sector_id;
-  /// SIB19 scheduling information.
-  unsigned si_msg_idx;
-  unsigned si_period_rf;
-  unsigned si_window_len_slots;
-  unsigned si_window_position;
+  /// SIB19 scheduling information. Present when the manager broadcasts SIB19 for this cell (DU); the update period and
+  /// epoch time are then derived from the SI windows. Mutually exclusive with update_period.
+  std::optional<ntn_si_scheduling_info> si_sched;
+  /// Regeneration period, used when no SIB19 is scheduled for this cell (e.g. measurement-related NTN neighbour info
+  /// generation in the CU-CP). The epoch time is anchored to the current slot at each regeneration. Mutually exclusive
+  /// with si_sched. Keep well below 5.12 s (default 1 s): the info is delivered asynchronously via dedicated RRC, so a
+  /// stale epoch beyond that aliases to the wrong window given the 10-bit (10.24 s) EpochTime SFN wrap.
+  std::optional<std::chrono::milliseconds> update_period;
   /// NTN serving cell configuration (SIB19 fields and generation metadata). Absent for TN serving cells.
   std::optional<ntn_serving_cell_config> ntn_cfg;
   /// Satellite-switch target configuration. Absent if sat-switch is not configured and in TN serving cells.

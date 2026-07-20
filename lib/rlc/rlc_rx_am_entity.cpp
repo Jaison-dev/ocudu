@@ -16,12 +16,13 @@ rlc_rx_am_entity::rlc_rx_am_entity(gnb_du_id_t                       gnb_du_id,
                                    rlc_bearer_metrics_collector&     metrics_coll_,
                                    rlc_pcap&                         pcap_,
                                    task_executor&                    ue_executor_,
-                                   timer_manager&                    timers) :
+                                   timer_manager&                    timers,
+                                   rlc_drb_am_rx_window_seg_pool&    window_seg_pool) :
   rlc_rx_entity(gnb_du_id, ue_index, rb_id, upper_dn_, metrics_coll_, pcap_, ue_executor_, timers),
   cfg(config),
   mod(cardinality(to_number(cfg.sn_field_length))),
   am_window_size(window_size(to_number(cfg.sn_field_length))),
-  rx_window(logger, window_size(to_number(cfg.sn_field_length))),
+  rx_window(logger, window_size(to_number(cfg.sn_field_length)), window_seg_pool),
   status_buf({rlc_am_status_pdu(cfg.sn_field_length),
               rlc_am_status_pdu(cfg.sn_field_length),
               rlc_am_status_pdu(cfg.sn_field_length)}),
@@ -327,11 +328,19 @@ bool rlc_rx_am_entity::handle_full_data_sdu(const rlc_am_pdu_header& header, byt
   logger.log_debug("RX SDU. payload_len={} {}", payload.length(), header);
 
   // Add new SN to RX window if no segments have been received yet
-  rlc_rx_am_sdu_info& rx_sdu = rx_window.has_sn(header.sn) ? rx_window[header.sn] : ([&]() -> rlc_rx_am_sdu_info& {
-    rlc_rx_am_sdu_info& sdu = rx_window.add_sn(header.sn);
-    sdu.time_of_arrival     = std::chrono::steady_clock::now();
-    return sdu;
-  })();
+  bool new_sdu_added = false;
+  if (!rx_window.has_sn(header.sn)) {
+    new_sdu_added = rx_window.add_sn(header.sn);
+    if (!new_sdu_added) {
+      logger.log_warning("Dropped SDU, adding to RX window failed. sn={}", header.sn);
+      metrics.metrics_add_lost_pdus(1);
+      return false;
+    }
+  }
+  rlc_rx_am_sdu_info& rx_sdu = rx_window[header.sn];
+  if (new_sdu_added) {
+    rx_sdu.time_of_arrival = std::chrono::steady_clock::now();
+  }
 
   // Store the full SDU and flag it as complete.
   rx_sdu.sdu_data       = std::move(payload);
@@ -351,11 +360,19 @@ bool rlc_rx_am_entity::handle_segment_data_sdu(const rlc_am_pdu_header& header, 
   logger.log_debug("RX SDU segment. payload_len={} {}", payload.length(), header);
 
   // Add new SN to RX window if no segments have been received yet
-  rlc_rx_am_sdu_info& rx_sdu = rx_window.has_sn(header.sn) ? rx_window[header.sn] : ([&]() -> rlc_rx_am_sdu_info& {
-    rlc_rx_am_sdu_info& sdu = rx_window.add_sn(header.sn);
-    sdu.time_of_arrival     = std::chrono::steady_clock::now();
-    return sdu;
-  })();
+  bool new_sdu_added = false;
+  if (!rx_window.has_sn(header.sn)) {
+    new_sdu_added = rx_window.add_sn(header.sn);
+    if (!new_sdu_added) {
+      logger.log_warning("Dropped SDU segment, adding to RX window failed. sn={}", header.sn);
+      metrics.metrics_add_lost_pdus(1);
+      return false;
+    }
+  }
+  rlc_rx_am_sdu_info& rx_sdu = rx_window[header.sn];
+  if (new_sdu_added) {
+    rx_sdu.time_of_arrival = std::chrono::steady_clock::now();
+  }
 
   // Create SDU segment, to be stored later
   rlc_rx_am_sdu_segment segment = {};

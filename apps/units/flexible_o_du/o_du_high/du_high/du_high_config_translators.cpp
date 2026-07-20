@@ -11,6 +11,7 @@
 #include "ocudu/du/du_high/du_high_configuration.h"
 #include "ocudu/du/du_high/du_qos_config_helpers.h"
 #include "ocudu/du/du_update_config_helpers.h"
+#include "ocudu/ran/band_helper.h"
 #include "ocudu/ran/duplex_mode.h"
 #include "ocudu/ran/pdcch/pdcch_candidates.h"
 #include "ocudu/ran/prach/prach_configuration.h"
@@ -166,48 +167,37 @@ static sib5_info create_sib5_info(const du_high_unit_sib_config::sib5_config& co
   return sib5;
 }
 
-static sib6_info create_sib6_info(const du_high_unit_sib_config::etws_config& etws_cfg)
+static sib6_info create_sib6_info(const du_high_unit_sib_config::etws_config& cfg)
 {
   sib6_info sib6;
 
-  sib6.message_id    = etws_cfg.message_id;
-  sib6.serial_number = etws_cfg.serial_num;
-  sib6.warning_type  = etws_cfg.warning_type;
+  sib6.message_id    = cfg.message_id;
+  sib6.serial_number = cfg.serial_num;
+  sib6.warning_type  = cfg.warning_type;
 
   return sib6;
 }
 
-static sib7_info create_sib7_info(const du_high_unit_sib_config::etws_config& etws_cfg)
+static sib7_info create_sib7_info(const du_high_unit_sib_config::etws_config& cfg)
 {
-  if (!etws_cfg.warning_message.has_value()) {
-    report_error("Scheduled SIB-7 but no ETWS warning message is configured.");
-  }
-  if (etws_cfg.warning_message.value().empty()) {
-    report_error("Scheduled SIB-7 but ETWS warning message is empty.");
-  }
-
   sib7_info sib7;
 
-  sib7.message_id              = etws_cfg.message_id;
-  sib7.serial_number           = etws_cfg.serial_num;
-  sib7.data_coding_scheme      = etws_cfg.data_coding_scheme;
-  sib7.warning_message_segment = etws_cfg.warning_message.value();
+  sib7.message_id              = cfg.message_id;
+  sib7.serial_number           = cfg.serial_num;
+  sib7.data_coding_scheme      = cfg.data_coding_scheme;
+  sib7.warning_message_segment = cfg.warning_message;
 
   return sib7;
 }
 
-static sib8_info create_sib8_info(const du_high_unit_sib_config::cmas_config& cmas_cfg)
+static sib8_info create_sib8_info(const du_high_unit_sib_config::cmas_config& cfg)
 {
-  if (cmas_cfg.warning_message.empty()) {
-    report_error("Scheduled SIB-8 but CMAS warning message is empty.");
-  }
-
   sib8_info sib8;
 
-  sib8.message_id              = cmas_cfg.message_id;
-  sib8.serial_number           = cmas_cfg.serial_num;
-  sib8.data_coding_scheme      = cmas_cfg.data_coding_scheme;
-  sib8.warning_message_segment = cmas_cfg.warning_message;
+  sib8.message_id              = cfg.message_id;
+  sib8.serial_number           = cfg.serial_num;
+  sib8.data_coding_scheme      = cfg.data_coding_scheme;
+  sib8.warning_message_segment = cfg.warning_message;
   return sib8;
 }
 
@@ -422,14 +412,29 @@ static std::optional<si_scheduling_info_config> make_si_sched_info_config(const 
   // Set SIB mapping info.
   out.si_sched_info.resize(sib_cfg.si_sched_info.size());
   std::vector<uint8_t> sibs_included;
+  auto                 is_pws_sib = [](uint8_t t) { return t >= 6 && t <= 8; };
   for (unsigned i = 0; i != sib_cfg.si_sched_info.size(); ++i) {
     auto& out_si                  = out.si_sched_info[i];
     out_si.si_period_radio_frames = sib_cfg.si_sched_info[i].si_period_rf;
     out_si.sib_mapping_info.resize(sib_cfg.si_sched_info[i].sib_mapping_info.size());
     out_si.si_window_position = sib_cfg.si_sched_info[i].si_window_position;
-    for (unsigned j = 0; j != sib_cfg.si_sched_info[i].sib_mapping_info.size(); ++j) {
-      sibs_included.push_back(sib_cfg.si_sched_info[i].sib_mapping_info[j]);
-      out_si.sib_mapping_info[j] = static_cast<sib_type>(sibs_included.back());
+
+    const auto& sib_mapping_info = sib_cfg.si_sched_info[i].sib_mapping_info;
+    // An SI-message that carries SIB6/7/8 requires explicit activation before being scheduled: it keeps a reserved
+    // occasion in schedulingInfoList, but has no real content until an F1AP Write-Replace Warning activates it.
+    // Unless its (testing-only) content is explicitly configured, in which case it is broadcast right away,
+    // indefinitely.
+    out_si.requires_activation = std::any_of(sib_mapping_info.begin(), sib_mapping_info.end(), is_pws_sib);
+    if (out_si.requires_activation) {
+      out_si.auto_broadcast = std::any_of(sib_mapping_info.begin(), sib_mapping_info.end(), [&sib_cfg](uint8_t t) {
+        return t == 8 ? sib_cfg.cmas_cfg.has_value() : sib_cfg.etws_cfg.has_value();
+      });
+    }
+
+    for (unsigned j = 0; j != sib_mapping_info.size(); ++j) {
+      const uint8_t sib_id = sib_mapping_info[j];
+      sibs_included.push_back(sib_id);
+      out_si.sib_mapping_info[j] = static_cast<sib_type>(sib_id);
     }
   }
 
@@ -467,22 +472,19 @@ static std::optional<si_scheduling_info_config> make_si_sched_info_config(const 
       } break;
       case 6: {
         if (!sib_cfg.etws_cfg.has_value()) {
-          report_error("SIB-6 cannot be scheduled without ETWS config. Set the ETWS config or remove SIB-6 from "
-                       "the si_sched_info list");
+          continue;
         }
         item = create_sib6_info(sib_cfg.etws_cfg.value());
       } break;
       case 7: {
         if (!sib_cfg.etws_cfg.has_value()) {
-          report_error("SIB-7 cannot be scheduled without ETWS config. Set the ETWS config or remove SIB-7 from "
-                       "the si_sched_info list");
+          continue;
         }
         item = create_sib7_info(sib_cfg.etws_cfg.value());
       } break;
       case 8: {
         if (!sib_cfg.cmas_cfg.has_value()) {
-          report_error("SIB-8 cannot be scheduled without CMAS config. Set the CMAS config or remove SIB-8 from "
-                       "the si_sched_info list");
+          continue;
         }
         item = create_sib8_info(sib_cfg.cmas_cfg.value());
       } break;
@@ -609,6 +611,9 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     out_cell.tac            = base_cell.tac;
     out_cell.enabled        = base_cell.enabled;
 
+    // > TA offset.
+    out_cell.ran.ta_offset = band_helper::get_ta_offset(band, base_cell.eutra_coexistence);
+
     // > SSB.
     out_cell.ran.ssb_cfg.ssb_period      = static_cast<ssb_periodicity>(base_cell.ssb_cfg.ssb_period_msec);
     out_cell.ran.ssb_cfg.ssb_block_power = base_cell.ssb_cfg.ssb_block_power;
@@ -628,6 +633,7 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     if (base_cell.ul_common_cfg.p_max.has_value()) {
       out_cell.ran.ul_cfg_common.freq_info_ul.p_max = base_cell.ul_common_cfg.p_max.value();
     }
+    out_cell.ran.ul_cfg_common.freq_info_ul.freq_shift_7p5khz_present = base_cell.ul_common_cfg.freq_shift_7p5khz;
 
     // DL common config.
     out_cell.ran.dl_cfg_common.freq_info_dl.scs_carrier_list.back().tx_direct_current_location =
@@ -990,6 +996,18 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     du_srs_cfg.sequence_id_reuse_factor  = user_srs_cfg.sequence_id_reuse_factor;
     du_srs_cfg.p0                        = user_srs_cfg.p0;
 
+    // Parameters for Configured Grant.
+    const du_high_configured_grants& user_cg_cfg = base_cell.cg_cfg;
+    if (user_cg_cfg.periodicity_slots.has_value()) {
+      cg_builder_params du_cg_params{};
+      du_cg_params.periodicity = static_cast<cg_configuration::periodicity_t>(user_cg_cfg.periodicity_slots.value());
+      du_cg_params.nof_rbs     = user_cg_cfg.nof_rbs;
+      du_cg_params.mcs         = user_cg_cfg.mcs;
+      du_cg_params.nof_harq_processes  = user_cg_cfg.nof_harq_processes;
+      du_cg_params.max_nof_cell_cg_rbs = user_cg_cfg.max_nof_cell_cg_rbs;
+      out_cell.ran.init_bwp.cg_cfg.emplace(du_cg_params);
+    }
+
     // If any dependent parameter needs to be updated, this is the place.
     config_helpers::compute_nof_sr_csi_pucch_res(du_pucch_cfg,
                                                  base_cell.ul_common_cfg.max_pucchs_per_slot,
@@ -1285,14 +1303,40 @@ static scheduler_expert_config generate_scheduler_expert_config(const du_high_un
   // RA parameters.
   const du_high_unit_rach_config& prach = cell.prach_cfg;
 
-  out_cfg.ra.rar_mcs_index            = pdsch.fixed_rar_mcs;
-  out_cfg.ra.max_nof_msg3_harq_retxs  = prach.max_msg3_harq_retx;
-  out_cfg.ra.msg3_mcs_index           = prach.fixed_msg3_mcs;
-  out_cfg.ra.nof_prach_guardbands_rbs = prach.nof_prach_guardbands_rbs;
+  out_cfg.ra.rar_mcs_index                      = pdsch.fixed_rar_mcs;
+  out_cfg.ra.max_nof_msg3_harq_retxs            = prach.max_msg3_harq_retx;
+  out_cfg.ra.msg3_mcs_index                     = prach.fixed_msg3_mcs;
+  out_cfg.ra.nof_prach_guardbands_rbs           = prach.nof_prach_guardbands_rbs;
+  out_cfg.ra.backoff_indicator_snr_threshold_dB = prach.backoff_indicator_snr_threshold;
+  out_cfg.ra.backoff_indicator_max_preambles    = prach.backoff_indicator_max_preambles;
+  out_cfg.ra.backoff_indicator_duration         = std::chrono::milliseconds{prach.backoff_indicator_duration_ms};
 
   // SI parameters.
   out_cfg.si.sib1_mcs_index    = pdsch.fixed_sib1_mcs;
   out_cfg.si.sib1_dci_aggr_lev = aggregation_level::n4;
+
+  // Paging parameters.
+  out_cfg.pg.paging_mcs_index   = sch_mcs_index{static_cast<uint8_t>(app_sched_expert_cfg.paging_mcs_index)};
+  out_cfg.pg.max_paging_retries = app_sched_expert_cfg.max_paging_retries;
+  switch (app_sched_expert_cfg.paging_dci_aggr_lev) {
+    case 1:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n1;
+      break;
+    case 2:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n2;
+      break;
+    case 4:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n4;
+      break;
+    case 8:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n8;
+      break;
+    case 16:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n16;
+      break;
+    default:
+      report_error("Invalid paging_dci_aggr_lev={}\n", app_sched_expert_cfg.paging_dci_aggr_lev);
+  }
 
   // Logging and tracing.
   out_cfg.log_broadcast_messages       = config.loggers.broadcast_enabled;
@@ -1357,6 +1401,11 @@ void ocudu::generate_du_high_config(odu::du_high_configuration& du_hi_cfg, const
   du_hi_cfg.ran.mac_cfg               = generate_mac_expert_config(du_high_unit_cfg);
   du_hi_cfg.ran.mac_cfg.initial_crnti = to_rnti(0x4601);
   du_hi_cfg.ran.sched_cfg             = generate_scheduler_expert_config(du_high_unit_cfg);
+
+  du_hi_cfg.rlc.drb_rx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.drb_rx_window_seg_pool_size;
+  du_hi_cfg.rlc.drb_tx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.drb_tx_window_seg_pool_size;
+  du_hi_cfg.rlc.srb_rx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.srb_rx_window_seg_pool_size;
+  du_hi_cfg.rlc.srb_tx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.srb_tx_window_seg_pool_size;
 
   // Configure test mode
   du_hi_cfg.test_cfg = generate_test_mode_config(du_high_unit_cfg);

@@ -12,12 +12,14 @@
 #include "ocudu/cu_cp/ue_configuration.h"
 #include "ocudu/e1ap/cu_cp/e1ap_configuration.h"
 #include "ocudu/f1ap/cu_cp/f1ap_configuration.h"
+#include "ocudu/ntn/ntn_configuration_manager_config.h"
 #include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/ran/supported_tracking_area.h"
 #include "ocudu/rrc/rrc_ue_config.h"
 #include "ocudu/support/executors/task_executor.h"
 #include <chrono>
 #include <map>
+#include <optional>
 
 namespace ocudu {
 
@@ -27,6 +29,7 @@ namespace ocucp {
 class n2_connection_client;
 class ngap_repository;
 class xnc_connection_gateway;
+class cu_cp_ref_time_report_notifier;
 
 /// Parameters of the CU-CP that will reported to the 5G core.
 struct ran_node_configuration {
@@ -140,6 +143,13 @@ struct cu_cp_configuration {
     metrics_layers_config     layers_cfg = {};
   };
 
+  struct pws_params {
+    /// Maximum number of bytes per SIB7/SIB8 warning message segment (TS 38.473 section 9.3.1.86).
+    /// The Warning Message Contents (up to 9600 bytes per TS 38.413 section 9.3.1.37) is split into
+    /// chunks of this size; each chunk is encoded as a separate SIB. Must be >= 1.
+    uint32_t max_warning_message_segment_size = 150;
+  };
+
   /// NG-RAN node parameters.
   ran_node_configuration node;
   /// Parameters to determine the admission of new CU-UP, DU and UE connections.
@@ -164,10 +174,19 @@ struct cu_cp_configuration {
   mobility_configuration mobility;
   /// Parameters related with CU-CP metrics.
   metrics_params metrics;
+  /// Public Warning System parameters.
+  pws_params pws;
   /// Timers, executors, and other services used by the CU-CP.
   service_params services;
   /// CU-CP metrics notifier.
   cu_cp_metrics_report_notifier* metrics_notifier = nullptr;
+  /// Optional NTN configuration. When present with at least one cell, the CU-CP creates an NTN configuration manager
+  /// that periodically refreshes the NTN neighbour cell info of the measurement configuration, fed by DU reference
+  /// time reports.
+  std::optional<ocudu_ntn::ntn_configuration_manager_config> ntn;
+  /// Notifier invoked when a DU reports Reference Time Information (used e.g. for NTN). Wired internally by the CU-CP
+  /// to its NTN reference time store when \c ntn is configured; left unset otherwise.
+  cu_cp_ref_time_report_notifier* ref_time_report_notifier = nullptr;
 };
 
 } // namespace ocucp

@@ -469,6 +469,172 @@ INSTANTIATE_TEST_SUITE_P(ra_scheduler,
                              test_params{frequency_range::FR1, 2, create_tdd_pattern(tdd_fr1_30khz::DDDDDDDSUU)},
                              test_params{frequency_range::FR1, 2, create_tdd_pattern(tdd_fr1_30khz::DDDSU)}));
 
+/// Test class for congestion-control-driven Backoff Indicator (BI) scheduling. Preamble SNR/count thresholds are set
+/// via the scheduler_ra_expert_config passed to the constructor.
+class ra_scheduler_backoff_indicator_test : public ra_scheduler_setup, public ::testing::Test
+{
+public:
+  ra_scheduler_backoff_indicator_test(std::optional<float> snr_threshold_dB,
+                                      unsigned             max_preambles = MAX_PREAMBLES_PER_PRACH_OCCASION,
+                                      unsigned             duration_ms   = 40) :
+    ra_scheduler_setup(make_sched_cfg(snr_threshold_dB, max_preambles, duration_ms), get_sched_req(), false, false)
+  {
+  }
+
+  static scheduler_expert_config
+  make_sched_cfg(std::optional<float> snr_threshold_dB, unsigned max_preambles, unsigned duration_ms)
+  {
+    scheduler_expert_config cfg               = config_helpers::make_default_scheduler_expert_config();
+    cfg.ra.backoff_indicator_snr_threshold_dB = snr_threshold_dB;
+    cfg.ra.backoff_indicator_max_preambles    = max_preambles;
+    cfg.ra.backoff_indicator_duration         = std::chrono::milliseconds{duration_ms};
+    return cfg;
+  }
+
+  static sched_cell_configuration_request_message get_sched_req()
+  {
+    cell_config_builder_params builder_params = create(duplex_mode::FDD, frequency_range::FR1);
+    builder_params.min_k1                     = 2;
+    builder_params.min_k2                     = 2;
+    return sched_config_helper::make_default_sched_cell_configuration_request(builder_params);
+  }
+
+  /// Creates a random preamble with an explicit SNR value.
+  rach_indication_message::preamble create_preamble_with_snr(float snr_dB)
+  {
+    rach_indication_message::preamble p = create_random_preamble();
+    p.snr_dB                            = snr_dB;
+    return p;
+  }
+};
+
+class ra_scheduler_snr_backoff_test : public ra_scheduler_backoff_indicator_test
+{
+public:
+  ra_scheduler_snr_backoff_test() : ra_scheduler_backoff_indicator_test(/* snr_threshold_dB */ -5.0F) {}
+};
+
+class ra_scheduler_count_backoff_test : public ra_scheduler_backoff_indicator_test
+{
+public:
+  ra_scheduler_count_backoff_test() :
+    ra_scheduler_backoff_indicator_test(/* snr_threshold_dB */ std::nullopt, /* max_preambles */ 2U)
+  {
+  }
+};
+
+class ra_scheduler_backoff_only_test : public ra_scheduler_backoff_indicator_test
+{
+public:
+  ra_scheduler_backoff_only_test() : ra_scheduler_backoff_indicator_test(/* snr_threshold_dB */ -5.0F) {}
+};
+
+class ra_scheduler_backoff_duration_test : public ra_scheduler_backoff_indicator_test
+{
+public:
+  ra_scheduler_backoff_duration_test() :
+    ra_scheduler_backoff_indicator_test(
+        /* snr_threshold_dB */ -5.0F,
+        /* max_preambles */ MAX_PREAMBLES_PER_PRACH_OCCASION,
+        /* duration_ms */ 80U)
+  {
+  }
+};
+
+/// This test verifies that a preamble with SNR below the configured threshold is excluded from the RAR/Msg3 grant,
+/// while a preamble with SNR above the threshold is still granted, and that the RAR carries a Backoff Indicator.
+TEST_F(ra_scheduler_snr_backoff_test, weak_preamble_excluded_and_backoff_indicator_set)
+{
+  rach_indication_message::preamble strong = create_preamble_with_snr(0.0F);
+  rach_indication_message::preamble weak   = create_preamble_with_snr(-10.0F);
+
+  handle_rach_indication(test_helper::create_rach_indication(next_slot_rx(), {strong, weak}));
+
+  const bool found = run_slot_until([this]() { return not res_grid[0].result.dl.rar_grants.empty(); });
+  ASSERT_TRUE(found);
+
+  const rar_information& rar = res_grid[0].result.dl.rar_grants.front();
+  ASSERT_TRUE(rar.backoff_indicator.has_value());
+  ASSERT_EQ(rar.grants.size(), 1U);
+  EXPECT_EQ(rar.grants.front().temp_crnti, strong.tc_rnti);
+}
+
+/// This test verifies that, when more preambles are detected in an occasion than the configured maximum, only the
+/// strongest-SNR preambles are granted a Msg3, and that the RAR carries a Backoff Indicator.
+TEST_F(ra_scheduler_count_backoff_test, excess_preambles_excluded_and_backoff_indicator_set)
+{
+  const float                                    snrs[] = {-2.0F, 10.0F, 3.0F, -8.0F};
+  std::vector<rach_indication_message::preamble> preambles;
+  for (float snr : snrs) {
+    preambles.push_back(create_preamble_with_snr(snr));
+  }
+
+  handle_rach_indication(test_helper::create_rach_indication(next_slot_rx(), preambles));
+
+  bool bi_seen = false;
+  for (unsigned slot_count = 0, max_slots = 1000; slot_count != max_slots and tracker.has_pending_ra(); ++slot_count) {
+    run_slot();
+    for (const rar_information& rar : res_grid[0].result.dl.rar_grants) {
+      bi_seen |= rar.backoff_indicator.has_value();
+    }
+    handle_crc_for_pending_puschs(true);
+  }
+
+  EXPECT_TRUE(bi_seen);
+  ASSERT_EQ(tracker.nof_msg3_newtxs(), 2U) << "Only the 2 strongest preambles should have been granted a Msg3";
+}
+
+/// This test verifies that, when every detected preamble in an occasion is excluded by congestion control, the RA
+/// scheduler still transmits a RAR containing only a Backoff Indicator subheader (no RAPID subPDUs), and no Msg3 is
+/// granted.
+TEST_F(ra_scheduler_backoff_only_test, all_preambles_below_threshold_yields_backoff_only_rar)
+{
+  rach_indication_message::preamble weak1 = create_preamble_with_snr(-10.0F);
+  rach_indication_message::preamble weak2 = create_preamble_with_snr(-20.0F);
+
+  handle_rach_indication(test_helper::create_rach_indication(next_slot_rx(), {weak1, weak2}));
+
+  const rar_information* backoff_rar = nullptr;
+  const bool             found       = run_slot_until([this, &backoff_rar]() {
+    for (const rar_information& rar : res_grid[0].result.dl.rar_grants) {
+      if (rar.backoff_indicator.has_value()) {
+        backoff_rar = &rar;
+        return true;
+      }
+    }
+    return false;
+  });
+
+  ASSERT_TRUE(found);
+  ASSERT_NE(backoff_rar, nullptr);
+  EXPECT_TRUE(backoff_rar->grants.empty());
+  ASSERT_EQ(tracker.nof_msg3_newtxs(), 0U) << "No preamble should have been granted a Msg3";
+}
+
+/// This test verifies that the configured Backoff Indicator duration, in ms, is mapped to its index in TS38.321,
+/// Table 7.2-1. 80ms is table index 6.
+TEST_F(ra_scheduler_backoff_duration_test, duration_is_mapped_to_table_index)
+{
+  rach_indication_message::preamble weak = create_preamble_with_snr(-10.0F);
+
+  handle_rach_indication(test_helper::create_rach_indication(next_slot_rx(), {weak}));
+
+  const rar_information* backoff_rar = nullptr;
+  const bool             found       = run_slot_until([this, &backoff_rar]() {
+    for (const rar_information& rar : res_grid[0].result.dl.rar_grants) {
+      if (rar.backoff_indicator.has_value()) {
+        backoff_rar = &rar;
+        return true;
+      }
+    }
+    return false;
+  });
+
+  ASSERT_TRUE(found);
+  ASSERT_NE(backoff_rar, nullptr);
+  EXPECT_EQ(*backoff_rar->backoff_indicator, 6U);
+}
+
 struct two_step_test_params {
   /// MsgA PUSCH TD offset.
   uint8_t                                td_offset;
@@ -522,19 +688,44 @@ public:
     return test_helper::create_rach_indication(next_slot_rx(), {preambles.begin(), preambles.end()});
   }
 
-  /// Inject a CRC result for a MsgA PUSCH by TC-RNTI.
-  void send_msga_crc(rnti_t tc_rnti, bool success)
+  /// \brief Builds and forwards a MsgA RACH indication, and records the actual PRACH slot it lands on.
+  ///
+  /// \c handle_rach_indication() (from \c ra_scheduler_setup) advances the simulator to the next slot with a valid
+  /// PRACH occasion and overwrites the indication's slot_rx accordingly, so the slot passed to
+  /// \c create_msga_rach_indication is not necessarily the one actually used. \c last_prach_slot_rx is captured
+  /// right after, while \c next_slot_rx() still reflects that same (unadvanced) slot.
+  void send_msga_rach(std::initializer_list<rach_indication_message::preamble> preambles)
   {
+    handle_rach_indication(create_msga_rach_indication(preambles));
+    last_prach_slot_rx = next_slot_rx();
+  }
+
+  /// \brief Inject a CRC result for a MsgA PUSCH by preamble index (as passed to \c make_msga_preamble).
+  ///
+  /// The MsgA PUSCH grant is scheduled and decoded using the (shared, per-occasion) RA-RNTI, not the preamble's
+  /// TC-RNTI (TS 38.211, 6.3.1.1). The RA-RNTI is recomputed from the original PRACH occasion (rather than looked
+  /// up in the current resource grid) so this also works after the grid has slid past the MsgA PUSCH slot.
+  void send_msga_crc(unsigned preamble_idx, bool success)
+  {
+    const rnti_t ra_rnti = test_helper::compute_ra_rnti(cell_cfg,
+                                                        last_prach_slot_rx,
+                                                        /*start_symbol=*/0,
+                                                        /*frequency_index=*/0);
+
     ul_crc_indication crc_ind;
     crc_ind.cell_index = cell_cfg.cell_index;
     crc_ind.sl_rx      = res_grid[0].slot;
     auto& pdu          = crc_ind.crcs.emplace_back();
-    pdu.rnti           = tc_rnti;
+    pdu.rnti           = ra_rnti;
     pdu.ue_index       = INVALID_DU_UE_INDEX;
     pdu.harq_id        = to_harq_id(0);
+    pdu.rapid          = static_cast<uint8_t>(MSGA_PREAMBLE_OFFSET + preamble_idx);
     pdu.tb_crc_success = success;
     handle_crc_indication(crc_ind);
   }
+
+  /// PRACH slot of the last MsgA RACH indication created via \c create_msga_rach_indication.
+  slot_point last_prach_slot_rx;
 
   /// Returns true if the current slot result contains at least one MsgB grant of either type.
   bool has_msgb_grant() const
@@ -606,11 +797,11 @@ TEST_P(ra_scheduler_two_step_rach_test, when_msga_crc_ok_then_msgb_with_success_
 {
   // Event: Enqueue RACH indication with two-step RACH preamble.
   const rnti_t tc_rnti = to_rnti(to_value(rnti_t::MIN_CRNTI));
-  handle_rach_indication(create_msga_rach_indication({make_msga_preamble(0, tc_rnti)}));
+  send_msga_rach({make_msga_preamble(0, tc_rnti)});
 
   // Event: MsgA PUSCH scheduled and forward CRC=OK.
   ASSERT_TRUE(run_slot_until([this]() { return not res_grid[0].result.ul.puschs.empty(); }));
-  send_msga_crc(tc_rnti, true);
+  send_msga_crc(0, true);
 
   // Test: MsgB with SuccessRAR scheduled.
   ASSERT_TRUE(run_slot_until([this]() { return tracker.nof_success_rars() > 0; }));
@@ -627,12 +818,12 @@ TEST_P(ra_scheduler_two_step_rach_test, when_msga_crc_ok_then_msgb_with_success_
 TEST_P(ra_scheduler_two_step_rach_test, when_msga_crc_ko_then_fallback_rar_and_msg3_scheduled)
 {
   const rnti_t tc_rnti = to_rnti(to_value(rnti_t::MIN_CRNTI));
-  handle_rach_indication(create_msga_rach_indication({make_msga_preamble(0, tc_rnti)}));
+  send_msga_rach({make_msga_preamble(0, tc_rnti)});
   run_slot();
 
   // Event: MsgA PUSCH scheduled and forward CRC=KO.
   ASSERT_TRUE(run_slot_until([this]() { return not res_grid[0].result.ul.puschs.empty(); }));
-  send_msga_crc(tc_rnti, false);
+  send_msga_crc(0, false);
 
   ASSERT_TRUE(run_slot_until([this]() { return tracker.nof_fallback_rars() > 0; }));
   ASSERT_EQ(tracker.nof_fallback_rars(), 1);
@@ -660,14 +851,14 @@ TEST_P(ra_scheduler_two_step_rach_test, when_msga_crc_ko_then_fallback_rar_and_m
 TEST_P(ra_scheduler_two_step_rach_test, when_crc_pending_then_msgb_scheduling_is_postponed)
 {
   const rnti_t tc_rnti = to_rnti(to_value(rnti_t::MIN_CRNTI));
-  handle_rach_indication(create_msga_rach_indication({make_msga_preamble(0, tc_rnti)}));
+  send_msga_rach({make_msga_preamble(0, tc_rnti)});
   run_slot();
 
   // Run several slots without a CRC indication; MsgB must not be scheduled.
   ASSERT_FALSE(run_slot_until([this]() { return not res_grid[0].result.dl.rar_grants.empty(); }, 5));
 
   // CRC=OK arrives; MsgB must now be scheduled.
-  send_msga_crc(tc_rnti, true);
+  send_msga_crc(0, true);
   ASSERT_TRUE(run_slot_until([this]() { return tracker.nof_success_rars() > 0; }));
   ASSERT_EQ(tracker.nof_success_rars(), 1);
 }
@@ -679,12 +870,11 @@ TEST_P(ra_scheduler_two_step_rach_test, when_mixed_crc_outcomes_both_rar_types_s
 {
   const rnti_t tc_rnti_ok = to_rnti(to_value(rnti_t::MIN_CRNTI));
   const rnti_t tc_rnti_ko = to_rnti(to_value(rnti_t::MIN_CRNTI) + 1);
-  handle_rach_indication(
-      create_msga_rach_indication({make_msga_preamble(0, tc_rnti_ok), make_msga_preamble(1, tc_rnti_ko)}));
+  send_msga_rach({make_msga_preamble(0, tc_rnti_ok), make_msga_preamble(1, tc_rnti_ko)});
 
   ASSERT_TRUE(run_slot_until([this]() { return not res_grid[0].result.ul.puschs.empty(); }));
-  send_msga_crc(tc_rnti_ok, true);
-  send_msga_crc(tc_rnti_ko, false);
+  send_msga_crc(0, true);
+  send_msga_crc(1, false);
 
   ASSERT_TRUE(run_slot_until([this]() { return tracker.nof_success_rars() > 0 and tracker.nof_fallback_rars() > 0; }));
   ASSERT_EQ(tracker.nof_success_rars(), 1);
@@ -803,6 +993,63 @@ TEST_F(ra_scheduler_cfra_test, cfra_msg3_crc_ko_causes_retx_then_ok_completes)
 
   ASSERT_GE(tracker.nof_msg3_retxs(), 1);
   ASSERT_EQ(tracker.nof_msg3_acked(), 1);
+}
+
+/// Verify that, when a NACKed Msg3 HARQ is never rescheduled for retransmission (starved until the retx timeout
+/// fires), its pending_msg3s ring entry is released -- so a later PRACH reusing the same TC-RNTI is accepted
+/// instead of being rejected as "already under use".
+TEST_F(ra_scheduler_cfra_test, when_msg3_retx_starves_then_tc_rnti_is_released_for_reuse)
+{
+  const rnti_t tc_rnti = to_rnti(0x4601);
+  ra_sch.handle_cfra_mapping_update(cfra_ue_index, tc_rnti);
+  handle_rach_indication(create_cfra_rach_indication(tc_rnti));
+
+  // NACK the first Msg3 new-tx, putting its HARQ into pending_retx state.
+  for (unsigned slot_count = 0, max_slots = 1000; slot_count < max_slots and tracker.nof_msg3_newtxs() == 0;
+       ++slot_count) {
+    run_slot();
+    if (not res_grid[0].result.ul.puschs.empty()) {
+      send_cfra_crc(tc_rnti, false);
+    }
+  }
+  ASSERT_GE(tracker.nof_msg3_newtxs(), 1);
+
+  // Block all UL resources so the scheduler can never grant the Msg3 retransmission, until the retx timeout fires
+  // and the HARQ (and its pending_msg3s ring entry) is force-discarded.
+  const grant_info marked_res{cell_cfg.scs_common(),
+                              ofdm_symbol_range{0, NOF_OFDM_SYM_PER_SLOT_NORMAL_CP},
+                              crb_interval{0, cell_cfg.nof_ul_prbs}};
+  const unsigned   lookahead_ul_rbs = res_grid.max_ul_slot_alloc_delay;
+  for (unsigned i = 0; i != lookahead_ul_rbs; ++i) {
+    if (cell_cfg.is_ul_enabled(res_grid[i].slot)) {
+      res_grid[i].ul_res_grid.fill(marked_res);
+    }
+  }
+  const unsigned nof_retxs_before_block = tracker.nof_msg3_retxs();
+  for (unsigned i = 0, max_slots = 500; i != max_slots; ++i) {
+    if (cell_cfg.is_ul_enabled(res_grid[lookahead_ul_rbs].slot)) {
+      res_grid[lookahead_ul_rbs].ul_res_grid.fill(marked_res);
+    }
+    run_slot();
+  }
+  ASSERT_EQ(tracker.nof_msg3_retxs(), nof_retxs_before_block)
+      << "No retx grant should have been possible while UL resources were blocked";
+
+  // Drain the lookahead window of already-blocked slots (without refilling) before probing with a new preamble.
+  for (unsigned i = 0; i != lookahead_ul_rbs; ++i) {
+    run_slot();
+  }
+
+  // A new preamble reusing the SAME TC-RNTI must now be accepted. If pending_msg3s still held a stale entry for
+  // this TC-RNTI, ra_scheduler's ring-collision check would silently drop this preamble instead.
+  ra_sch.handle_cfra_mapping_update(cfra_ue_index, tc_rnti);
+  handle_rach_indication(create_cfra_rach_indication(tc_rnti));
+  for (unsigned slot_count = 0, max_slots = 1000; slot_count < max_slots and tracker.nof_msg3_newtxs() < 2;
+       ++slot_count) {
+    run_slot();
+  }
+  ASSERT_GE(tracker.nof_msg3_newtxs(), 2)
+      << "TC-RNTI reuse after the retx timeout was rejected -- pending_msg3s leaked";
 }
 
 /// Verify that a CRC with a valid but unregistered UE index is filtered by the RA scheduler.

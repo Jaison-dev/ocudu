@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
-
 set_directory_properties(PROPERTIES LABELS "du_manager;du_high")
 
 include_directories(../../..)
@@ -61,6 +60,7 @@ gtest_discover_tests(du_ue_config_test)
 
 add_executable(du_manager_procedure_test
         procedures/du_param_config_procedure_test.cpp
+        procedures/du_pws_broadcast_procedure_test.cpp
 )
 target_include_directories(du_manager_procedure_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(du_manager_procedure_test du_manager_test_helpers gtest ocudu_gtest_main)
@@ -85,6 +85,11 @@ target_include_directories(du_periodic_srs_res_mng_test PRIVATE ${CMAKE_SOURCE_D
 target_link_libraries(du_periodic_srs_res_mng_test du_manager_test_helpers sched_test_doubles gtest ocudu_gtest_main)
 gtest_discover_tests(du_periodic_srs_res_mng_test)
 
+add_executable(du_cg_type1_res_mng_test du_cg_type1_res_mng_test.cpp)
+target_include_directories(du_cg_type1_res_mng_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(du_cg_type1_res_mng_test du_manager_test_helpers sched_test_doubles gtest ocudu_gtest_main)
+gtest_discover_tests(du_cg_type1_res_mng_test)
+
 add_executable(du_aperiodic_srs_res_mng_test du_aperiodic_srs_res_mng_test.cpp)
 target_include_directories(du_aperiodic_srs_res_mng_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(du_aperiodic_srs_res_mng_test du_manager_test_helpers sched_test_doubles gtest ocudu_gtest_main)
@@ -104,3 +109,8 @@ add_executable(sib19_value_tag_test sib19_value_tag_test.cpp)
 target_include_directories(sib19_value_tag_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(sib19_value_tag_test ocudu_du_high du_manager_converters ocudu_du_manager ocudu_support ocudulog gtest gtest_main)
 gtest_discover_tests(sib19_value_tag_test)
+
+add_executable(asn1_sib1_sched_info_test asn1_sib1_sched_info_test.cpp)
+target_include_directories(asn1_sib1_sched_info_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(asn1_sib1_sched_info_test du_manager_converters ocudu_du_manager ocudu_support ocudulog gtest gtest_main)
+gtest_discover_tests(asn1_sib1_sched_info_test)

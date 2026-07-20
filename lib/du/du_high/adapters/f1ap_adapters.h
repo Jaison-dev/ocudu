@@ -63,7 +63,7 @@ private:
   mac_subframe_time_mapper* mapper = nullptr;
 };
 
-class f1ap_du_configurator_adapter : public f1ap_du_configurator
+class f1ap_du_configurator_adapter : public f1ap_du_configurator, public f1ap_du_pws_notifier
 {
 public:
   explicit f1ap_du_configurator_adapter(timer_factory timers_) : timers(timers_)
@@ -136,6 +136,12 @@ public:
   f1ap_du_positioning_handler& get_positioning_handler() override { return du_mng->get_positioning_handler(); }
 
   f1ap_du_time_provider& get_time_provider() override { return time_provider_adapter; }
+
+  async_task<std::vector<du_cell_index_t>>
+  on_write_replace_warning_received(const write_replace_warning_information& msg) override
+  {
+    return du_mng->get_pws_handler().handle_write_replace_warning(msg);
+  }
 
 private:
   timer_factory                                                 timers;

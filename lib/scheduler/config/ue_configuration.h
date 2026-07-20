@@ -31,16 +31,14 @@ using crb_index_list = static_vector<uint16_t, pdcch_constants::MAX_NOF_RB_PDCCH
 
 /// \brief Grouping of common and UE-dedicated information associated with a given search space.
 struct search_space_info {
-  const search_space_configuration*                 cfg     = nullptr;
-  const sched_coreset_config*                       coreset = nullptr;
-  const sched_bwp_config*                           bwp     = nullptr;
-  crb_interval                                      dl_crb_lims;
-  crb_interval                                      ul_crb_lims;
-  span<const pdsch_time_domain_resource_allocation> pdsch_time_domain_list;
-  span<const pusch_time_domain_resource_allocation> pusch_time_domain_list;
-  std::optional<vrb_to_prb::interleaved_mapping>    interleaved_mapping;
-  dci_size_config                                   dci_sz_cfg;
-  dci_sizes                                         dci_sz;
+  const search_space_configuration*              cfg     = nullptr;
+  const sched_coreset_config*                    coreset = nullptr;
+  const sched_bwp_config*                        bwp     = nullptr;
+  crb_interval                                   dl_crb_lims;
+  crb_interval                                   ul_crb_lims;
+  std::optional<vrb_to_prb::interleaved_mapping> interleaved_mapping;
+  dci_size_config                                dci_sz_cfg;
+  dci_sizes                                      dci_sz;
 
   /// \brief Gets DL DCI format type to use based on SearchSpace configuration.
   /// \return DL DCI format.
@@ -253,6 +251,8 @@ public:
   /// Number of configured cells in the UE cell group config.
   size_t nof_cells() const { return ue_cell_to_du_cell_index.size(); }
 
+  std::optional<rnti_t> get_cs_rnti() const { return cs_rnti; }
+
   /// Get the configuration of a cell that is common to all UEs.
   const cell_configuration& common_cell_cfg(du_cell_index_t cell_index) const
   {
@@ -303,6 +303,9 @@ private:
 
   // DRX config for the UE cell group.
   std::optional<drx_config> ue_drx_cfg;
+
+  // CS-RNTI for Configured Grants
+  std::optional<rnti_t> cs_rnti;
 };
 
 } // namespace ocudu

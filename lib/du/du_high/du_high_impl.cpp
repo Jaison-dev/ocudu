@@ -38,7 +38,7 @@ public:
   /// Notifier MAC -> DU manager.
   du_manager_mac_event_indicator mac_ev_notifier;
 
-  /// Notifier F1AP -> DU manager
+  /// Notifier F1AP -> DU manager.
   f1ap_du_configurator_adapter f1_to_du_notifier;
 
   /// Notifier F1AP -> MAC for paging PDUs.
@@ -65,6 +65,7 @@ du_high_impl::du_high_impl(const du_high_configuration& config_, const du_high_d
                      dependencies.exec_mapper->du_control_executor(),
                      dependencies.exec_mapper->ue_mapper(),
                      adapters->f1ap_paging_notifier,
+                     adapters->f1_to_du_notifier,
                      timers);
 
   mac = create_mac(mac_config{adapters->mac_ev_notifier,
@@ -88,23 +89,31 @@ du_high_impl::du_high_impl(const du_high_configuration& config_, const du_high_d
     mac = test_mode_ctrl->decorate(std::move(mac));
   }
 
-  du_mng = create_du_manager(du_manager_params{
-      {cfg.ran.gnb_du_name, cfg.ran.gnb_du_id, 1, cfg.ran.cells, cfg.ran.srbs, cfg.ran.qos},
-      {timers,
-       dependencies.exec_mapper->du_control_executor(),
-       dependencies.exec_mapper->ue_mapper(),
-       dependencies.exec_mapper->cell_mapper()},
-      {*f1ap, *f1ap, f1ap->get_metrics_collector(), dependencies.f1_setup_notifier},
-      {*dependencies.f1u_teid_allocator, *dependencies.f1u_gw},
-      {mac->get_ue_control_info_handler(), *f1ap, *f1ap, *dependencies.rlc_p, dependencies.rlc_metrics_notif},
-      {*mac, cfg.ran.sched_cfg},
-      {cfg.metrics.period,
-       dependencies.du_notifier,
-       cfg.metrics.enable_f1ap,
-       cfg.metrics.enable_mac,
-       cfg.metrics.enable_sched,
-       cfg.metrics.enable_du_proc},
-      cfg.test_cfg});
+  du_mng = create_du_manager(
+      du_manager_params{{cfg.ran.gnb_du_name, cfg.ran.gnb_du_id, 1, cfg.ran.cells, cfg.ran.srbs, cfg.ran.qos},
+                        {timers,
+                         dependencies.exec_mapper->du_control_executor(),
+                         dependencies.exec_mapper->ue_mapper(),
+                         dependencies.exec_mapper->cell_mapper()},
+                        {*f1ap, *f1ap, f1ap->get_metrics_collector(), dependencies.f1_setup_notifier},
+                        {*dependencies.f1u_teid_allocator, *dependencies.f1u_gw},
+                        {mac->get_ue_control_info_handler(),
+                         *f1ap,
+                         *f1ap,
+                         *dependencies.rlc_p,
+                         dependencies.rlc_metrics_notif,
+                         cfg.rlc.drb_rx_window_seg_pool_size,
+                         cfg.rlc.drb_tx_window_seg_pool_size,
+                         cfg.rlc.srb_rx_window_seg_pool_size,
+                         cfg.rlc.srb_tx_window_seg_pool_size},
+                        {*mac, cfg.ran.sched_cfg},
+                        {cfg.metrics.period,
+                         dependencies.du_notifier,
+                         cfg.metrics.enable_f1ap,
+                         cfg.metrics.enable_mac,
+                         cfg.metrics.enable_sched,
+                         cfg.metrics.enable_du_proc},
+                        cfg.test_cfg});
 
   // Connect Layer<->DU manager adapters.
   adapters->connect(*du_mng, *mac);

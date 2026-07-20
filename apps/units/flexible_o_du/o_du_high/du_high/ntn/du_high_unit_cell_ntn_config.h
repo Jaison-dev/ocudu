@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "du_high_unit_ntn_satellite_config.h"
+#include "apps/helpers/ntn/ntn_satellite_config.h"
 #include "ocudu/ran/ntn.h"
 #include <chrono>
 #include <optional>
@@ -17,7 +17,7 @@ namespace ocudu {
 /// with epoch_timestamp and ephemeris_info.
 struct du_high_unit_ntn_neighbor_cell_config {
   /// Reference to the neighbor's satellite (global reference or inline definition).
-  du_high_unit_ntn_satellite_config sat_ref;
+  ntn_satellite_config sat_ref;
 
   /// Per-neighbor identity.
   std::optional<pci_t>   phys_cell_id;
@@ -35,7 +35,7 @@ struct du_high_unit_ntn_neighbor_cell_config {
 /// Application-level sat_switch_with_resync configuration.
 struct du_high_unit_sat_switch_config {
   /// Reference to the switch target's satellite (global reference or inline definition).
-  du_high_unit_ntn_satellite_config sat_ref;
+  ntn_satellite_config sat_ref;
 
   /// Switch timing.
   std::optional<std::chrono::system_clock::time_point> t_service_start;
@@ -48,13 +48,21 @@ struct du_high_unit_sat_switch_config {
   std::optional<ntn_polarization_t>        polarization;
   std::optional<bool>                      ta_report;
   std::optional<bool>                      use_state_vector;
+
+  /// Whether to promote this sat-switch's target parameters to become the serving cell's NTN config at the serving
+  /// cell's t_service (when the source satellite stops serving, per TS 38.331 clause 5.7.19), on top of advertising
+  /// it in SIB19 up to that point. Requires t_service to be set in the serving cell NTN config.
+  bool promote_to_serving = false;
+  /// When promote_to_serving is enabled, whether to keep the pre-switch neighbor cell list (ncells) unchanged
+  /// (true) or clear it (false) in the promoted config.
+  bool promote_neighbors = false;
 };
 
 /// Application-level NTN configuration for an NTN serving cell (NTN band). Absent for a TN-band serving cell
 /// that only reports NTN neighbor cells (see du_high_unit_cell_ntn_config::serving).
 struct du_high_unit_ntn_serving_cell_config {
   /// Reference to the serving cell's satellite (global reference or inline definition).
-  du_high_unit_ntn_satellite_config sat_ref;
+  ntn_satellite_config sat_ref;
 
   /// Reference location of the serving cell in geodetic coordinates format (in degrees).
   std::optional<geodetic_coordinates_t> reference_location;

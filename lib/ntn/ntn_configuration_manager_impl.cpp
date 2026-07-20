@@ -4,17 +4,20 @@
 
 #include "ntn_configuration_manager_impl.h"
 #include "ntn_log_helpers.h"
+#include "ntn_sat_switch_helpers.h"
 #include "ntn_sib19_helpers.h"
 #include "ocudu/ntn/ntn_doppler_compensation_handler.h"
+#include "ocudu/ntn/ntn_meas_info_update_handler.h"
 #include "ocudu/ntn/ntn_sib19_update_handler.h"
 #include "ocudu/ran/sib/system_info_config.h"
+#include "ocudu/support/ocudu_assert.h"
 #include "fmt/chrono.h"
 
 using namespace ocudu;
 using namespace ocudu_ntn;
 
 /// \brief Compute current Doppler shift in Hz based on TA drift.
-/// \param ta_common_drift_us_per_s Timing advance drift [µs/s]
+/// \param ta_common_drift_us_per_s Timing advance drift [us/s]
 /// \param carrier_freq_hz Carrier frequency [Hz]
 /// \return Doppler shift in Hz
 static double compute_doppler_hz(double ta_common_drift_us_per_s, double carrier_freq_hz)
@@ -23,7 +26,7 @@ static double compute_doppler_hz(double ta_common_drift_us_per_s, double carrier
 }
 
 /// \brief Doppler shift rate in Hz/s based on TA drift derivative.
-/// \param ta_common_drift_variant_us_per_s2 Timing advance drift rate [µs/s²]
+/// \param ta_common_drift_variant_us_per_s2 Timing advance drift rate [us/s^2]
 /// \param carrier_freq_hz Carrier frequency [Hz]
 /// \return Doppler frequency rate (derivative) in Hz/s
 static double compute_doppler_shift_rate_hz_per_s(double ta_common_drift_variant_us_per_s2, double carrier_freq_hz)
@@ -97,20 +100,20 @@ static void merge_cell_config_update(ntn_cell_config& cfg, const ntn_cell_config
   }
 }
 
-/// Returns the start slot of the next SI window for the given cell config, strictly after cur_sl.
-static slot_point get_next_si_win_start(const ntn_cell_config& ntn_cell_cfg, slot_point cur_sl)
+/// Returns the start slot of the next SI window for the given SI scheduling info, strictly after cur_sl.
+static slot_point get_next_si_win_start(const ntn_si_scheduling_info& si_sched, slot_point cur_sl)
 {
   // 2> The concerned SI message is configured in the schedulingInfoList2.
-  // 3> Determine the integer value x = (si-WindowPosition -1) × w, where w is
+  // 3> Determine the integer value x = (si-WindowPosition -1) * w, where w is
   // the si-WindowLength. See TS 38 331 V17.0.0.
-  unsigned x = (ntn_cell_cfg.si_window_position - 1) * ntn_cell_cfg.si_window_len_slots;
+  unsigned x = (si_sched.si_window_position - 1) * si_sched.si_window_len_slots;
 
   // 3> The SI-window starts at the slot #a, where a = x mod N, in the radio
   // frame for which SFN mod T = FLOOR(x/N), where T is the si-Periodicity of
   // the concerned SI message and N is the number of slots in a radio frame as
   // specified in TS 38.213.
   const unsigned N = cur_sl.nof_slots_per_frame();
-  const unsigned T = ntn_cell_cfg.si_period_rf;
+  const unsigned T = si_sched.si_period_rf;
   const unsigned a = x % N;
 
   // Compute the difference (delta) needed to reach the target slot reminders.
@@ -134,6 +137,7 @@ ntn_configuration_manager_impl::ntn_configuration_manager_impl(const ntn_configu
   sib19_pdu_update_handler(std::move(dependencies.sib19_msg_update_handler)),
   time_provider(std::move(dependencies.time_provider)),
   doppler_handler(std::move(dependencies.doppler_handler)),
+  meas_info_update_handler(std::move(dependencies.meas_info_update_handler)),
   timers(dependencies.timers),
   executor(dependencies.executor)
 {
@@ -164,6 +168,10 @@ ntn_configuration_manager_impl::ntn_configuration_manager_impl(const ntn_configu
   }
 
   for (const auto& cell_config : config.cells) {
+    // Enforced at config creation (see generate_ntn_configuration_manager_config).
+    ocudu_assert(cell_config.si_sched.has_value() != cell_config.update_period.has_value(),
+                 "Cell={:#x} must configure exactly one of SI scheduling info or update period",
+                 cell_config.nr_cgi.nci);
     auto [it, inserted] = cells.try_emplace(cell_config.nr_cgi);
     if (!inserted) {
       logger.error("Duplicate cell={:#x} in NTN configuration, skipping", cell_config.nr_cgi.nci);
@@ -172,10 +180,25 @@ ntn_configuration_manager_impl::ntn_configuration_manager_impl(const ntn_configu
     auto& ctx = it->second;
     ctx.cell_cfg_queue.push(cell_config_snapshot{time_point{}, cell_config});
 
-    // Create per-cell timer for SIB19 updating task.
-    auto si_period_ms = cell_config.si_period_rf * 10;
-    ctx.timer         = timers.create_unique_timer(executor);
-    ctx.timer.set(std::chrono::milliseconds(si_period_ms), [this, nr_cgi = cell_config.nr_cgi]() {
+    if (auto derived_cfg = derive_post_switch_config(cell_config)) {
+      if (!ctx.cell_cfg_queue.try_push(
+              cell_config_snapshot{*cell_config.ntn_cfg->t_service, std::move(*derived_cfg)})) {
+        logger.warning("Cell config queue full, cell={:#x}, dropping initial sat-switch snapshot",
+                       cell_config.nr_cgi.nci);
+      } else {
+        logger.info("Sat-switch promotion scheduled, cell={:#x} serving satellite {} -> {} at t_service={:%T}",
+                    cell_config.nr_cgi.nci,
+                    cell_config.ntn_cfg->satellite_index,
+                    cell_config.sat_switch->satellite_index,
+                    *cell_config.ntn_cfg->t_service);
+      }
+    }
+
+    // Create per-cell timer for the periodic update task, aligned to the SI period when SIB19 is scheduled.
+    auto period_ms = cell_config.si_sched ? std::chrono::milliseconds(cell_config.si_sched->si_period_rf * 10)
+                                          : *cell_config.update_period;
+    ctx.timer      = timers.create_unique_timer(executor);
+    ctx.timer.set(period_ms, [this, nr_cgi = cell_config.nr_cgi]() {
       // Check if cell context still exists before processing.
       auto ctx_it = cells.find(nr_cgi);
       if (ctx_it == cells.end()) {
@@ -183,7 +206,7 @@ ntn_configuration_manager_impl::ntn_configuration_manager_impl(const ntn_configu
         return;
       }
 
-      auto cur_tp_sl = time_provider->get_last_mapping(subcarrier_spacing::kHz15);
+      auto cur_tp_sl = time_provider->get_last_mapping(nr_cgi, subcarrier_spacing::kHz15);
       if (cur_tp_sl and cur_tp_sl->slot_tx.valid()) {
         logger.debug("Run periodic config update task cell={:#x} slot={} time={:%T}",
                      nr_cgi.nci,
@@ -206,6 +229,14 @@ const ntn_cell_config& ntn_configuration_manager_impl::get_cell_config(per_cell_
 {
   auto& q = ctx.cell_cfg_queue;
   while (q.size() > 1 && t >= q[1].epoch_time) {
+    if (q[0].config.ntn_cfg && q[1].config.ntn_cfg &&
+        q[0].config.ntn_cfg->satellite_index != q[1].config.ntn_cfg->satellite_index) {
+      logger.info("Sat-switch promotion applied, cell={:#x} serving satellite {} -> {} time={:%T}",
+                  q[1].config.nr_cgi.nci,
+                  q[0].config.ntn_cfg->satellite_index,
+                  q[1].config.ntn_cfg->satellite_index,
+                  t);
+    }
     q.pop();
   }
   return q[0].config;
@@ -262,6 +293,18 @@ bool ntn_configuration_manager_impl::handle_ntn_cell_config_update(const ntn_cel
   }
 
   const ntn_cell_config& base_cfg = ctx.cell_cfg_queue[ctx.cell_cfg_queue.size() - 1].config;
+
+  if (auto derived_cfg = derive_post_switch_config(base_cfg)) {
+    if (!ctx.cell_cfg_queue.try_push(cell_config_snapshot{*base_cfg.ntn_cfg->t_service, std::move(*derived_cfg)})) {
+      logger.warning("Cell config queue full, cell={:#x}, dropping derived post-switch snapshot", cell_req.nr_cgi.nci);
+    } else {
+      logger.info("Sat-switch promotion scheduled, cell={:#x} serving satellite {} -> {} at t_service={:%T}",
+                  cell_req.nr_cgi.nci,
+                  base_cfg.ntn_cfg->satellite_index,
+                  base_cfg.sat_switch->satellite_index,
+                  *base_cfg.ntn_cfg->t_service);
+    }
+  }
 
   if (!base_cfg.ntn_cfg) {
     logger.debug("Skipping serving satellite ephemeris update, TN cell={:#x}", cell_req.nr_cgi.nci);
@@ -406,11 +449,25 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
 
   auto& ctx = it->second;
 
-  const ntn_cell_config& cell_cfg          = get_cell_config(ctx, tp);
-  slot_point             next_si_win_start = get_next_si_win_start(cell_cfg, sl);
-  slot_point             next_si_win_end   = next_si_win_start + cell_cfg.si_window_len_slots;
-  // If absent for the NTN serving cell, the epoch time is the end of SI window where this SIB19 is scheduled.
-  slot_point epoch_slot = next_si_win_end + 1;
+  const ntn_cell_config& cell_cfg = get_cell_config(ctx, tp);
+
+  // Derive the epoch slot: from the SI windows when SIB19 is scheduled for this cell, otherwise the current slot.
+  slot_point next_si_win_start;
+  slot_point next_si_win_end;
+  slot_point epoch_slot;
+  if (cell_cfg.si_sched) {
+    next_si_win_start = get_next_si_win_start(*cell_cfg.si_sched, sl);
+    next_si_win_end   = next_si_win_start + cell_cfg.si_sched->si_window_len_slots;
+    // If absent for the NTN serving cell, the epoch time is the end of SI window where this SIB19 is scheduled.
+    epoch_slot = next_si_win_end + 1;
+  } else {
+    // No SIB19 broadcast: this feeds NTN-NeighbourCellInfo-r18, whose EpochTime is delivered asynchronously via
+    // dedicated RRC (only on a UE-triggered reconfiguration). Per TS 38.331 the neighbour epoch is the SFN nearest to
+    // the frame where the message is received, so anchor it to the current slot rather than an update_period ahead;
+    // the update period drives only the regeneration cadence. Keeping it near "now" also stays well within the 10-bit
+    // SFN wrap (+/-5.12 s) regardless of the configured period.
+    epoch_slot = sl;
+  }
   auto       slot_diff  = epoch_slot - sl;
   time_point epoch_time = tp + std::chrono::milliseconds(slot_diff);
 
@@ -418,12 +475,12 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
   ntn_orbital_state serving_ntn_info;
   if (cell_cfg.ntn_cfg) {
     const ntn_serving_cell_config& ntn_cfg                  = *cell_cfg.ntn_cfg;
-    const unsigned                 ntn_ul_sync_validity_dur = ntn_cfg.ntn_ul_sync_validity_dur.value_or(5);
+    const unsigned                 ntn_ul_sync_validity_dur = ntn_cfg.ntn_ul_sync_validity_dur;
     const bool                     serving_use_state_vector = ntn_cfg.use_state_vector.value_or(false);
 
     // Recompute epoch_time if an offset provided then with the offset.
     if (ntn_cfg.epoch_sfn_offset) {
-      epoch_slot += *ntn_cfg.epoch_sfn_offset * next_si_win_start.nof_slots_per_frame();
+      epoch_slot += *ntn_cfg.epoch_sfn_offset * sl.nof_slots_per_frame();
       slot_diff  = epoch_slot - sl;
       epoch_time = tp + std::chrono::milliseconds(slot_diff);
     }
@@ -451,6 +508,10 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
     }
   }
 
+  // Sat-switch/neighbor entries without their own validity duration fall back to the serving cell value, which the
+  // UE applies when the field is absent (TS 38.331). In a TN cell there is no serving value; use the smallest one.
+  const unsigned fallback_ul_sync_validity_dur = cell_cfg.ntn_cfg ? cell_cfg.ntn_cfg->ntn_ul_sync_validity_dur : 5;
+
   // Optionally propagate sat-switch target satellite using its own OCM.
   std::optional<ntn_orbital_state> sat_sw_ntn_info;
   if (cell_cfg.sat_switch) {
@@ -459,8 +520,9 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
       logger.warning(
           "Sat-switch satellite index {} not found, cell={:#x}", cell_cfg.sat_switch->satellite_index, nr_cgi.nci);
     } else {
-      const unsigned ntn_ul_sync_validity_dur = cell_cfg.sat_switch->ntn_ul_sync_validity_dur.value_or(5);
-      const bool     sat_sw_use_state_vector  = cell_cfg.sat_switch->use_state_vector.value_or(false);
+      const unsigned ntn_ul_sync_validity_dur =
+          cell_cfg.sat_switch->ntn_ul_sync_validity_dur.value_or(fallback_ul_sync_validity_dur);
+      const bool sat_sw_use_state_vector = cell_cfg.sat_switch->use_state_vector.value_or(false);
       sat_sw_ntn_info =
           compute_orbital_state(*sat_sw_ctx, epoch_time, epoch_slot, ntn_ul_sync_validity_dur, sat_sw_use_state_vector);
       if (!sat_sw_ntn_info->success) {
@@ -479,7 +541,7 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
       logger.warning("Satellite index {} not found for neighbor, cell={:#x}", nc.satellite_index, nr_cgi.nci);
       continue;
     }
-    const unsigned ntn_ul_sync_validity_dur = nc.ntn_ul_sync_validity_dur.value_or(5);
+    const unsigned ntn_ul_sync_validity_dur = nc.ntn_ul_sync_validity_dur.value_or(fallback_ul_sync_validity_dur);
     const bool     nc_use_state_vector      = nc.use_state_vector.value_or(false);
     ncell_ntn_info[i] =
         compute_orbital_state(*nc_sat_ctx, epoch_time, epoch_slot, ntn_ul_sync_validity_dur, nc_use_state_vector);
@@ -489,7 +551,7 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
   }
 
   // Send SIB19 PDU to DU.
-  if (sib19_pdu_update_handler) {
+  if (sib19_pdu_update_handler and cell_cfg.si_sched) {
     if (OCUDU_UNLIKELY(logger.debug.enabled())) {
       if (cell_cfg.ntn_cfg) {
         assistance_info_wrapper serving_info{next_si_win_start,
@@ -513,10 +575,10 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
 
     ntn_sib19_update_request ntn_req;
     ntn_req.nr_cgi         = cell_cfg.nr_cgi;
-    ntn_req.si_msg_idx     = cell_cfg.si_msg_idx;
+    ntn_req.si_msg_idx     = cell_cfg.si_sched->si_msg_idx;
     ntn_req.sib_idx        = 19;
     ntn_req.slot           = next_si_win_start;
-    ntn_req.si_slot_period = cell_cfg.si_period_rf * next_si_win_start.nof_slots_per_frame();
+    ntn_req.si_slot_period = cell_cfg.si_sched->si_period_rf * next_si_win_start.nof_slots_per_frame();
     ntn_req.epoch_time     = epoch_time;
 
     ntn_req.sib19 = generate_sib19_info(cell_cfg,
@@ -537,5 +599,31 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
   // Send CFO compensation request to PHY.
   if (doppler_handler and serving_ntn_info.ta_info) {
     send_cfo_compensation_request(cell_cfg, epoch_time, *serving_ntn_info.ta_info);
+  }
+
+  // Publish measurement-related NTN neighbour info (e.g. to the CU-CP cell measurement manager).
+  if (meas_info_update_handler) {
+    ntn_meas_info_update_request meas_req;
+    meas_req.serving_cgi = cell_cfg.nr_cgi;
+    for (size_t i = 0; i != cell_cfg.ncells.size(); ++i) {
+      const ntn_neighbor_cell_config& nc = cell_cfg.ncells[i];
+      if (not nc.nci or not ncell_ntn_info[i].success) {
+        continue;
+      }
+      ntn_neighbour_meas_info& info = meas_req.ncells.emplace_back();
+      info.nci                      = *nc.nci;
+      info.epoch_time               = epoch_time_t{epoch_slot.sfn(), epoch_slot.subframe_index()};
+      info.ephemeris                = ncell_ntn_info[i].ephemeris_info;
+      info.ref_location             = nc.reference_location;
+      info.polarization             = nc.polarization;
+    }
+    if (not meas_req.ncells.empty()) {
+      logger.debug("NTN neighbour meas info update, cell={:#x} epoch_slot={} epoch_time={:%T} nof_ncells={}",
+                   nr_cgi.nci,
+                   epoch_slot,
+                   epoch_time,
+                   meas_req.ncells.size());
+      meas_info_update_handler->handle_ntn_meas_info_update(meas_req);
+    }
   }
 }

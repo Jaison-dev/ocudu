@@ -17,11 +17,13 @@ using namespace odu;
 ue_creation_procedure::ue_creation_procedure(const du_ue_creation_request&   req_,
                                              du_ue_manager_repository&       ue_mng_,
                                              const du_manager_params&        du_params_,
+                                             const du_manager_mem_resources& du_mem_resources_,
                                              du_ran_resource_manager&        cell_res_alloc_,
                                              du_procedure_metrics_collector& metrics_) :
   req(req_),
   ue_mng(ue_mng_),
   du_params(du_params_),
+  du_mem_resources(du_mem_resources_),
   du_res_alloc(cell_res_alloc_),
   metrics(metrics_),
   proc_logger(ocudulog::fetch_basic_logger("DU-MNG"), name(), req.ue_index, req.tc_rnti)
@@ -159,8 +161,8 @@ bool ue_creation_procedure::setup_du_ue_resources()
   f1ap_ue_context_update_request f1_req;
   f1_req.ue_index = ue_ctx->ue_index;
   f1_req.srbs_to_setup.resize(1);
-  f1_req.srbs_to_setup[0]             = srb_id_t::srb1;
-  du_ue_resource_update_response resp = ue_ctx->resources.update(req.pcell_index, f1_req);
+  f1_req.srbs_to_setup[0]                   = srb_id_t::srb1;
+  const du_ue_resource_update_response resp = ue_ctx->resources.update(req.pcell_index, f1_req);
   if (resp.failed()) {
     proc_logger.log_proc_failure("Unable to setup DU UE PCell and SRB resources. Cause: {}",
                                  resp.procedure_error.error().data());
@@ -184,7 +186,8 @@ void ue_creation_procedure::create_rlc_srbs()
                                                                        make_default_srb0_rlc_config(),
                                                                        du_params.services,
                                                                        ue_ctx->get_rlc_rlf_notifier(),
-                                                                       du_params.rlc.pcap_writer));
+                                                                       du_params.rlc,
+                                                                       du_mem_resources.rlc));
 
   // Create SRB1 RLC entity.
   if (ue_ctx->bearers.srbs().contains(srb_id_t::srb1)) {
@@ -197,7 +200,8 @@ void ue_creation_procedure::create_rlc_srbs()
                                                            ue_ctx->resources->srbs[srb_id_t::srb1].rlc_cfg,
                                                            du_params.services,
                                                            ue_ctx->get_rlc_rlf_notifier(),
-                                                           du_params.rlc.pcap_writer));
+                                                           du_params.rlc,
+                                                           du_mem_resources.rlc));
   }
 }
 

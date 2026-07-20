@@ -5,8 +5,8 @@
 #pragma once
 
 #include "apps/helpers/metrics/metrics_config.h"
+#include "apps/helpers/ntn/ntn_satellite_config.h"
 #include "ntn/du_high_unit_cell_ntn_config.h"
-#include "ntn/du_high_unit_ntn_satellite_config.h"
 #include "ocudu/ocudulog/logger.h"
 #include "ocudu/ran/band_helper.h"
 #include "ocudu/ran/bs_channel_bandwidth.h"
@@ -110,6 +110,13 @@ struct du_high_unit_scheduler_config {
   unsigned nof_preselected_newtx_ues = 1024;
   /// Scheduler policy employed to prioritize or deprioritize pre-selected UE candidates.
   std::optional<scheduler_policy_config> policy_cfg;
+
+  /// MCS index to use for Paging PDSCH allocations.
+  unsigned paging_mcs_index = 5;
+  /// Aggregation level for Paging DCI (PDCCH). Values: {1, 2, 4, 8, 16}.
+  unsigned paging_dci_aggr_lev = 4;
+  /// Maximum number of times a paging message is retransmitted before being dropped.
+  unsigned max_paging_retries = 2;
 };
 
 /// DRX configuration.
@@ -147,6 +154,9 @@ struct du_high_unit_ul_common_config {
   unsigned max_ul_grants_per_slot = 32U;
   /// Minimum distance in PRBs between PUCCH and UE-dedicated PUSCH grants.
   unsigned min_pucch_pusch_prb_distance = 1U;
+  /// UL frequency shift of 7.5 kHz (TS 38.211, Section 6.3.3.2): if true, subcarriers are shifted by 7.5 kHz for
+  /// LTE/NR coexistence on FDD bands.
+  bool freq_shift_7p5khz = false;
 };
 
 /// PDSCH application configuration.
@@ -546,6 +556,23 @@ struct du_high_unit_pucch_config {
   bool operator!=(const du_high_unit_pucch_config& rhs) const { return !(*this == rhs); }
 };
 
+struct du_high_configured_grants {
+  /// If present, enables Configured Grants Type1 and sets its periodicity in slots.
+  /// For 14-symbol slots, values: {1, 2, 4, 5, 8, 10, 16, 20, 32, 40, 64, 80, 128, 160, 256, 320, 512, 640, 1024, 1280,
+  /// 2560, 5120}.
+  /// For 12 symbol slots, all values above except {1014, 5120}.
+  /// \remark Only 14-symbol slot is currently supported.
+  std::optional<unsigned> periodicity_slots;
+  /// Number of RBs that are configured for the UE configured grant.
+  unsigned nof_rbs = 10;
+  /// MCS configured for the UE configured grant. Values: {1,...,27}.
+  unsigned mcs = 5;
+  /// Number of HARQ processes reserved for configured grant. Values: {1,...,16}.
+  unsigned nof_harq_processes = 4;
+  /// Number of RBs that are available for configured grants at cell-level. Values: {1,...,275}.
+  unsigned max_nof_cell_cg_rbs = 20;
+};
+
 struct du_high_unit_srs_config {
   /// Enables and sets the Sounding Reference Signals (SRS) type to be used.
   /// Values: {"disabled", "periodic", "aperiodic"}.
@@ -803,10 +830,14 @@ struct du_high_unit_sib_config {
     std::vector<freq_priority_slicing_config> freq_prio_list_slicing;
   };
 
-  /// \brief Earthquake and Tsunami Warning System (ETWS) message parameters.
+  /// \brief Earthquake and Tsunami Warning System (ETWS) message parameters, for testing purposes.
   ///
   /// ETWS messages are broadcasted over SIB 6 and SIB 7. SIB 6 carries the ETWS primary notification, while SIB-7
   /// carries the secondary notification.
+  ///
+  /// \remark Only used by cells that schedule SIB6/7 in their \ref si_sched_info. This is a testing aid, not part of
+  /// the real Write-Replace Warning feature: if set, SIB6/7 immediately and permanently broadcast this fixed content,
+  /// instead of staying dormant until an actual F1AP Write-Replace Warning is received.
   struct etws_config {
     /// \brief ETWS message ID (see \ref sib6_info::message_id). Values: {0, ..., 0xffff}
     /// \remark See TS23.041 Section 9.4.1.2.2 for a list of meaningful values.
@@ -831,16 +862,18 @@ struct du_high_unit_sib_config {
     /// \remark See TS23.038 Section 5 for a list of meaningful values.
     unsigned data_coding_scheme = 0x00;
     /// \brief ETWS warning message.
-    ///
-    /// Character support depends on the chosen coding scheme (see \ref data_coding_scheme).
-    ///
-    /// \remark Required if SIB-7 is scheduled in \ref si_sched_info, otherwise leave unset.
-    std::optional<std::string> warning_message;
+    /// \remark Character support depends on the chosen coding scheme (see \ref data_coding_scheme). Must not be
+    /// empty.
+    std::string warning_message = "Test ETWS warning message.";
   };
 
-  /// \brief Commercial Mobile Alert Service (CMAS) message parameters.
+  /// \brief Commercial Mobile Alert Service (CMAS) message parameters, for testing purposes.
   ///
   /// CMAS messages are broadcasted over SIB 8.
+  ///
+  /// \remark Only used by cells that schedule SIB8 in their \ref si_sched_info. This is a testing aid, not part of the
+  /// real Write-Replace Warning feature: if set, SIB8 immediately and permanently broadcasts this fixed content,
+  /// instead of staying dormant until an actual F1AP Write-Replace Warning is received.
   struct cmas_config {
     /// \brief CMAS message ID (see \ref sib8_info::message_id). Values: {0, ..., 0xffff}
     /// \remark See TS23.041 Section 9.4.1.2.2 for a list of meaningful values.
@@ -862,8 +895,9 @@ struct du_high_unit_sib_config {
     /// \remark See TS23.038 Section 5 for a list of meaningful values.
     unsigned data_coding_scheme = 0x00;
     /// \brief CMAS warning message.
-    /// \remark Character support depends on the chosen coding scheme (see \ref data_coding_scheme).
-    std::string warning_message;
+    /// \remark Character support depends on the chosen coding scheme (see \ref data_coding_scheme). Must not be
+    /// empty.
+    std::string warning_message = "Test CMAS warning message.";
   };
 
   struct sib_ue_timers_and_constants {
@@ -1017,6 +1051,16 @@ struct du_high_unit_rach_config {
   unsigned zero_correlation_zone = 0;
   unsigned fixed_msg3_mcs        = 0;
   unsigned max_msg3_harq_retx    = 4;
+  /// \brief SNR threshold, in dB, below which a detected PRACH preamble is excluded from the RAR/Msg3 grant and
+  /// triggers a Backoff Indicator in the RAR. Disabled if not set.
+  std::optional<float> backoff_indicator_snr_threshold;
+  /// \brief Maximum number of preambles accepted per PRACH occasion. Excess preambles (weakest by SNR first) are
+  /// excluded from the RAR/Msg3 grant and trigger a Backoff Indicator in the RAR. Defaults to the maximum number of
+  /// preambles per occasion, i.e. no filtering.
+  unsigned backoff_indicator_max_preambles = MAX_PREAMBLES_PER_PRACH_OCCASION;
+  /// \brief Requested Backoff Indicator duration, in ms, signalled in the RAR when congestion control is triggered.
+  /// Mapped to the closest value in TS38.321, Table 7.2-1.
+  unsigned backoff_indicator_duration_ms = 40;
   /// \c preambleReceivedTargetPower, target power at the network rx side, in dBm. Only values multiple of 2 are
   /// valid.
   int preamble_rx_target_pw = -100;
@@ -1120,6 +1164,8 @@ struct du_high_unit_base_cell_config {
   bool enabled = true;
   /// MIB cellBarred field (TS 38.331): if true, UEs cannot camp on this cell.
   bool cell_barred = false;
+  /// Coexistence with E-UTRA/NB-IoT (TS 38.331): if true, LTE-style UL frequency shift is enabled.
+  bool eutra_coexistence = false;
   /// MIB intraFreqReselection field (TS 38.331): if true, intra-frequency cell reselection is allowed when barred.
   bool intra_freq_reselection = true;
   /// \c q-RxLevMin, part of \c cellSelectionInfo, \c SIB1, TS 38.331, in dBm.
@@ -1144,6 +1190,8 @@ struct du_high_unit_base_cell_config {
   du_high_unit_pucch_config pucch_cfg;
   /// SRS configuration.
   du_high_unit_srs_config srs_cfg;
+  /// Configured Grant configuration.
+  du_high_configured_grants cg_cfg;
   /// Physical Cell Group parameters.
   du_high_unit_phy_cell_group_config pcg_cfg;
   /// MAC Cell Gropup parameters.
@@ -1351,7 +1399,7 @@ struct du_high_unit_rlc_um_config {
 };
 
 /// RLC configuration
-struct du_high_unit_rlc_config {
+struct du_high_unit_rlc_bearer_config {
   std::string                mode = "am";
   du_high_unit_rlc_um_config um;
   du_high_unit_rlc_am_config am;
@@ -1372,10 +1420,10 @@ struct du_high_unit_mac_config {
 
 /// QoS configuration
 struct du_high_unit_qos_config {
-  five_qi_t                  five_qi = uint_to_five_qi(9);
-  du_high_unit_rlc_config    rlc;
-  du_high_unit_f1u_du_config f1u_du;
-  du_high_unit_mac_config    mac;
+  five_qi_t                      five_qi = uint_to_five_qi(9);
+  du_high_unit_rlc_bearer_config rlc;
+  du_high_unit_f1u_du_config     f1u_du;
+  du_high_unit_mac_config        mac;
 };
 
 /// User-defined NR frequency band.
@@ -1397,6 +1445,14 @@ struct du_high_unit_custom_band_config {
   /// GSCN step for SSB candidate search. Valid values: 1, 3, 7, 16. Default = 1.
   uint8_t delta_gscn = 1;
   bool    ntn        = false;
+};
+
+/// RLC configuration.
+struct du_high_unit_rlc_config {
+  std::size_t drb_rx_window_seg_pool_size = 2048;
+  std::size_t drb_tx_window_seg_pool_size = 2048;
+  std::size_t srb_rx_window_seg_pool_size = 2048;
+  std::size_t srb_tx_window_seg_pool_size = 2048;
 };
 
 /// DU high configuration.
@@ -1429,7 +1485,9 @@ struct du_high_unit_config {
   /// SRB configuration.
   std::map<srb_id_t, du_high_unit_srb_config> srb_cfg;
   /// Globally-defined satellites, referenced by satellite_idx in per-cell NTN configs.
-  std::vector<du_high_unit_ntn_satellite_config> ntn_satellites;
+  std::vector<ntn_satellite_config> ntn_satellites;
+  /// RLC configuration.
+  du_high_unit_rlc_config rlc_cfg;
 
   /// Returns true if testmode is enabled, false otherwise.
   bool is_testmode_enabled() const { return test_mode_cfg.test_ue.rnti != rnti_t::INVALID_RNTI; }
