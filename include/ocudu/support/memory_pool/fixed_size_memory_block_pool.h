@@ -54,10 +54,10 @@ template <typename IdTag, bool DebugSanitizeAddress = false>
 class fixed_size_memory_block_pool
 {
   /// The number of blocks in batch that the worker can steal from the central cache.
-  static constexpr size_t block_batch_size = 32U;
+  static constexpr size_t block_batch_size = 1U;
 
   /// The maximum number of batches of blocks that a worker can store in its own thread for non-contended access.
-  static constexpr size_t MAX_LOCAL_BATCH_CAPACITY = 64U;
+  static constexpr size_t MAX_LOCAL_BATCH_CAPACITY = 2U;
 
   /// \brief Maximum number of workers expected to access this pool.
   ///
@@ -81,9 +81,9 @@ class fixed_size_memory_block_pool
   /// Ctor of the memory pool. It is set as private because the class works as a singleton.
   explicit fixed_size_memory_block_pool(size_t nof_blocks_, size_t memory_block_size_) :
     // Make sure that there are no gaps between blocks when they are allocated as paret of a single array.
-    mblock_size(align_next(memory_block_size_, alignof(std::max_align_t))),
+    mblock_size(memory_block_size_),
     // Make sure all batches are filled with block_batch_size blocks.
-    nof_blocks(ceil(nof_blocks_ / (double)block_batch_size) * block_batch_size),
+    nof_blocks(nof_blocks_),
     // Calculate the maximum number of batches that can be stored in the local cache.
     max_local_batches(std::max<size_t>(
         std::min<size_t>(MAX_LOCAL_BATCH_CAPACITY, nof_blocks / block_batch_size / MAX_EXPECTED_WORKERS),
