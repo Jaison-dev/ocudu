@@ -50,6 +50,9 @@ configured_grant_scheduler_impl::configured_grant_scheduler_impl(const cell_conf
   cell_cfg(cell_cfg_), uci_alloc(uci_alloc_), ues(ues_), logger(ocudulog::fetch_basic_logger("SCHED"))
 {
   periodic_pusch_slot_wheel.resize(max_cg_slot_periodicity);
+
+  // Pre-reserve space for the UEs that will be added.
+  updated_ues.reserve(MAX_NOF_DU_UES);
 }
 
 const ue_cell_configuration* configured_grant_scheduler_impl::get_ue_cfg(rnti_t rnti) const
@@ -110,6 +113,10 @@ void configured_grant_scheduler_impl::add_ue_to_wheel(const ue_cell_configuratio
     }
     slot_wheel.push_back(ue_cfg.crnti);
   }
+
+  // Register the UE in the list of recently updated UEs, so that its CG resources get pre-reserved over the whole
+  // resource grid at the next run_slot().
+  updated_ues.push_back(ue_cfg.crnti);
 }
 
 void configured_grant_scheduler_impl::rem_ue(const ue_cell_configuration& ue_cfg)
@@ -164,10 +171,92 @@ void configured_grant_scheduler_impl::add_reconf_ue(const ue_cell_configuration&
 
 void configured_grant_scheduler_impl::run_slot(cell_resource_allocator& cell_alloc)
 {
+  // For UEs whose CG configuration was recently added/updated, pre-reserve their CG PUSCH resources over the whole
+  // resource grid, so that dynamic PUSCH grants scheduled in advance do not use these resources.
+  reserve_updated_ues_resources(cell_alloc);
+
+  // Only pre-reserve in the farthest slot in the grid, as the previous part of the grid has been filled in earlier
+  // calls to this function.
+  reserve_slot_cg_resources(cell_alloc[cell_alloc.max_ul_slot_alloc_delay]);
+
   // We only allocate CG PUSCH for the current slot; else, we incur the possibility that the PUSCH gets allocated before
   // the PUCCH.
   static constexpr unsigned look_ahead_alloc_slots = 0U;
   allocate_slot_cg_opportunities(cell_alloc[look_ahead_alloc_slots]);
+}
+
+void configured_grant_scheduler_impl::reserve_updated_ues_resources(cell_resource_allocator& res_alloc)
+{
+  // For all UEs whose CG config has been recently updated, reserve their CG resources up until one slot before the
+  // farthest slot in the resource grid (the farthest slot is handled by reserve_slot_cg_resources()).
+  for (const rnti_t rnti : updated_ues) {
+    const ue_cell_configuration* ue_cfg = get_ue_cfg(rnti);
+    if (ue_cfg == nullptr) {
+      logger.error("rnti={}: UE for which CG resources are being reserved was not found", rnti);
+      continue;
+    }
+
+    for (unsigned n = 0; n != res_alloc.max_ul_slot_alloc_delay; ++n) {
+      cell_slot_resource_allocator& slot_alloc = res_alloc[n];
+      const auto& rnti_list = periodic_pusch_slot_wheel[slot_alloc.slot.to_uint() % max_cg_slot_periodicity];
+      if (std::find(rnti_list.begin(), rnti_list.end(), rnti) != rnti_list.end()) {
+        reserve_cg_resources(slot_alloc, *ue_cfg);
+      }
+    }
+  }
+
+  // Clear the list of updated UEs.
+  updated_ues.clear();
+}
+
+void configured_grant_scheduler_impl::reserve_slot_cg_resources(cell_slot_resource_allocator& slot_alloc) const
+{
+  const auto& rnti_list = periodic_pusch_slot_wheel[slot_alloc.slot.to_uint() % max_cg_slot_periodicity];
+  for (const rnti_t rnti : rnti_list) {
+    const ue_cell_configuration* ue_cfg = get_ue_cfg(rnti);
+    if (ue_cfg == nullptr) {
+      continue;
+    }
+    reserve_cg_resources(slot_alloc, *ue_cfg);
+  }
+}
+
+void configured_grant_scheduler_impl::reserve_cg_resources(cell_slot_resource_allocator& slot_alloc,
+                                                           const ue_cell_configuration&  ue_cfg) const
+{
+  // Skip if UL is not enabled in this slot (e.g., TDD DL slot).
+  if (not ue_cfg.is_ul_enabled(slot_alloc.slot)) {
+    return;
+  }
+
+  if (not cell_cfg.params.ul_cfg_common.init_ul_bwp.pusch_cfg_common.has_value()) {
+    return;
+  }
+  const auto& pusch_td_list = cell_cfg.params.ul_cfg_common.init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list;
+
+  // NOTE: the CG and UL grant configs were validated when the UE was added to the wheel.
+  const auto& ul_grant = ue_cfg.init_bwp().ul.ded()->cg_cfg.value().rrc_configured_ul_grant_cfg.value();
+  if (ul_grant.time_domain_allocation >= pusch_td_list.size()) {
+    // Invalid time-domain allocation; the error is reported at allocation time.
+    return;
+  }
+
+  // Compute CRBs: CG PUSCH uses non-interleaved VRB-to-PRB mapping, so VRBs = PRBs.
+  const bwp_configuration& ul_bwp_cfg    = cell_cfg.params.ul_cfg_common.init_ul_bwp.generic_params;
+  const auto&              cg_freq_alloc = std::get<ra_frequency_type1_configuration>(ul_grant.freq_domain_res);
+  const auto               cg_vrbs = vrb_interval::start_and_len(cg_freq_alloc.start_vrb, cg_freq_alloc.length_vrb);
+  const crb_interval       crbs    = prb_to_crb(ul_bwp_cfg, cg_vrbs.convert_to<prb_interval>());
+
+  // Mark the CG PUSCH resources as allocated in the UL resource grid.
+  slot_alloc.ul_res_grid.fill(grant_info{ul_bwp_cfg.scs, pusch_td_list[ul_grant.time_domain_allocation].symbols, crbs});
+}
+
+void configured_grant_scheduler_impl::stop()
+{
+  updated_ues.clear();
+  for (auto& sl : periodic_pusch_slot_wheel) {
+    sl.clear();
+  }
 }
 
 void configured_grant_scheduler_impl::allocate_slot_cg_opportunities(cell_slot_resource_allocator& slot_alloc) const
@@ -295,17 +384,12 @@ bool configured_grant_scheduler_impl::allocate_cg_opportunity(cell_slot_resource
   pusch_params.aperiodic_csi     = false;
   pusch_params.nof_harq_ack_bits = uci_alloc.get_scheduled_pdsch_counter_in_ue_uci(pusch_slot, u->crnti);
 
-  // Compute CRBs: CG PUSCH uses non-interleaved VRB-to-PRB mapping, so VRBs = PRBs.
-  const bwp_configuration& ul_bwp_cfg    = cell_cfg.params.ul_cfg_common.init_ul_bwp.generic_params;
-  const auto&              cg_freq_alloc = std::get<ra_frequency_type1_configuration>(ul_grant.freq_domain_res);
-  const auto               cg_vrbs = vrb_interval::start_and_len(cg_freq_alloc.start_vrb, cg_freq_alloc.length_vrb);
-  const crb_interval       crbs    = prb_to_crb(ul_bwp_cfg, cg_vrbs.convert_to<prb_interval>());
-
-  // Check for resource collision in the UL grid.
-  const grant_info grant{ul_bwp_cfg.scs, pusch_td_cfg.symbols, crbs};
-  if (slot_alloc.ul_res_grid.collides(grant)) {
-    logger.warning("rnti={}: CG PUSCH at slot={} will collide with an existing allocation", rnti, pusch_slot);
-  }
+  // Compute VRBs: CG PUSCH uses non-interleaved VRB-to-PRB mapping, so VRBs = PRBs.
+  const auto& cg_freq_alloc = std::get<ra_frequency_type1_configuration>(ul_grant.freq_domain_res);
+  const auto  cg_vrbs       = vrb_interval::start_and_len(cg_freq_alloc.start_vrb, cg_freq_alloc.length_vrb);
+  // NOTE: the CG PUSCH RBs and symbols have already been pre-reserved in the UL resource grid, either by
+  // reserve_slot_cg_resources() when this slot entered the resource grid, or by reserve_updated_ues_resources() right
+  // after the UE was added; hence, no collision check nor grid fill is needed here.
 
   // Compute TBS from the configured MCS and VRB count.
   const sch_mcs_index mcs_idx{ul_grant.mcs};
@@ -340,9 +424,6 @@ bool configured_grant_scheduler_impl::allocate_cg_opportunity(cell_slot_resource
   // With CG, the periodic allocated grants always contained new-tx.
   sched_info.context.nof_retxs  = 0;
   sched_info.context.nof_oh_prb = pusch_params.nof_oh_prb;
-
-  // Mark resources as allocated in the UL resource grid.
-  slot_alloc.ul_res_grid.fill(grant);
 
   // NOTE 1: Do not reset the SR here, as it might be needed for SRB, which we exclude from CG.
   // NOTE 2: We should call ue_logical_channel_repository::handle_ul_grant() here, but that would not be safe, as we

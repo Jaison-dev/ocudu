@@ -930,7 +930,6 @@ void unique_ue_harq_entity::reconfigure(unsigned                              ne
                cell_harq_mgr->ul.max_harqs_per_ue);
 
   first_non_reserved_harq_id             = to_harq_id(nof_cg_reserved_harqs);
-  get_dl_ue().first_non_reserved_harq_id = first_non_reserved_harq_id;
   get_ul_ue().first_non_reserved_harq_id = first_non_reserved_harq_id;
 
   if (cell_harq_mgr->ul.ntn_cs_koffset == 0) {
@@ -993,7 +992,9 @@ bool unique_ue_harq_entity::has_empty_ul_harqs(bool select_normal_mode_only) con
               get_ul_ue().harqs[h_id].status == harq_state_t::empty);
     });
   }
-  return not get_ul_ue().free_harq_ids.empty();
+  return std::any_of(get_ul_ue().free_harq_ids.begin(), get_ul_ue().free_harq_ids.end(), [&](auto h_id) {
+    return h_id >= first_non_reserved_harq_id and get_ul_ue().harqs[h_id].status == harq_state_t::empty;
+  });
 }
 
 size_t unique_ue_harq_entity::nof_empty_dl_harqs(bool select_normal_mode_only) const
