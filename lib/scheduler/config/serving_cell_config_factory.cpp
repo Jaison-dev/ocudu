@@ -117,13 +117,13 @@ static std::optional<radio_link_monitoring_config> make_default_rlm_config(const
 
 static beta_offsets make_default_uci_on_pusch()
 {
-  return beta_offsets{.beta_offset_ack_idx_1    = 9,
-                      .beta_offset_ack_idx_2    = 9,
-                      .beta_offset_ack_idx_3    = 9,
-                      .beta_offset_csi_p1_idx_1 = 9,
-                      .beta_offset_csi_p1_idx_2 = 9,
-                      .beta_offset_csi_p2_idx_1 = 9,
-                      .beta_offset_csi_p2_idx_2 = 9};
+  return beta_offsets{.beta_offset_ack_idx_1    = 11,
+                      .beta_offset_ack_idx_2    = 6,
+                      .beta_offset_ack_idx_3    = 4,
+                      .beta_offset_csi_p1_idx_1 = 13,
+                      .beta_offset_csi_p1_idx_2 = 10,
+                      .beta_offset_csi_p2_idx_1 = 13,
+                      .beta_offset_csi_p2_idx_2 = 10};
 }
 
 static pusch_config make_default_pusch_config(const ran_cell_config& cell_cfg, const ue_bwp_config& ue_bwp_cfg)

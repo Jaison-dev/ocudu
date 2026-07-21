@@ -494,8 +494,17 @@ static std::optional<uci_allocation> allocate_ue_fallback_pucch(ue&             
 
   if (not common_alloc and ded_alloc) {
     // UE dedicated-only PUCCH allocation.
+    // Skip k1 candidates whose HARQ-ACK would fall on a CG slot (see CG note in the loop below): during the RRC
+    // Reconfiguration we cannot be sure the UE has already applied the CG config and multiplexes the UCI on the CG
+    // PUSCH, as the gNB would expect.
+    static_vector<uint8_t, pucch_td_helper::MAX_K1_CANDIDATES> filtered_k1;
+    for (const uint8_t k1_candidate : k1_values) {
+      if (not u.get_pcell().is_cg_slot(pdsch_slot + k1_candidate)) {
+        filtered_k1.push_back(k1_candidate);
+      }
+    }
     std::optional<uci_allocation> uci =
-        uci_alloc.alloc_harq_ack(res_alloc, u.get_pcell().cfg(), pdsch_delay, k1_values);
+        uci_alloc.alloc_harq_ack(res_alloc, u.get_pcell().cfg(), pdsch_delay, filtered_k1);
     return uci;
   }
 
@@ -508,6 +517,14 @@ static std::optional<uci_allocation> allocate_ue_fallback_pucch(ue&             
     slot_point uci_slot = pdsch_slot + k1_candidate;
     if (not res_alloc.cfg.is_fully_ul_enabled(uci_slot)) {
       // If it is not UL-enabled slot.
+      continue;
+    }
+    if (u.get_pcell().is_cg_slot(uci_slot)) {
+      // TODO: This is only valid for CG type1, remove for type 2.
+      // We do not allocate PUCCHs on slots that are for Configured Grant; if that were the case, we would need to
+      // multiplex the UCI on the CG PUSCH. The problem with this is that we can't be sure that the UE decodes the PDSCH
+      // with the RRC Reconfiguration message. If it doesn't, it wouldn't multiplex the UCI on the CG PUSCH, whereas in
+      // the GNB we would expect it in the CG PUSCH.
       continue;
     }
     last_valid_k1 = k1_candidate;

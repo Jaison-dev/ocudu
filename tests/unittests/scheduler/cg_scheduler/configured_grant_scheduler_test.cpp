@@ -117,6 +117,10 @@ protected:
     reconf.cfg      = ue_req.cfg;
     reconf.cs_rnti  = cs_rnti_val;
     sched->handle_ue_reconfiguration_request(reconf);
+
+    // Step 3: Confirm the UE applied the new config, so it exits the pending_reconf state. Otherwise, the UE stays in
+    // fallback, where HARQ-ACKs are never allocated on CG slots (the UE might not have applied the CG config yet).
+    sched->handle_ue_config_applied(ue_idx);
   }
 
   /// Advances the scheduler until a CG PUSCH for \c search_rnti is seen in the output, or \c max_slots is exhausted.
@@ -158,6 +162,9 @@ protected:
     reconf.cfg      = ue_req.cfg;
     reconf.cs_rnti  = cs_rnti;
     sched->handle_ue_reconfiguration_request(reconf);
+
+    // Confirm the UE applied the new config, so it exits the pending_reconf state (see add_cg_ue()).
+    sched->handle_ue_config_applied(to_du_ue_index(0));
   }
 
   /// Sends a CRC indication for a CG PUSCH grant with the given CRC result and SINR.
