@@ -9,6 +9,7 @@
 namespace ocudu {
 
 struct sctp_appconfig;
+struct sctp_dtls_appconfig;
 
 /// \brief Adds SCTP socket option CLI11 parameters to the given application.
 ///
@@ -17,5 +18,13 @@ struct sctp_appconfig;
 /// \param[out] app CLI11 application to configure.
 /// \param[out] config SCTP configuration that stores the parameters.
 void configure_cli11_sctp_socket_args(CLI::App& app, sctp_appconfig& config);
+
+/// \brief Adds DTLS SCTP socket option CLI11 parameters to the given application.
+///
+/// TODO
+///
+/// \param[out] app CLI11 application to configure.
+/// \param[out] config DTLS SCTP configuration that stores the parameters.
+void configure_cli11_sctp_dtls_socket_args(CLI::App& app, sctp_dtls_appconfig& config);
 
 } // namespace ocudu

@@ -37,6 +37,12 @@ inline void fill_sctp_network_gateway_config_socket_params(sctp_network_gateway_
     gw_cfg.assoc_max_rxt = app_cfg.assoc_max_retx;
   }
   gw_cfg.nodelay = app_cfg.nodelay;
+
+  if (app_cfg.dtls.has_value()) {
+    gw_cfg.dtls_cfg.emplace();
+    gw_cfg.dtls_cfg->mode = app_cfg.dtls->mode == dtls_mode::client ? sctp_dtls_gateway_config::dtls_mode::client
+                                                                    : sctp_dtls_gateway_config::dtls_mode::server;
+  }
 }
 
 } // namespace ocudu

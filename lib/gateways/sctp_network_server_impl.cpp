@@ -5,8 +5,32 @@
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/synchronization/sync_event.h"
 #include <netinet/sctp.h>
+#include <unistd.h>
 
 using namespace ocudu;
+
+static int verify_callback(int ok, X509_STORE_CTX* store)
+{
+  /*
+char data[256];
+
+if (!ok) {
+X509* cert  = X509_STORE_CTX_get_current_cert(store);
+int   depth = X509_STORE_CTX_get_error_depth(store);
+int   err   = X509_STORE_CTX_get_error(store);
+
+fprintf(stderr, "-Error with certificate at depth: %i\n", depth);
+X509_NAME_oneline(X509_get_issuer_name(cert), data, 256);
+fprintf(stderr, "  issuer   = %s\n", data);
+X509_NAME_oneline(X509_get_subject_name(cert), data, 256);
+fprintf(stderr, "  subject  = %s\n", data);
+fprintf(stderr, "  err %i:%s\n", err, X509_verify_cert_error_string(err));
+}
+*/
+
+  // TODO for now, always trust.
+  return 1;
+}
 
 /// Stream number to use for sending.
 static constexpr unsigned stream_no = 0;
@@ -15,13 +39,14 @@ class sctp_network_server_impl::sctp_send_notifier : public sctp_association_sdu
 {
 public:
   sctp_send_notifier(sctp_network_server_impl&                                parent,
-                     const sctp_network_server_impl::sctp_associaton_context& assoc,
+                     const sctp_network_server_impl::sctp_associaton_context& assoc_,
                      ocudulog::basic_logger&                                  logger_) :
     ppid(parent.node_cfg.ppid),
     fd(parent.socket.fd().value()),
     if_name(parent.node_cfg.if_name),
-    assoc_id(assoc.assoc_id),
-    client_addr(assoc.addr),
+    assoc_id(assoc_.assoc_id),
+    assoc(assoc_),
+    client_addr(assoc_.addr),
     assoc_shutdown_flag(assoc.association_shutdown_received),
     logger(logger_)
   {
@@ -47,16 +72,23 @@ public:
     span<const uint8_t> pdu_span = to_span(sdu, send_buffer);
 
     transport_layer_address::native_type dest_addr  = client_addr.native();
-    int                                  bytes_sent = ::sctp_sendmsg(fd,
-                                    pdu_span.data(),
-                                    pdu_span.size(),
-                                    const_cast<struct sockaddr*>(dest_addr.addr),
-                                    dest_addr.addrlen,
-                                    htonl(ppid),
-                                    0,
-                                    stream_no,
-                                    0,
-                                    0);
+    int                                  bytes_sent = -1;
+    if (not enable_dtls) {
+      bytes_sent = ::sctp_sendmsg(fd,
+                                  pdu_span.data(),
+                                  pdu_span.size(),
+                                  const_cast<struct sockaddr*>(dest_addr.addr),
+                                  dest_addr.addrlen,
+                                  htonl(ppid),
+                                  0,
+                                  stream_no,
+                                  0,
+                                  0);
+    } else {
+      bytes_sent = SSL_write(assoc.ssl, pdu_span.data(), pdu_span.size());
+      // We need to have the right BIO for this association.
+      logger.error("Sent {} bytes", bytes_sent);
+    }
     if (bytes_sent == -1) {
       logger.error("{} assoc={}: Closing SCTP association. Cause: Couldn't send {} B of data. errno={}",
                    if_name,
@@ -80,15 +112,15 @@ private:
     // Send EOF to SCTP client.
     transport_layer_address::native_type dest_addr  = client_addr.native();
     int                                  bytes_sent = ::sctp_sendmsg(fd,
-                                    nullptr,
-                                    0,
-                                    const_cast<struct sockaddr*>(dest_addr.addr),
-                                    dest_addr.addrlen,
-                                    htonl(ppid),
-                                    SCTP_EOF,
-                                    stream_no,
-                                    0,
-                                    0);
+                                                                     nullptr,
+                                                                     0,
+                                                                     const_cast<struct sockaddr*>(dest_addr.addr),
+                                                                     dest_addr.addrlen,
+                                                                     htonl(ppid),
+                                                                     SCTP_EOF,
+                                                                     stream_no,
+                                                                     0,
+                                                                     0);
 
     if (bytes_sent == -1) {
       // Failed to send EOF.
@@ -105,11 +137,12 @@ private:
   }
 
   // Note: We copy all the required params by value to avoid race conditions with the server thread.
-  const uint32_t                ppid;
-  const int                     fd;
-  std::string                   if_name;
-  const int                     assoc_id;
-  const transport_layer_address client_addr;
+  const uint32_t                                           ppid;
+  const int                                                fd;
+  std::string                                              if_name;
+  const int                                                assoc_id;
+  const sctp_network_server_impl::sctp_associaton_context& assoc;
+  const transport_layer_address                            client_addr;
   // This flag is shared by the server main class and this notifier and is used to signal the association shut down.
   // Note: shared_ptr copy used to avoid the case when the notifier outlives the association.
   std::shared_ptr<std::atomic<bool>> assoc_shutdown_flag;
@@ -117,6 +150,9 @@ private:
 
   // Buffer used to store data to send to client.
   std::array<uint8_t, network_gateway_sctp_max_len> send_buffer;
+
+  bool enable_dtls = true;
+  BIO* bio         = nullptr;
 };
 
 sctp_network_server_impl::sctp_associaton_context::sctp_associaton_context(int assoc_id_) : assoc_id(assoc_id_) {}
@@ -159,7 +195,65 @@ void sctp_network_server_impl::stop()
 
 bool sctp_network_server_impl::create_and_bind()
 {
-  return this->create_and_bind_common();
+  if (not this->create_and_bind_common()) {
+    return false;
+  }
+  if (enable_dtls) {
+    fmt::println("DTLS mode: {}",
+                 node_cfg.dtls_cfg->mode == sctp_dtls_gateway_config::dtls_mode::server ? "server" : "client");
+    OpenSSL_add_ssl_algorithms();
+    SSL_load_error_strings();
+
+    /// Check if socket authentication is supported.
+    int       auth_supported = 0;
+    socklen_t len            = sizeof(auth_supported);
+
+    std::string cert_filename;
+    std::string key_filename;
+    if (node_cfg.dtls_cfg->mode == sctp_dtls_gateway_config::dtls_mode::server) {
+      cert_filename = "/tmp/server-cert.pem";
+      key_filename  = "/tmp/server-key.pem";
+      ssl_ctx       = SSL_CTX_new(DTLS_server_method());
+    } else {
+      cert_filename = "/tmp/client-cert.pem";
+      key_filename  = "/tmp/client-key.pem";
+      ssl_ctx       = SSL_CTX_new(DTLS_client_method());
+    }
+    // SSL_CTX_set_cipher_list(ctx, "ALL:NULL:eNULL:aNULL");
+    pid_t pid = ::getpid();
+    if (!SSL_CTX_set_session_id_context(ssl_ctx, (const unsigned char*)&pid, sizeof pid)) {
+      perror("SSL_CTX_set_session_id_context");
+      report_error("SSL_CTX_set_session_id_context");
+    }
+
+    if (!SSL_CTX_use_certificate_file(ssl_ctx, cert_filename.c_str(), SSL_FILETYPE_PEM)) {
+      printf("\nERROR: no certificate found!");
+      report_error("Could not load certificate file");
+    }
+
+    if (!SSL_CTX_use_PrivateKey_file(ssl_ctx, key_filename.c_str(), SSL_FILETYPE_PEM)) {
+      printf("\nERROR: no private key found!");
+      report_error("Could not load certificate file");
+    }
+
+    if (!SSL_CTX_check_private_key(ssl_ctx)) {
+      printf("\nERROR: invalid private key!");
+      report_error("Invalid key");
+    }
+
+    SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER | SSL_VERIFY_CLIENT_ONCE, verify_callback);
+
+    /* Create BIO to set all necessary parameters for
+     * following connections, e.g. SCTP-AUTH.
+     * Will not be used.
+     */
+    auto bio = BIO_new_dgram_sctp(socket.fd().value(), BIO_NOCLOSE);
+    if (!bio) {
+      ERR_print_errors_fp(stderr);
+      exit(EXIT_FAILURE);
+    }
+  }
+  return true;
 }
 
 void sctp_network_server_impl::receive()
@@ -407,14 +501,111 @@ void sctp_network_server_impl::handle_sctp_comm_up(const struct sctp_assoc_chang
                  assoc_ctxt.addr);
     return;
   }
+  int  assoc_fd_raw = sctp_peeloff(socket.fd().value(), assoc_id);
+  auto assoc_fd     = unique_fd(assoc_fd_raw);
+  ::set_non_blocking(assoc_fd, logger);
 
+  /// Check if socket authentication is supported.
+
+  int       type  = 0;
+  socklen_t len_1 = sizeof(type);
+
+  getsockopt(assoc_fd_raw, SOL_SOCKET, SO_TYPE, &type, &len_1);
+  printf("SOCK TYPE = %d\n", type);
+  int       proto;
+  socklen_t plen = sizeof(proto);
+
+  getsockopt(assoc_fd_raw, SOL_SOCKET, SO_PROTOCOL, &proto, &plen);
+  printf("PROTO = %d\n", proto);
+
+  /// Create SSL connection and BIO. We associate this BIO with the correct association at this point.
+  assoc_ctxt.ssl = SSL_new(ssl_ctx);
+  assoc_ctxt.bio = BIO_new_dgram_sctp(assoc_fd_raw, BIO_NOCLOSE);
+
+  BIO_dgram_sctp_notification_handler_fn cb = &sctp_associaton_context::dtls_notification_cb;
+  BIO_dgram_sctp_notification_cb(assoc_ctxt.bio, cb, &assoc_ctxt);
+  assoc_ctxt.dtls_mode = node_cfg.dtls_cfg->mode;
+  assoc_ctxt.parent    = this;
+  printf("ssl=%p bio=%p\n", (void*)assoc_ctxt.ssl, (void*)assoc_ctxt.bio);
+  if (assoc_ctxt.bio == nullptr) {
+    ERR_print_errors_fp(stderr);
+    report_error("bio is null on connection UP");
+  }
+
+  SSL_set_bio(assoc_ctxt.ssl, assoc_ctxt.bio, assoc_ctxt.bio);
+  BIO* rbio = SSL_get_rbio(assoc_ctxt.ssl);
+  BIO* wbio = SSL_get_wbio(assoc_ctxt.ssl);
+
+  printf("ssl=%p rbio=%p wbio=%p\n", (void*)assoc_ctxt.ssl, (void*)rbio, (void*)wbio);
+
+  int retval = 0;
+  if (node_cfg.dtls_cfg->mode == sctp_dtls_gateway_config::dtls_mode::server) {
+    retval = SSL_accept(assoc_ctxt.ssl);
+  } else {
+    retval = SSL_connect(assoc_ctxt.ssl);
+  }
+  if (retval <= 0) {
+    int err = SSL_get_error(assoc_ctxt.ssl, retval);
+    switch (err) {
+      case SSL_ERROR_ZERO_RETURN:
+        fprintf(stderr, "SSL_connect failed with SSL_ERROR_ZERO_RETURN\n");
+        break;
+      case SSL_ERROR_WANT_READ:
+        fprintf(stderr, "SSL_connect failed with SSL_ERROR_WANT_READ\n");
+        break;
+      case SSL_ERROR_WANT_WRITE:
+        fprintf(stderr, "SSL_connect failed with SSL_ERROR_WANT_WRITE\n");
+        break;
+      case SSL_ERROR_WANT_CONNECT:
+        fprintf(stderr, "SSL_connect failed with SSL_ERROR_WANT_CONNECT\n");
+        break;
+      case SSL_ERROR_WANT_ACCEPT:
+        fprintf(stderr, "SSL_connect failed with SSL_ERROR_WANT_ACCEPT\n");
+        break;
+      case SSL_ERROR_WANT_X509_LOOKUP:
+        fprintf(stderr, "SSL_connect failed with SSL_ERROR_WANT_X509_LOOKUP\n");
+        break;
+      case SSL_ERROR_SYSCALL:
+        fprintf(stderr, "SSL_connect failed with SSL_ERROR_SYSCALL\n");
+        break;
+      case SSL_ERROR_SSL:
+        fprintf(stderr, "SSL_connect failed with SSL_ERROR_SSL\n");
+        break;
+      default:
+        fprintf(stderr, "SSL_connect failed with unknown error\n");
+        break;
+    }
+    if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) {
+      report_error("connect/accept failed. err={}", err);
+    }
+  }
+
+  /// Register FD after all SSL setup.
+  io_sub = broker.register_fd(
+      std::move(assoc_fd),
+      io_rx_executor,
+      [this, &assoc_ctxt]() { assoc_ctxt.receive(); },
+      [this](io_broker::error_code code) {
+        logger.info("Connection loss due to IO error code={}.", (int)code);
+        while (not app_exec.defer([this, keepalive = keepalive_token]() {
+          if (*keepalive) {
+            *keepalive = false;
+            handle_socket_shutdown(nullptr);
+          }
+        })) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+      });
   logger.info("{} assoc={}: New client SCTP association (client_addr={})", node_cfg.if_name, assoc_id, assoc_ctxt.addr);
+}
 
+void sctp_network_server_impl::mark_connection_as_complete(const transport_layer_address& addr)
+{
   // If this was a pending outgoing connection, defer to enqueue the success signal so that any tasks enqueued by the
   // assoc_factory.create() callback can run before the awaiting coroutine resumes.
   // Signaling inline here would resume the coroutine within this task, before the enqueued tasks that connect the
   // notifiers have a chance to finish.
-  while (not app_exec.defer([this, addr = assoc_ctxt.addr]() {
+  while (not app_exec.defer([this, addr = addr]() {
     auto pending_it = std::find_if(pending_connects.begin(),
                                    pending_connects.end(),
                                    [&addr](const pending_connect& pending) { return pending.contains(addr); });

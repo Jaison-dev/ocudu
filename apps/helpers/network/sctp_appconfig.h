@@ -4,7 +4,17 @@
 
 #pragma once
 
+#include <optional>
+
 namespace ocudu {
+
+/// Wether the DTLS link is initialized in server or client mode.
+enum class dtls_mode { client, server };
+
+/// DTLS over SCTP configuration options.
+struct sctp_dtls_appconfig {
+  dtls_mode mode = dtls_mode::client;
+};
 
 /// Common SCTP socket option parameters shared across application configurations.
 struct sctp_appconfig {
@@ -24,6 +34,9 @@ struct sctp_appconfig {
   int assoc_max_retx = 10;
   /// Send SCTP messages as soon as possible without any Nagle-like algorithm.
   bool nodelay = false;
+
+  /// DTLS configuration options.
+  std::optional<sctp_dtls_appconfig> dtls;
 };
 
 } // namespace ocudu

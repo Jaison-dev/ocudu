@@ -35,3 +35,10 @@ void ocudu::configure_cli11_sctp_socket_args(CLI::App& app, sctp_appconfig& conf
   add_option(
       app, "--sctp_nodelay", config.nodelay, "Send SCTP messages as soon as possible without any Nagle-like algorithm");
 }
+
+void ocudu::configure_cli11_sctp_dtls_socket_args(CLI::App& app, sctp_dtls_appconfig& config)
+{
+  add_option(app, "--mode", config.mode, "This link runs in client or server mode ")
+      ->transform(CLI::CheckedTransformer(
+          std::map<std::string, dtls_mode>{{"client", dtls_mode::client}, {"server", dtls_mode::server}}));
+}

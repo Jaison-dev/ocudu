@@ -22,6 +22,10 @@ constexpr uint16_t XNAP_PORT = 38422; ///< XNAP port, see TS 38.422, section 7.
 constexpr uint16_t E1AP_PORT = 38462; ///< E1AP port, see TS 38.462, section 7.
 constexpr uint16_t F1AP_PORT = 38472; ///< F1AP port, see TS 38.472, section 7.
 
+struct sctp_dtls_gateway_config {
+  enum class dtls_mode { client, server } mode;
+};
+
 /// \brief Configuration for SCTP network gateway that is common to the server and client.
 struct sctp_network_gateway_config : public common_network_gateway_config {
   /// Name provided to the interface node.
@@ -39,6 +43,7 @@ struct sctp_network_gateway_config : public common_network_gateway_config {
   std::optional<std::chrono::milliseconds> hb_interval;
   std::optional<int32_t>                   assoc_max_rxt;
   std::optional<bool>                      nodelay;
+  std::optional<sctp_dtls_gateway_config>  dtls_cfg;
 };
 
 /// \brief Configuration for SCTP network client

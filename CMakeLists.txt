@@ -375,6 +375,19 @@ if(ROHC_FOUND)
     )
 endif()
 
+#OpenSSL
+find_package(OpenSSL OPTIONAL)
+if(OpenSSL_FOUND)
+    sbom_add(
+	PACKAGE            "OpenSSL library"
+        DOWNLOAD_LOCATION  "https://www.openssl.org/"
+        SUPPLIER           "OpenSSL Software Services Inc"
+	LICENSE            "Apache 2.0"
+        VERSION            ${OpenSSL_VERSION}
+    )
+endif()
+
+
 # FFTW
 if (ENABLE_FFTW)
     find_package(FFTW3F)

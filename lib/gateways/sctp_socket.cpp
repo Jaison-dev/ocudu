@@ -386,6 +386,7 @@ bool sctp_socket::bindx(const std::vector<sockaddr_storage>& addrs, const std::s
   // Set socket to non-blocking after bind is successful.
   if (non_blocking_mode) {
     if (not set_non_blocking()) {
+      fmt::println("I'm non-blocking!");
       return false;
     }
   }

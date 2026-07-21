@@ -200,6 +200,10 @@ static void configure_cli11_xnap_gateway_args(CLI::App& app, cu_cp_unit_xnap_gat
   CLI::App* sctp_subcmd = add_subcommand(app, "sctp", "SCTP socket options");
   configure_cli11_sctp_socket_args(*sctp_subcmd, config.sctp);
 
+  CLI::App* dtls_subcmd = add_subcommand(*sctp_subcmd, "dtls", "SCTP socket options");
+  config.sctp.dtls.emplace();
+  configure_cli11_sctp_dtls_socket_args(*dtls_subcmd, *config.sctp.dtls);
+
   app.add_option_function<std::vector<std::string>>(
       "--connections",
       [&config](const std::vector<std::string>& values) {

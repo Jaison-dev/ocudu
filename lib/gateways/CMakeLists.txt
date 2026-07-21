@@ -13,5 +13,6 @@ add_library(ocudu_gateway
         sctp_network_client_factory.cpp
         sctp_network_server_factory.cpp
         udp_network_gateway_factory.cpp
+	
 )
-target_link_libraries(ocudu_gateway ocudu_support ocudulog ${SCTP_LIBRARIES})
+target_link_libraries(ocudu_gateway ocudu_support ocudulog OpenSSL::SSL OpenSSL::Crypto ${SCTP_LIBRARIES})
