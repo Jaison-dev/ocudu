@@ -49,6 +49,7 @@ inline void* align_next(void* pos, std::size_t alignment)
 /// Huge page related constants
 inline constexpr std::size_t OCUDU_HUGE_PAGE_2MB  =    2ULL * 1024 * 1024;
 inline constexpr std::size_t OCUDU_HUGE_PAGE_1GB  = 1024ULL * 1024 * 1024;
+inline constexpr std::size_t OCUDU_HUGE_CACHE_LINE  = 64ULL;
 
 /// Huge page size
 #ifdef ENABLE_HUGE_PAGE_SIZE_1GB
@@ -57,6 +58,12 @@ inline constexpr std::size_t OCUDU_HUGE_PAGE_SIZE = OCUDU_HUGE_PAGE_1GB;
 inline constexpr std::size_t OCUDU_HUGE_PAGE_SIZE = OCUDU_HUGE_PAGE_2MB;
 #endif
 
+/// Aligns the requested size in bytes to the cache line boundary.
+constexpr std::size_t align_to_cache_line(std::size_t size)
+{
+  return align_next(size, OCUDU_HUGE_CACHE_LINE);
+}
+
 /// Aligns the requested size in bytes to the configured huge page boundary.
 constexpr std::size_t align_to_huge_page(std::size_t size)
 {
@@ -64,10 +71,8 @@ constexpr std::size_t align_to_huge_page(std::size_t size)
 }
 
 /// Maps the requested size in bytes to the reserved huge page region.
-inline void* map_to_huge_page_region(std::size_t size)
+inline void* map_to_huge_page_region(std::size_t aligned_size)
 {
-  size_t aligned_size = align_to_huge_page(size);
-
   void *ptr = mmap(nullptr, aligned_size,
                    PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB | MAP_POPULATE,
@@ -81,10 +86,8 @@ inline void* map_to_huge_page_region(std::size_t size)
 }
 
 /// Unmaps the requested size in bytes from the reserved huge page region.
-inline int unmap_from_huge_page_region(void *ptr, size_t size)
+inline int unmap_from_huge_page_region(void *ptr, size_t aligned_size)
 {
-  size_t aligned_size = align_to_huge_page(size);
-
   return munmap(ptr, aligned_size);
 }
 #endif

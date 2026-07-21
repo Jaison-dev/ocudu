@@ -20,8 +20,8 @@ struct buffer_pool_metrics_config {
 
 /// Buffer pool application configuration.
 struct buffer_pool_appconfig {
-  std::size_t nof_segments = 4;
-  std::size_t segment_size = 1024 * 1024 * 1024;
+  std::size_t nof_segments = 1024;
+  std::size_t segment_size = 2 * 1024 * 1024;
   /// Metrics config.
   buffer_pool_metrics_config metrics_config;
 };

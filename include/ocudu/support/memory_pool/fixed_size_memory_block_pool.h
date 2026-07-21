@@ -54,10 +54,10 @@ template <typename IdTag, bool DebugSanitizeAddress = false>
 class fixed_size_memory_block_pool
 {
   /// The number of blocks in batch that the worker can steal from the central cache.
-  static constexpr size_t block_batch_size = 1U;
+  static constexpr size_t block_batch_size = 32U;
 
   /// The maximum number of batches of blocks that a worker can store in its own thread for non-contended access.
-  static constexpr size_t MAX_LOCAL_BATCH_CAPACITY = 2U;
+  static constexpr size_t MAX_LOCAL_BATCH_CAPACITY = 64U;
 
   /// \brief Maximum number of workers expected to access this pool.
   ///
@@ -81,15 +81,15 @@ class fixed_size_memory_block_pool
   /// Ctor of the memory pool. It is set as private because the class works as a singleton.
   explicit fixed_size_memory_block_pool(size_t nof_blocks_, size_t memory_block_size_) :
     // Make sure that there are no gaps between blocks when they are allocated as paret of a single array.
-    mblock_size(memory_block_size_),
+    mblock_size(align_next(memory_block_size_, alignof(std::max_align_t))),
     // Make sure all batches are filled with block_batch_size blocks.
-    nof_blocks(nof_blocks_),
+    nof_blocks(ceil(nof_blocks_ / (double)block_batch_size) * block_batch_size),
     // Calculate the maximum number of batches that can be stored in the local cache.
     max_local_batches(std::max<size_t>(
         std::min<size_t>(MAX_LOCAL_BATCH_CAPACITY, nof_blocks / block_batch_size / MAX_EXPECTED_WORKERS),
         2U)),
     // Allocate the required memory for the given number of segments and segment size.
-    allocated_memory(mblock_size * nof_blocks),
+    allocated_memory(calculate_pool_allocation_size(mblock_size, nof_blocks)),
     // Pre-reserve space in the central cache to hold all batches and avoid reallocations.
     central_mem_cache(nof_total_batches() + OVER_DIM_CENTRAL_CACHE)
   {
@@ -341,6 +341,15 @@ private:
   {
     thread_local worker_ctxt worker_cache{};
     return &worker_cache;
+  }
+
+  /// Calculate allocation size (cache and huge page aligned)
+  std::size_t calculate_pool_allocation_size(std::size_t raw_block_size, std::size_t number_of_blocks)
+  {
+    std::size_t aligned_block_size = align_to_cache_line(raw_block_size);
+    std::size_t total_raw_size = aligned_block_size * number_of_blocks;
+
+    return align_to_huge_page(total_raw_size);
   }
 
   /// Number of batches of memory blocks stored in the pool.
