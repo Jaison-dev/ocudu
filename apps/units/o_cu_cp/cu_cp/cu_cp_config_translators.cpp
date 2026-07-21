@@ -374,6 +374,16 @@ ocucp::cu_cp_configuration ocudu::generate_cu_cp_config(const cu_cp_unit_config&
   out_cfg.node.gnb_id        = cu_cfg.gnb_id;
   out_cfg.node.ran_node_name = cu_cfg.ran_node_name;
 
+  // Logical cells: derive the NCI from the gNB Id and the (auto-derived) sector ID, matching the DU's NCI
+  // derivation for the shared cells section.
+  for (const cu_cp_unit_logical_cell_config& cell : cu_cfg.cells_cfg) {
+    ocucp::cu_cp_logical_cell_config out_cell;
+    out_cell.nci          = nr_cell_identity::create(cu_cfg.gnb_id, cell.sector_id.value()).value();
+    out_cell.admin_locked = cell.admin_state == "locked";
+    out_cell.barred       = cell.cell_barred;
+    out_cfg.cells.push_back(out_cell);
+  }
+
   out_cfg.ngap.procedure_timeout           = std::chrono::milliseconds{cu_cfg.amf_config.procedure_timeout};
   out_cfg.ngap.amf_reconnection_retry_time = std::chrono::milliseconds{cu_cfg.amf_config.amf_reconnection_retry_time};
   out_cfg.ngap.no_core                     = cu_cfg.amf_config.no_core;

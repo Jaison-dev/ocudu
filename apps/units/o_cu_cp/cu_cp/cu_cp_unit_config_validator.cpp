@@ -772,6 +772,33 @@ static bool validate_ntn_appconfig(const cu_cp_unit_config& config)
   return true;
 }
 
+/// Validates the logical cell configuration. Returns true on success, false otherwise.
+static bool validate_cells_appconfig(const gnb_id_t gnb_id, span<const cu_cp_unit_logical_cell_config> cells)
+{
+  // The NCI is 36 bits: the gNB Id occupies the upper bit_length bits, the sector ID the rest.
+  const unsigned     nof_sector_id_bits = 36U - gnb_id.bit_length;
+  std::set<unsigned> used_sector_ids;
+  for (const cu_cp_unit_logical_cell_config& cell : cells) {
+    // The sector ID is auto-derived during parsing, so it is always set at this point.
+    if (!cell.sector_id.has_value()) {
+      fmt::print("Cell sector ID is missing\n");
+      return false;
+    }
+    if (cell.sector_id.value() >= (1U << nof_sector_id_bits)) {
+      fmt::print("Cell sector ID {} does not fit in the {} bits left by a gNB Id of {} bits\n",
+                 cell.sector_id.value(),
+                 nof_sector_id_bits,
+                 gnb_id.bit_length);
+      return false;
+    }
+    if (!used_sector_ids.insert(cell.sector_id.value()).second) {
+      fmt::print("Duplicated cell sector ID {}\n", cell.sector_id.value());
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool validate_cu_cp_appconfig(const gnb_id_t gnb_id, const cu_cp_unit_config& config)
 {
   // validate AMF config
@@ -798,6 +825,10 @@ static bool validate_cu_cp_appconfig(const gnb_id_t gnb_id, const cu_cp_unit_con
   }
 
   if (!validate_xnap_appconfig(config.xnap_config)) {
+    return false;
+  }
+
+  if (!validate_cells_appconfig(gnb_id, config.cells_cfg)) {
     return false;
   }
 

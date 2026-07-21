@@ -759,8 +759,24 @@ static YAML::Node build_cell_entry(const du_high_unit_base_cell_config& config)
 
 static void build_du_high_cells_section(YAML::Node& node, span<const du_high_unit_cell_config> cells)
 {
+  auto cells_node = node["cells"];
   for (const auto& cell : cells) {
-    node["cells"].push_back(build_cell_entry(cell.cell));
+    // In the gnb application the cells section is shared with the CU-CP, which may have written its
+    // logical-cell keys for the same cell already: find the entry with the same sector ID and merge the DU
+    // keys into it in place, appending a new entry only if none matches.
+    auto       node_entry = std::find_if(cells_node.begin(), cells_node.end(), [&cell](const YAML::Node& tmp) {
+      return cell.cell.sector_id.has_value() && tmp["sector_id"].IsDefined() &&
+             cell.cell.sector_id.value() == tmp["sector_id"].as<unsigned>();
+    });
+    YAML::Node entry      = build_cell_entry(cell.cell);
+    if (node_entry != cells_node.end()) {
+      YAML::Node existing = *node_entry;
+      for (const auto& kv : entry) {
+        existing[kv.first.as<std::string>()] = kv.second;
+      }
+    } else {
+      cells_node.push_back(entry);
+    }
   }
 }
 

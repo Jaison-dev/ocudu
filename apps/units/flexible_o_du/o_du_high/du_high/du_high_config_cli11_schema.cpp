@@ -3158,7 +3158,10 @@ void ocudu::configure_cli11_with_du_high_config_schema(CLI::App& app, du_high_pa
         for (unsigned i = 0, e = values.size(); i != e; ++i) {
           CLI::App subapp("Cells section", "Cells section config, item #" + std::to_string(i));
           subapp.config_formatter(create_yaml_config_parser());
-          subapp.allow_config_extras(CLI::config_extras_mode::capture);
+          // The bool overload also sets allow_extras: in the gnb application the cells section is shared
+          // with the CU-CP, so its captured CU-CP-only keys (e.g. admin_state) must not make the parse fail
+          // (the mode-only overload would still throw an extras error at the end of parse).
+          subapp.allow_config_extras(true);
           configure_cli11_cells_args(subapp, parsed_cfg.config.cells_cfg[i]);
           std::istringstream ss(values[i]);
           subapp.parse_from_stream(ss);

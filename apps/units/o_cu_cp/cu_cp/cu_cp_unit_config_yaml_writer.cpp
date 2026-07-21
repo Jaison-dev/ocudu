@@ -533,6 +533,38 @@ static void fill_cu_cp_qos_section(YAML::Node node, span<const cu_cp_unit_qos_co
   }
 }
 
+static void fill_cu_cp_cells_section(YAML::Node node, span<const cu_cp_unit_logical_cell_config> cells_cfg)
+{
+  for (const auto& cell : cells_cfg) {
+    // Emit only non-default logical cell state, so a config without explicit logical-cell keys round-trips
+    // unchanged (the DU emits the cell entries themselves, and re-parsing a dump must be a fixed point).
+    const bool locked = cell.admin_state != "unlocked";
+    if (!locked && !cell.cell_barred) {
+      continue;
+    }
+
+    // The cells section is shared with the DU in the gnb application: find the entry with the same sector ID
+    // and add the CU-CP keys to it in place, appending a new entry only if none matches.
+    auto cells_node = node["cells"];
+    auto node_entry =
+        std::find_if(cells_node.begin(), cells_node.end(), [sector = cell.sector_id.value()](const YAML::Node& tmp) {
+          return tmp["sector_id"].IsDefined() && sector == tmp["sector_id"].as<unsigned>();
+        });
+    const bool found = node_entry != cells_node.end();
+    if (!found) {
+      cells_node.push_back(YAML::Node());
+    }
+    YAML::Node cell_node   = found ? *node_entry : get_last_entry(cells_node);
+    cell_node["sector_id"] = cell.sector_id.value();
+    if (locked) {
+      cell_node["admin_state"] = cell.admin_state;
+    }
+    if (cell.cell_barred) {
+      cell_node["cell_barred"] = cell.cell_barred;
+    }
+  }
+}
+
 void ocudu::fill_cu_cp_config_in_yaml_schema(YAML::Node& node, const cu_cp_unit_config& config)
 {
   node["gnb_id"]            = config.gnb_id.id;
@@ -547,4 +579,5 @@ void ocudu::fill_cu_cp_config_in_yaml_schema(YAML::Node& node, const cu_cp_unit_
   fill_cu_cp_metrics_section(node["metrics"], config.metrics);
   fill_cu_cp_qos_section(node, config.qos_cfg);
   fill_ntn_satellites_in_yaml_schema(node, config.ntn_satellites);
+  fill_cu_cp_cells_section(node, config.cells_cfg);
 }
