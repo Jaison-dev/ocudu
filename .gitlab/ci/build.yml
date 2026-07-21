@@ -829,6 +829,300 @@ fedora 44 avx512:
     matrix:
       - <<: *basic_combinations
 
+# Build + unit tests combinations
+
+ubuntu-22.04 avx512:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 8 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v4
+    TEST_MODE: full
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+    - avx512
+    - sctp
+  parallel:
+    matrix:
+      - <<: *basic_combinations
+
+ubuntu-22.04 arm neon:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 9 hours
+  variables:
+    OS: ubuntu-22.04
+    MCPU: neoverse-n1+crc+crypto+ssbs
+  tags:
+    - ${OCUDU_RUNNER_TAG}-arm64
+  parallel:
+    matrix:
+      - <<: *basic_combinations
+
+ubuntu-25.10 amd64 native:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 10 hours
+  variables:
+    OS: ubuntu-25.10
+  parallel:
+    matrix:
+      - <<: *basic_combinations
+
+ubuntu-25.10 avx512:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 11 hours
+  variables:
+    OS: ubuntu-25.10
+    MARCH: x86-64-v4
+    TEST_MODE: full
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+    - avx512
+    - sctp
+  parallel:
+    matrix:
+      - <<: *basic_combinations
+
+ubuntu-25.10 arm native:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 12 hours
+  variables:
+    OS: ubuntu-25.10
+  tags:
+    - ${OCUDU_RUNNER_TAG}-arm64
+  parallel:
+    matrix:
+      - <<: *basic_combinations
+
+ubuntu-25.10 arm neon:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 13 hours
+  variables:
+    OS: ubuntu-25.10
+    MCPU: neoverse-n1+crc+crypto+ssbs
+  tags:
+    - ${OCUDU_RUNNER_TAG}-arm64
+  parallel:
+    matrix:
+      - <<: *basic_combinations
+
+# DPDK
+
+ubuntu-22.04 avx2 dpdk 22.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 14 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v3
+    DPDK_VERSION: "22.11.8_avx2"
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-22.04 avx2 dpdk 23.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 15 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v3
+    DPDK_VERSION: "23.11.4_avx2"
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-22.04 avx2 dpdk 24.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 16 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v3
+    DPDK_VERSION: "24.11.2_avx2"
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-22.04 avx2 dpdk 25.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 17 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v3
+    DPDK_VERSION: "25.11_avx2"
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-22.04 avx512 dpdk 22.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 18 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v4
+    TEST_MODE: full
+    DPDK_VERSION: "22.11.8_avx512"
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+    - avx512
+    - sctp
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-22.04 avx512 dpdk 23.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 19 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v4
+    TEST_MODE: full
+    DPDK_VERSION: "23.11.4_avx512"
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+    - avx512
+    - sctp
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-22.04 avx512 dpdk 24.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 20 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v4
+    TEST_MODE: full
+    DPDK_VERSION: "24.11.2_avx512"
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+    - avx512
+    - sctp
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-22.04 avx512 dpdk 25.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 21 hours
+  variables:
+    OS: ubuntu-22.04
+    MARCH: x86-64-v4
+    TEST_MODE: full
+    DPDK_VERSION: "25.11_avx512"
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+    - avx512
+    - sctp
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-25.10 avx2 dpdk 24.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 22 hours
+  variables:
+    OS: ubuntu-25.10
+    MARCH: x86-64-v3
+    DPDK_VERSION: "24.11.2_avx2"
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-25.10 avx2 dpdk 25.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 23 hours
+  variables:
+    OS: ubuntu-25.10
+    MARCH: x86-64-v3
+    DPDK_VERSION: "25.11_avx2"
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-25.10 avx512 dpdk 24.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 24 hours
+  variables:
+    OS: ubuntu-25.10
+    MARCH: x86-64-v4
+    TEST_MODE: full
+    DPDK_VERSION: "24.11.2_avx512"
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+    - avx512
+    - sctp
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
+ubuntu-25.10 avx512 dpdk 25.11:
+  extends: .build_and_unit
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Alternative OSs/
+      when: delayed
+      start_in: 25 hours
+  variables:
+    OS: ubuntu-25.10
+    MARCH: x86-64-v4
+    TEST_MODE: full
+    DPDK_VERSION: "25.11_avx512"
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+    - avx512
+    - sctp
+  parallel:
+    matrix:
+      - <<: *basic_combinations_dpdk
+
 ##########
 # Weekly #
 ##########
@@ -1011,39 +1305,6 @@ gdb pretty printers:
 
 # Build + unit tests combinations
 
-ubuntu-22.04 avx512:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 2 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations
-
-ubuntu-22.04 arm neon:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 1 hour
-  variables:
-    OS: ubuntu-22.04
-    MCPU: neoverse-n1+crc+crypto+ssbs
-  tags:
-    - ${OCUDU_RUNNER_TAG}-arm64
-  parallel:
-    matrix:
-      - <<: *basic_combinations
-
 ubuntu-24.04 amd64 native:
   extends: .build_and_unit
   rules:
@@ -1114,65 +1375,6 @@ ubuntu-24.04 arm native:
         ENABLE_FFTW: "False"
         ENABLE_ARMPL: "True"
 
-ubuntu-25.10 amd64 native:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 6 hours
-  variables:
-    OS: ubuntu-25.10
-  parallel:
-    matrix:
-      - <<: *basic_combinations
-
-ubuntu-25.10 avx512:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 7 hours
-  variables:
-    OS: ubuntu-25.10
-    MARCH: x86-64-v4
-    TEST_MODE: full
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations
-
-ubuntu-25.10 arm native:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 3 hours
-  variables:
-    OS: ubuntu-25.10
-  tags:
-    - ${OCUDU_RUNNER_TAG}-arm64
-  parallel:
-    matrix:
-      - <<: *basic_combinations
-
-ubuntu-25.10 arm neon:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 4 hours
-  variables:
-    OS: ubuntu-25.10
-    MCPU: neoverse-n1+crc+crypto+ssbs
-  tags:
-    - ${OCUDU_RUNNER_TAG}-arm64
-  parallel:
-    matrix:
-      - <<: *basic_combinations
-
 ubuntu-26.04 arm neon:
   extends: .build_and_unit
   rules:
@@ -1189,138 +1391,6 @@ ubuntu-26.04 arm neon:
       - <<: *basic_combinations
 
 # DPDK
-
-ubuntu-22.04 avx2 dpdk 22.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 8 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-    DPDK_VERSION: "22.11.8_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx2 dpdk 23.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 9 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-    DPDK_VERSION: "23.11.4_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx2 dpdk 24.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 10 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-    DPDK_VERSION: "24.11.2_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx2 dpdk 25.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 11 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-    DPDK_VERSION: "25.11_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx512 dpdk 22.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 12 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "22.11.8_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx512 dpdk 23.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 13 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "23.11.4_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx512 dpdk 24.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 14 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "24.11.2_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx512 dpdk 25.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 15 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "25.11_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
 
 ubuntu-24.04 avx2 dpdk 23.11:
   extends: .build_and_unit
@@ -1416,72 +1486,6 @@ ubuntu-24.04 avx512 dpdk 25.11:
       - <<: *basic_combinations
         ENABLE_FFTW: "False"
         ENABLE_MKL: "True"
-
-ubuntu-25.10 avx2 dpdk 24.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 20 hours
-  variables:
-    OS: ubuntu-25.10
-    MARCH: x86-64-v3
-    DPDK_VERSION: "24.11.2_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-25.10 avx2 dpdk 25.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 21 hours
-  variables:
-    OS: ubuntu-25.10
-    MARCH: x86-64-v3
-    DPDK_VERSION: "25.11_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-25.10 avx512 dpdk 24.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 22 hours
-  variables:
-    OS: ubuntu-25.10
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "24.11.2_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-25.10 avx512 dpdk 25.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 23 hours
-  variables:
-    OS: ubuntu-25.10
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "25.11_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
 
 ubuntu-26.04 avx2 dpdk 25.11:
   extends: .build_and_unit
