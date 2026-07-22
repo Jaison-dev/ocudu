@@ -306,68 +306,56 @@ accumulates automatically across weekly runs via AFL++ resume mode — see
 
 ## Docker
 
-A `Dockerfile` and `run_fuzzers.sh` entrypoint are provided in `tests/fuzz/`
-so the entire build-and-fuzz workflow runs in an isolated, reproducible
-container without any local tool installation beyond Docker itself.
+The `Dockerfile` in `tests/fuzz/` defines a build-environment image containing
+only system dependencies (AFL++, Clang, LLVM, cmake, and the mandatory project
+libraries).  Fuzz targets are compiled at run time from the checked-out source,
+so the image only needs to be rebuilt when its dependencies change — not on
+every code change.
 
 ### Building the image
 
-Run from the **repository root** (the build context must contain the full
-source tree):
-
 ```bash
-docker build -f tests/fuzz/Dockerfile -t ocudu-fuzz .
+docker build -f tests/fuzz/Dockerfile -t ocudu-fuzz-deps .
 ```
 
-What the build does:
+Bump `FUZZ_IMAGE_VERSION` in `.gitlab-ci.yml` after pushing a new image so
+the CI jobs pick it up.
 
-1. Installs all system dependencies (AFL++, Clang, LLVM, cmake, and the
-   mandatory project libraries).
-2. Configures a minimal CMake build with `afl-clang-fast++` and ASAN, with
-   all optional subsystems disabled.
-3. Compiles all five fuzz binaries.
-4. Generates the seed corpus via both `gen_corpus.py` scripts.
-5. Sets `run_fuzzers.sh` as the container entrypoint.
+### Running locally
 
-### Running the container
-
-Bind-mount a host directory to `/findings` so AFL++ output is written there
-and persists after the container exits:
-
-```bash
-mkdir -p findings
-docker run --rm \
-    -v "$(pwd)/findings:/findings" \
-    ocudu-fuzz
-```
-
-By default all five fuzzers run for **2 hours each**.  Override with
-environment variables:
-
-| Variable | Default | Description |
-|---|---|---|
-| `FUZZ_TIMEOUT_EACH` | `7200` | Seconds to run each fuzzer |
-| `FUZZ_OUTPUT_DIR` | `/findings` | AFL++ output root inside the container |
-| `FUZZ_CORPUS_DIR` | `/corpus` | Seed corpus root inside the container |
-| `FUZZ_TARGETS` | _(all five)_ | Space-separated list of targets to run |
-
-```bash
-# Run only the U-Plane fuzzer for 30 minutes
-docker run --rm \
-    -v "$(pwd)/findings:/findings" \
-    -e FUZZ_TIMEOUT_EACH=1800 \
-    -e FUZZ_TARGETS="ofh_uplane_decoder_fuzzer" \
-    ocudu-fuzz
-```
-
-For better crash detection, run with `--privileged` so the container can set
-`/proc/sys/kernel/core_pattern`:
+Mount the repository and a findings directory into the container, then build
+and run inside it:
 
 ```bash
 docker run --rm --privileged \
+    -v "$(pwd):/src" \
     -v "$(pwd)/findings:/findings" \
-    ocudu-fuzz
+    -w /src \
+    ocudu-fuzz-deps bash -c "
+        cmake -S . -B /build -GNinja \
+            -DCMAKE_C_COMPILER=afl-clang-fast \
+            -DCMAKE_CXX_COMPILER=afl-clang-fast++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DENABLE_FUZZTESTS=ON -DENABLE_ASAN=ON \
+            -DBUILD_TESTING=OFF -DENABLE_UHD=OFF \
+            -DENABLE_ZEROMQ=OFF -DENABLE_DPDK=OFF
+        ninja -C /build \
+            ofh_uplane_decoder_fuzzer ofh_ecpri_decoder_fuzzer \
+            ofh_vlan_frame_decoder_fuzzer \
+            ngap_pdu_decoder_fuzzer ngap_cu_cp_fuzzer
+        mkdir -p /tmp/corpus/ngap_cu_cp
+        cp -r tests/fuzz/ofh/corpus/* /tmp/corpus/
+        cp -r tests/fuzz/ngap/corpus/* /tmp/corpus/
+        cp tests/fuzz/ngap/corpus/ngap/* /tmp/corpus/ngap_cu_cp/
+        PATH=/build/tests/fuzz/ofh:/build/tests/fuzz/ngap:\$PATH \
+            FUZZ_OUTPUT_DIR=/findings \
+            FUZZ_CORPUS_DIR=/tmp/corpus \
+            tests/fuzz/run_fuzzers.sh
+    "
 ```
+
+`--privileged` allows setting `/proc/sys/kernel/core_pattern` for accurate
+crash detection.
 
 ### Output layout
 
