@@ -17,10 +17,6 @@ using namespace ocudu;
 
 static unsigned rep_to_rv(const cg_configuration::repetitions_t& reps, unsigned rep_idx)
 {
-  constexpr std::array<unsigned, 4> rv_0303 = {0, 3, 0, 3};
-
-  // TODO review if last rep idx 8 is correct.
-
   // RV index for the first repetition is always 0.
   if (reps.rep_k == cg_configuration::rep_k_t::n1 or reps.rv_seq == cg_configuration::rep_k_rv::s3_0000) {
     return 0U;
@@ -29,6 +25,7 @@ static unsigned rep_to_rv(const cg_configuration::repetitions_t& reps, unsigned 
     constexpr std::array<unsigned, 4> rv_0231 = {0, 2, 3, 1};
     return rv_0231[rep_idx % static_cast<unsigned>(reps.rep_k)];
   }
+  constexpr std::array<unsigned, 4> rv_0303 = {0, 3, 0, 3};
   return rv_0303[rep_idx % static_cast<unsigned>(reps.rep_k)];
 }
 
@@ -236,10 +233,6 @@ void configured_grant_scheduler_impl::reserve_cg_resources(cell_slot_resource_al
 
   // NOTE: the CG and UL grant configs were validated when the UE was added to the wheel.
   const auto& ul_grant = ue_cfg.init_bwp().ul.ded()->cg_cfg.value().rrc_configured_ul_grant_cfg.value();
-  if (ul_grant.time_domain_allocation >= pusch_td_list.size()) {
-    // Invalid time-domain allocation; the error is reported at allocation time.
-    return;
-  }
 
   // Compute CRBs: CG PUSCH uses non-interleaved VRB-to-PRB mapping, so VRBs = PRBs.
   const bwp_configuration& ul_bwp_cfg    = cell_cfg.params.ul_cfg_common.init_ul_bwp.generic_params;
@@ -248,6 +241,7 @@ void configured_grant_scheduler_impl::reserve_cg_resources(cell_slot_resource_al
   const crb_interval       crbs    = prb_to_crb(ul_bwp_cfg, cg_vrbs.convert_to<prb_interval>());
 
   // Mark the CG PUSCH resources as allocated in the UL resource grid.
+  // NOTE: the validity ul_grant.time_domain_allocation w.r.t. pusch_td_list has been verified in the config validator.
   slot_alloc.ul_res_grid.fill(grant_info{ul_bwp_cfg.scs, pusch_td_list[ul_grant.time_domain_allocation].symbols, crbs});
 }
 
@@ -294,26 +288,6 @@ bool configured_grant_scheduler_impl::validate_cg_opportunity(cell_slot_resource
 
   const slot_point pusch_slot = slot_alloc.slot;
 
-  // CG and UL grant configs — already validated when the UE was added to the wheel.
-  const auto* ul_ded   = ue_cfg.init_bwp().ul.ded();
-  const auto& cg_cfg   = ul_ded->cg_cfg.value();
-  const auto& ul_grant = cg_cfg.rrc_configured_ul_grant_cfg.value();
-
-  // Retrieve the PUSCH time-domain resource allocation entry.
-  // TODO: also check the dedicated PUSCH time-domain list when available in UE config.
-  if (not cell_cfg.params.ul_cfg_common.init_ul_bwp.pusch_cfg_common.has_value()) {
-    logger.error("rnti={}: Common PUSCH config absent, cannot schedule CG PUSCH", rnti);
-    return false;
-  }
-  const auto& pusch_td_list = cell_cfg.params.ul_cfg_common.init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list;
-  if (ul_grant.time_domain_allocation >= pusch_td_list.size()) {
-    logger.error("rnti={}: CG time_domain_allocation={} is out of range (list size={})",
-                 rnti,
-                 ul_grant.time_domain_allocation,
-                 pusch_td_list.size());
-    return false;
-  }
-
   // Check that the PUSCH result list has capacity.
   if (slot_alloc.result.ul.puschs.full()) {
     logger.warning("rnti={}: CG PUSCH cannot be allocated at slot={}: PUSCH list is full", rnti, pusch_slot);
@@ -346,8 +320,6 @@ bool configured_grant_scheduler_impl::allocate_cg_opportunity(cell_slot_resource
   pusch_config_params                          pusch_params;
   pusch_params.symbols = pusch_td_cfg.symbols;
 
-  // TODO: verify max nof HARQ retx
-  // TODO: verify normal mode for CG.
   static constexpr unsigned nof_harq_retx = 0;
   const harq_id_t           h_id =
       get_harq_id(pusch_slot, pusch_params.symbols.start(), cg_cfg.periodicity, cg_cfg.nof_harq_processes);
@@ -399,6 +371,7 @@ bool configured_grant_scheduler_impl::allocate_cg_opportunity(cell_slot_resource
   // Fill UL scheduling result.
   ul_sched_info& sched_info = slot_alloc.result.ul.puschs.emplace_back();
 
+  // Configured Grant repetitions are not currently supported.
   constexpr unsigned rep_idx = 0U;
   build_pusch_cs_rnti(sched_info.pusch_cfg,
                       u->ue_cfg_dedicated()->get_cs_rnti().value(),
@@ -411,7 +384,6 @@ bool configured_grant_scheduler_impl::allocate_cg_opportunity(cell_slot_resource
                       h_ul.value().id());
 
   // Check if there is any UCI grant allocated on the PUCCH that can be moved to the PUSCH.
-  // NOTE: aperiodic
   constexpr bool configured_grant = true;
   uci_alloc.multiplex_uci_on_pusch(sched_info, slot_alloc, ue_cfg, pusch_params.aperiodic_csi, configured_grant);
 
@@ -422,7 +394,7 @@ bool configured_grant_scheduler_impl::allocate_cg_opportunity(cell_slot_resource
   // Not applicable for CG Type 1 (no PDCCH timing).
   sched_info.context.k2 = 0;
   // With CG, the periodic allocated grants always contained new-tx.
-  sched_info.context.nof_retxs  = 0;
+  sched_info.context.nof_retxs  = nof_harq_retx;
   sched_info.context.nof_oh_prb = pusch_params.nof_oh_prb;
 
   // NOTE 1: Do not reset the SR here, as it might be needed for SRB, which we exclude from CG.
