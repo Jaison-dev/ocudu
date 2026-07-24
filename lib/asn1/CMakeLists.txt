@@ -7,6 +7,7 @@
 add_library(asn1_utils STATIC asn1_utils.cpp)
 target_compile_options(asn1_utils PRIVATE -fno-exceptions)
 target_link_libraries(asn1_utils ocudulog ocudu_support)
+add_to_exported_libs(asn1_utils)
 
 # RRC NR ASN1
 add_subdirectory(rrc_nr)
@@ -46,3 +47,4 @@ target_link_libraries(xnap_asn1 asn1_utils)
 add_library(lpp_asn1 STATIC lpp/lpp.cpp)
 target_compile_options(lpp_asn1 PRIVATE -Os -fno-exceptions)
 target_link_libraries(lpp_asn1 asn1_utils)
+add_to_exported_libs(lpp_asn1)
