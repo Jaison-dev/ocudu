@@ -12,7 +12,10 @@
 #include "tests/test_doubles/utils/test_rng.h"
 #include "ocudu/du/du_update_config_helpers.h"
 #include "ocudu/ran/tdd/tdd_ul_dl_config_formatters.h"
+#include "ocudu/scheduler/config/time_domain_resource_helper.h"
 #include "ocudu/scheduler/rrm/pucch_resource_manager.h"
+#include "ocudu/scheduler/rrm/srs_resource_manager_factory.h"
+#include "ocudu/support/enum_utils.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -35,6 +38,8 @@ struct common_tdd_tester_params {
   // PUCCH Format 1 multiplexing for the dedicated SR/HARQ resources.
   pucch_nof_cyclic_shifts f1_nof_cyc_shifts = pucch_nof_cyclic_shifts::twelve;
   bool                    f1_occ_supported  = true;
+  // When set, every UE of the cell gets a periodic SRS resource with this periodicity, in slots.
+  std::optional<srs_periodicity> srs_period;
 };
 
 // Default scheduler expert config for the TDD testers: remove the PRACH guardbands so PUSCH can fill the UL slot, and
@@ -70,7 +75,12 @@ protected:
 
     // Add Cell. Provision ample PUCCH resources (as in a real deployment) so tests can host many UEs, each with a
     // distinct PUCCH config, on the (single) UL slot.
-    auto                          cell_req = sched_config_helper::make_default_sched_cell_configuration_request(params);
+    auto       cell_req    = sched_config_helper::make_default_sched_cell_configuration_request(params);
+    const bool srs_enabled = testparams.srs_period.has_value();
+    if (srs_enabled) {
+      cell_req.ran.init_bwp.srs_cfg.srs_type_enabled       = srs_type::periodic;
+      cell_req.ran.init_bwp.srs_cfg.srs_period_prohib_time = *testparams.srs_period;
+    }
     pucch_resource_builder_params pucch_params;
     pucch_params.res_set_size             = 8;
     pucch_params.nof_cell_res_set_configs = 2;
@@ -81,7 +91,13 @@ protected:
     f1.occ_supported                      = testparams.f1_occ_supported;
     // Increase PUCCH Format 2 code rate to support DL-heavy TDD configurations.
     std::get<pucch_f2_params>(pucch_params.f2_or_f3_or_f4_params).max_code_rate = max_pucch_code_rate::dot_35;
-    cell_req.ran.init_bwp.pucch.resources                                       = pucch_params;
+    // Shorten the PUCCH resources so that they do not overlap in symbols with the SRS at the tail of the slot, as the
+    // DU does. Without this, the full-slot PUCCH F1 resources at the BWP edges overlap the SRS RBs.
+    if (srs_enabled) {
+      pucch_helper::cap_pucch_symbols(
+          pucch_params, config_helpers::compute_max_nof_pucch_symbols(cell_req.ran.init_bwp.srs_cfg).value());
+    }
+    cell_req.ran.init_bwp.pucch.resources = pucch_params;
     // A duration-2 CORESET#0 doubles the PDCCH candidate cost per aggregation level, so reduce the common SS#1
     // (RA/paging) and dedicated SS#2 candidate counts to keep the monitored candidates per slot within limits.
     if (testparams.cs_type == common_tdd_tester_params::coreset_type::dur2) {
@@ -103,29 +119,53 @@ protected:
     cell_req.ran.ul_cfg_common.init_ul_bwp.rach_cfg_common->rach_cfg_generic.msg1_frequency_start =
         config_helpers::compute_prach_frequency_start(
             pucch_params, cell_req.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs.length(), false);
+    if (srs_enabled) {
+      // Regenerate the common PUSCH time-domain-resource table with SRS awareness, adding a shortened candidate per
+      // slot so Msg3/RAR PUSCH can still be scheduled once SRS occupies the tail of the slot.
+      cell_req.ran.ul_cfg_common.init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list =
+          time_domain_resource_helper::generate_dedicated_pusch_td_res_list(
+              cell_req.ran.tdd_cfg,
+              cell_req.ran.ul_cfg_common.init_ul_bwp.generic_params.cp,
+              params.min_k2,
+              cell_req.ran.init_bwp.srs_cfg.max_nof_symbols.value(),
+              cell_req.ran.init_bwp.srs_cfg.nof_symbols);
+    }
     this->add_cell(cell_req);
 
-    // Setup PUCCH resource builder.
+    // Setup PUCCH and SRS resource builders.
     pucch_builder.add_cell(to_du_cell_index(0), cell_cfg().params);
+    if (srs_enabled) {
+      srs_builder = create_srs_resource_manager(cell_cfg().params);
+      srs_builder->add_cell(to_du_cell_index(0), cell_cfg().params);
+    }
   }
 
-  // Build a UE creation request, allocating a distinct dedicated PUCCH config (SR/CSI/HARQ) from the cell resource pool
-  // so many UEs can coexist on the single UL slot (as a real DU does).
+  // Build a UE creation request, allocating a distinct dedicated PUCCH config (SR/CSI/HARQ) and, if enabled, a
+  // distinct periodic SRS occasion from the cell resource pools, so many UEs can coexist on the single UL slot (as a
+  // real DU does).
   sched_ue_creation_request_message
   build_ue_request(du_ue_index_t idx, rnti_t rnti, std::initializer_list<lcid_t> lcids)
   {
     auto ue_cfg     = sched_config_helper::create_default_sched_ue_creation_request(cell_cfg().params, lcids);
     ue_cfg.ue_index = idx;
     ue_cfg.crnti    = rnti;
-    report_fatal_error_if_not(pucch_builder.alloc_resources((*ue_cfg.cfg.cells)[0]),
-                              "Failed to allocate PUCCH resources for UE {}",
-                              fmt::underlying(idx));
+    report_fatal_error_if_not(
+        pucch_builder.alloc_resources((*ue_cfg.cfg.cells)[0]), "Failed to allocate PUCCH resources for UE {}", idx);
+    if (srs_builder != nullptr) {
+      // The SRS resource manager expects the SRS config to be unset before allocating, mirroring the DU manager's own
+      // reset_serv_cell_cfg() call ahead of its own srs_res_mng->alloc_resources() call.
+      (*ue_cfg.cfg.cells)[0].serv_cell_cfg.ul_config->init_ul_bwp.srs_cfg.reset();
+      report_fatal_error_if_not(
+          srs_builder->alloc_resources((*ue_cfg.cfg.cells)[0]), "Failed to allocate SRS resources for UE {}", idx);
+    }
     return ue_cfg;
   }
 
   cell_config_builder_params params;
   // Builds a distinct per-UE dedicated PUCCH config from the cell pool for every UE created by these tests.
   pucch_resource_manager pucch_builder{120};
+  // Builds a distinct per-UE periodic SRS occasion from the cell pool. Null when SRS is disabled for the test.
+  std::unique_ptr<srs_resource_manager> srs_builder;
 };
 
 // ------------------------------------ single-UE case --------------------------------------------
@@ -327,19 +367,24 @@ struct multiue_tdd_test_params {
   bool rach_driven = false;
   // Direction of the persistent background UEs' traffic.
   multiue_bg_traffic background_traffic = multiue_bg_traffic::mixed;
+  // When set, every UE (background and transient) gets a periodic SRS resource with this periodicity, in slots.
+  // Periodic SRS occasions are placed at the end of the UL slot, so on UL-scarce TDD patterns they narrow the
+  // symbol window available for Msg3/retx PUSCH and other UL grants on the same (few) UL slots.
+  std::optional<srs_periodicity> srs_period;
 };
 
 void PrintTo(const multiue_tdd_test_params& value, ::std::ostream* os)
 {
   *os << fmt::format(
-      "tdd={} bg_ues={} transient_ues={} ues_per_wave={} wave_period_slots={} rach_driven={} bg_traffic={}",
+      "tdd={} bg_ues={} transient_ues={} ues_per_wave={} wave_period_slots={} rach_driven={} bg_traffic={} srs={}",
       value.tdd_cfg,
       value.nof_background_ues,
       value.nof_transient_ues,
       value.ues_per_wave,
       value.wave_period_in_slots,
       value.rach_driven,
-      to_string(value.background_traffic));
+      to_string(value.background_traffic),
+      value.srs_period.has_value() ? fmt::format("{}", static_cast<unsigned>(*value.srs_period)) : "disabled");
 }
 
 /// \brief Base fixture that saturates the grid with background traffic while overlapping waves of UEs attach in
@@ -371,6 +416,7 @@ protected:
     out.cs_type           = common_tdd_tester_params::coreset_type::dur2;
     out.f1_nof_cyc_shifts = pucch_nof_cyclic_shifts::two;
     out.f1_occ_supported  = false;
+    out.srs_period        = p.srs_period;
     return out;
   }
 
@@ -457,7 +503,7 @@ protected:
     background_ues.resize(test_params.nof_background_ues);
     for (unsigned i = 0; i != test_params.nof_background_ues; ++i) {
       const du_ue_index_t idx  = to_du_ue_index(i);
-      const rnti_t        rnti = to_rnti(fmt::underlying(base_rnti) + i);
+      const rnti_t        rnti = to_rnti(to_value(base_rnti) + i);
       add_ue(build_ue_request(idx, rnti, {LCID_MIN_DRB}), false);
       background_ues[i] = background_direction();
     }
@@ -468,7 +514,7 @@ protected:
   {
     for (unsigned i = 0; i != test_params.nof_background_ues; ++i) {
       const du_ue_index_t idx  = to_du_ue_index(i);
-      const rnti_t        rnti = to_rnti(fmt::underlying(base_rnti) + i);
+      const rnti_t        rnti = to_rnti(to_value(base_rnti) + i);
 
       if (background_ues[i] != background_traffic_direction::ul_only) {
         push_dl_buffer_state(dl_buffer_state_indication_message{idx, LCID_MIN_DRB, huge_buffer});
@@ -520,8 +566,7 @@ protected:
     std::vector<rach_indication_message::preamble> preambles;
     preambles.reserve(wave_ues.size());
     for (unsigned i = 0, e = wave_ues.size(); i != e; ++i) {
-      preambles.push_back(
-          test_helper::create_preamble(i, to_rnti(fmt::underlying(base_rnti) + fmt::underlying(wave_ues[i]))));
+      preambles.push_back(test_helper::create_preamble(i, to_rnti(to_value(base_rnti) + to_value(wave_ues[i]))));
     }
     sched->handle_rach_indication(test_helper::create_rach_indication(next_slot_rx(), preambles));
   }
@@ -531,49 +576,48 @@ protected:
   // confirmed.
   async_task<void> launch_transient_ue_task(du_ue_index_t idx)
   {
-    const rnti_t rnti      = to_rnti(fmt::underlying(base_rnti) + fmt::underlying(idx));
+    const rnti_t rnti      = to_rnti(to_value(base_rnti) + to_value(idx));
     auto         req       = build_ue_request(idx, rnti, {});
     req.starts_in_fallback = true;
-    // Keep the built cell config (with the allocated PUCCH resources) so they can be released back to the cell pool
-    // once the UE detaches, letting transient UEs recycle the pool as the DU does.
-    ue_cell_config ue_pucch_cfg = (*req.cfg.cells)[0];
 
-    return launch_async(
-        [this, idx, rnti, req = std::move(req), ue_pucch_cfg = std::move(ue_pucch_cfg), ce_ok = false, msg3_ok = false](
-            coro_context<async_task<void>>& ctx) mutable {
-          CORO_BEGIN(ctx);
+    return launch_async([this, idx, rnti, req = std::move(req), ce_ok = false, msg3_ok = false](
+                            coro_context<async_task<void>>& ctx) mutable {
+      CORO_BEGIN(ctx);
 
-          // In the RACH-driven scenario, wait for the RA scheduler to grant this UE's Msg3 PUSCH (its RAR was sent
-          // after the wave's RACH). The UE only enters fallback once its Msg3 CCCH is "decoded".
-          if (test_params.rach_driven) {
-            CORO_AWAIT_VALUE(msg3_ok, launch_run_until(msg3_scheduled(rnti), conres_window_slots));
-            EXPECT_TRUE(msg3_ok) << fmt::format("UE rnti={} did not get its Msg3 PUSCH granted", rnti);
-          }
+      // In the RACH-driven scenario, wait for the RA scheduler to grant this UE's Msg3 PUSCH (its RAR was sent
+      // after the wave's RACH). The UE only enters fallback once its Msg3 CCCH is "decoded".
+      if (test_params.rach_driven) {
+        CORO_AWAIT_VALUE(msg3_ok, launch_run_until(msg3_scheduled(rnti), conres_window_slots));
+        EXPECT_TRUE(msg3_ok) << fmt::format("UE rnti={} did not get its Msg3 PUSCH granted", rnti);
+      }
 
-          // Create the UE in fallback (Msg3 CCCH decoded); the scheduler auto-injects the ConRes CE.
-          req.ul_ccch_slot_rx = next_slot.without_hyper_sfn();
-          CORO_AWAIT(launch_add_ue_task(std::move(req)));
-          ++cur_in_conres;
-          peak_in_conres = std::max(peak_in_conres, cur_in_conres);
+      // Create the UE in fallback (Msg3 CCCH decoded); the scheduler auto-injects the ConRes CE.
+      req.ul_ccch_slot_rx = next_slot.without_hyper_sfn();
+      CORO_AWAIT(launch_add_ue_task(req));
+      ++cur_in_conres;
+      peak_in_conres = std::max(peak_in_conres, cur_in_conres);
 
-          start_transient_traffic(idx, rnti);
+      start_transient_traffic(idx, rnti);
 
-          // ConRes CE must be scheduled within the ConRes timer window.
-          CORO_AWAIT_VALUE(ce_ok, launch_run_until(conres_ce_scheduled(rnti), conres_window_slots));
-          --cur_in_conres;
-          EXPECT_TRUE(ce_ok) << fmt::format("UE rnti={} did not schedule its ConRes CE before the timer expired", rnti);
+      // ConRes CE must be scheduled within the ConRes timer window.
+      CORO_AWAIT_VALUE(ce_ok, launch_run_until(conres_ce_scheduled(rnti), conres_window_slots));
+      --cur_in_conres;
+      EXPECT_TRUE(ce_ok) << fmt::format("UE rnti={} did not schedule its ConRes CE before the timer expired", rnti);
 
-          CORO_AWAIT(verify_transient_traffic(idx, rnti));
+      CORO_AWAIT(verify_transient_traffic(idx, rnti));
 
-          // Let the ConRes HARQ be auto-ACKed, then release the UE.
-          CORO_AWAIT(launch_run_until(false_until_slots(ack_margin_slots)));
-          CORO_AWAIT(launch_rem_ue_task(idx));
-          // Free the UE's PUCCH resources so the next transient UE reusing this index gets a fresh allocation.
-          pucch_builder.dealloc_resources(ue_pucch_cfg);
-          transient_pool.push_back(idx);
+      // Let the ConRes HARQ be auto-ACKed, then release the UE.
+      CORO_AWAIT(launch_run_until(false_until_slots(ack_margin_slots)));
+      CORO_AWAIT(launch_rem_ue_task(idx));
+      // Free the UE's PUCCH/SRS resources so the next transient UE reusing this index gets a fresh allocation.
+      pucch_builder.dealloc_resources(req.cfg.cells.value()[0]);
+      if (srs_builder != nullptr) {
+        srs_builder->dealloc_resources(req.cfg.cells.value()[0]);
+      }
+      transient_pool.push_back(idx);
 
-          CORO_RETURN();
-        });
+      CORO_RETURN();
+    });
   }
 
   // Re-arm a small UL buffer (one SR's worth) each slot until the UE gets a UL grant, keeping the fallback UE's UL
@@ -725,7 +769,11 @@ INSTANTIATE_TEST_SUITE_P(
   multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 2, 100, 100, 14, 5},
   multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDDDDSUUU), 4, 100, 100, 2, 5},
   multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDDDDSUUU), 2, 100, 100, 6, 5},
-  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 4, 100, 100, 1, 5, true}
+  multiue_tdd_test_params{create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 4, 100, 100, 1, 5, true},
+  // SRS enabled, RACH-driven Msg3: periodic SRS carves into the tail of the sole UL slot, narrowing the symbol window
+  // left for Msg3 and UE PUSCHs.
+  multiue_tdd_test_params{
+      create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 2, 8, 16, 1, 10, true, multiue_bg_traffic::mixed, srs_periodicity::sl5}
 ));
 // clang-format on
 
@@ -779,7 +827,11 @@ INSTANTIATE_TEST_SUITE_P(
   multiue_tdd_test_params{ {subcarrier_spacing::kHz30, {4, 2, 9, 1, 0}}, 4,         16, 8, 1, 8, false, multiue_bg_traffic::ul_only},
   // DDDSU (single full-UL slot per period) with min_k=1. Considering it is a DL-heavy scenario, only k2=1 will be
   // used and PUSCHs will be scheduled from the special slot.
-  multiue_tdd_test_params{ create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 1, 16, 8, 1, 8, false, multiue_bg_traffic::ul_only}
+  multiue_tdd_test_params{ create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 1, 16, 8, 1, 8, false, multiue_bg_traffic::ul_only},
+  // SRS enabled on the UL-scarce patterns above: periodic SRS carves into the tail of the sole full-UL slot,
+  // narrowing the symbol window left for the fallback UE's UL grant.
+  multiue_tdd_test_params{ create_tdd_pattern(tdd_pattern_profile_fr1_30khz::DDDSU), 1, 16, 8, 1, 8, false, multiue_bg_traffic::ul_only, srs_periodicity::sl10},
+  multiue_tdd_test_params{ {subcarrier_spacing::kHz30, {4, 2, 9, 1, 0}}, 4, 16, 8, 1, 8, false, multiue_bg_traffic::ul_only, srs_periodicity::sl16}
 ));
 // clang-format on
 

@@ -28,8 +28,56 @@
 #include "ocudu/scheduler/config/scheduler_expert_config_validator.h"
 #include "ocudu/scheduler/config/time_domain_resource_helper.h"
 #include <algorithm>
+#include <cmath>
 
 using namespace ocudu;
+
+static ng_ran_high_accuracy_access_point_position_t
+make_trp_geo_coordinates_ha(const du_high_unit_cell_geo_coordinates_ha_config& cfg)
+{
+  ng_ran_high_accuracy_access_point_position_t position;
+  // TS 23.032, Section 6.1a: N = floor((X/90)*2^31), X being the latitude in degrees [-90, 90].
+  position.latitude = static_cast<int64_t>(std::floor((cfg.latitude / 90.0) * 2147483648.0));
+  // TS 23.032, Section 6.1a: N = floor((X/180)*2^31), X being the longitude in degrees [-180, 180].
+  position.longitude = static_cast<int64_t>(std::floor((cfg.longitude / 180.0) * 2147483648.0));
+  // TS 23.032, Section 6.3a: a = N*2^-7, a being the altitude in metres [-500, 10000].
+  position.altitude                  = static_cast<int32_t>(std::lround(cfg.altitude * 128.0));
+  position.uncertainty_semi_major    = cfg.uncertainty_semi_major;
+  position.uncertainty_semi_minor    = cfg.uncertainty_semi_minor;
+  position.orientation_of_major_axis = cfg.orientation_of_major_axis;
+  position.horizontal_confidence     = cfg.horizontal_confidence;
+  position.uncertainty_altitude      = cfg.uncertainty_altitude;
+  position.vertical_confidence       = cfg.vertical_confidence;
+  return position;
+}
+
+static ng_ran_access_point_position_t
+make_trp_geo_coordinates_normal(const du_high_unit_cell_geo_coordinates_normal_config& cfg)
+{
+  ng_ran_access_point_position_t position;
+  position.latitude_sign = cfg.latitude >= 0.0 ? latitude_sign_t::north : latitude_sign_t::south;
+  // TS 38.473, Section 9.3.1.174: N<=2^23*X/90<N+1, X being the latitude in degrees [0, 90].
+  position.latitude = static_cast<uint32_t>(std::floor(std::abs(cfg.latitude) * 8388607.0 / 90.0));
+  // TS 38.473, Section 9.3.1.174: N<=2^24*X/360<N+1, X being the longitude in degrees [-180, 180].
+  position.longitude = static_cast<int32_t>(std::floor(cfg.longitude * 16777215.0 / 360.0));
+  position.direction_of_altitude =
+      cfg.altitude >= 0.0 ? direction_of_altitude_t::height : direction_of_altitude_t::depth;
+  position.altitude               = static_cast<uint16_t>(std::clamp(std::floor(std::abs(cfg.altitude)), 0.0, 32767.0));
+  position.uncertainty_semi_major = cfg.uncertainty_semi_major;
+  position.uncertainty_semi_minor = cfg.uncertainty_semi_minor;
+  position.orientation_of_major_axis = cfg.orientation_of_major_axis;
+  position.uncertainty_altitude      = cfg.uncertainty_altitude;
+  position.confidence                = cfg.confidence;
+  return position;
+}
+
+static trp_position_direct_accuracy_t make_trp_geo_coordinates(const du_high_unit_cell_geo_coordinates_config& geo_cfg)
+{
+  if (const auto* cfg = std::get_if<du_high_unit_cell_geo_coordinates_normal_config>(&geo_cfg)) {
+    return make_trp_geo_coordinates_normal(*cfg);
+  }
+  return make_trp_geo_coordinates_ha(std::get<du_high_unit_cell_geo_coordinates_ha_config>(geo_cfg));
+}
 
 static tdd_ul_dl_config_common generate_tdd_pattern(subcarrier_spacing scs, const du_high_unit_tdd_ul_dl_config& config)
 {
@@ -279,9 +327,11 @@ static sib19_info create_sib19_info(const du_high_unit_cell_ntn_config& config)
     ncell_ntn_cfg.k_mac                    = ncell.k_mac;
     ncell_ntn_cfg.polarization             = ncell.polarization;
     ncell_ntn_cfg.ta_report                = ncell.ta_report;
-    ncell_ntn_cfg.ta_info                  = ncell.sat_ref.ta_info;
-    ncell_ntn_cfg.ephemeris_info           = ncell.sat_ref.ephemeris_info;
-    ntn_ncell.ntn_cfg                      = ncell_ntn_cfg;
+    if (ncell.has_feeder_link) {
+      ncell_ntn_cfg.ta_info = ncell.sat_ref.ta_info;
+    }
+    ncell_ntn_cfg.ephemeris_info = ncell.sat_ref.ephemeris_info;
+    ntn_ncell.ntn_cfg            = ncell_ntn_cfg;
     sib19.ncells.push_back(ntn_ncell);
   }
 
@@ -698,6 +748,11 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
       out_cell.pcg_params.p_nr_fr1 = base_cell.pcg_cfg.p_nr_fr1.value();
     }
 
+    // Geographical coordinates of the cell/TRP antenna.
+    if (base_cell.geo_coordinates_cfg.has_value()) {
+      out_cell.trp_geo_coordinates = make_trp_geo_coordinates(base_cell.geo_coordinates_cfg.value());
+    }
+
     // MAC Cell Group Config parameters.
     out_cell.mcg_params = make_mac_cell_group_params(base_cell);
 
@@ -769,8 +824,9 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     b_offsets.beta_offset_csi_p2_idx_2           = base_cell.pusch_cfg.beta_offset_csi_p2_idx_2;
     out_cell.ran.init_bwp.pusch.uci_beta_offsets = b_offsets;
     out_cell.ran.init_bwp.pusch.p0_pusch_alpha   = float_to_alpha(base_cell.pusch_cfg.path_loss_compensation_factor);
-    out_cell.ran.init_bwp.pusch.max_harq_procs   = static_cast<uint8_t>(base_cell.pusch_cfg.nof_harqs);
-    out_cell.ran.init_bwp.pusch.ul_harq_mode     = ~base_cell.pusch_cfg.harq_mode_b;
+    out_cell.ran.init_bwp.pusch.p0_nominal_without_grant = base_cell.pusch_cfg.p0_nominal_without_grant;
+    out_cell.ran.init_bwp.pusch.max_harq_procs           = static_cast<uint8_t>(base_cell.pusch_cfg.nof_harqs);
+    out_cell.ran.init_bwp.pusch.ul_harq_mode             = ~base_cell.pusch_cfg.harq_mode_b;
     // > PUCCH
     out_cell.ran.init_bwp.pucch.min_k1    = base_cell.pucch_cfg.min_k1;
     out_cell.ran.init_bwp.pucch.sr_period = static_cast<sr_periodicity>(
@@ -1015,23 +1071,8 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
                                                  base_cell.csi_cfg.csi_rs_enabled
                                                      ? std::optional<unsigned>{base_cell.csi_cfg.csi_rs_period_msec}
                                                      : std::nullopt);
-    // The maximum number of symbols for cell PUCCH resources is computed based on the SRS configuration, but only if
-    // the SRS are periodic. The aperiodic SRS resources are not currently supported and used only for the UE to accept
-    // the configuration; therefore, the maximum number of symbols for PUCCH resources is computed only for periodic
-    // SRS.
-    du_pucch_cfg.max_nof_symbols = config_helpers::compute_max_nof_pucch_symbols(du_srs_cfg);
-    if (user_srs_cfg.srs_type_enabled == "periodic" or user_srs_cfg.srs_type_enabled == "aperiodic") {
-      if (std::holds_alternative<pucch_f1_params>(du_pucch_cfg.f0_or_f1_params)) {
-        auto& f1_params    = std::get<pucch_f1_params>(du_pucch_cfg.f0_or_f1_params);
-        f1_params.nof_syms = std::min(du_pucch_cfg.max_nof_symbols.value(), f1_params.nof_syms.value());
-      }
-      if (std::holds_alternative<pucch_f3_params>(du_pucch_cfg.f2_or_f3_or_f4_params)) {
-        auto& f3_params    = std::get<pucch_f3_params>(du_pucch_cfg.f2_or_f3_or_f4_params);
-        f3_params.nof_syms = std::min(du_pucch_cfg.max_nof_symbols.value(), f3_params.nof_syms.value());
-      } else if (std::holds_alternative<pucch_f4_params>(du_pucch_cfg.f2_or_f3_or_f4_params)) {
-        auto& f4_params    = std::get<pucch_f4_params>(du_pucch_cfg.f2_or_f3_or_f4_params);
-        f4_params.nof_syms = std::min(du_pucch_cfg.max_nof_symbols.value(), f4_params.nof_syms.value());
-      }
+    pucch_helper::cap_pucch_symbols(du_pucch_cfg, config_helpers::compute_max_nof_pucch_symbols(du_srs_cfg).value());
+    if (du_srs_cfg.srs_type_enabled != srs_type::disabled) {
       // Regenerate the PUSCH time-domain resources, adding extra ones to enable PUSCH on symbols not used by the SRS.
       out_cell.ran.ul_cfg_common.init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list =
           time_domain_resource_helper::generate_dedicated_pusch_td_res_list(

@@ -7,6 +7,8 @@
 #include "metrics_handler/metrics_handler_impl.h"
 #include "routines/amf_connection_loss_routine.h"
 #include "routines/cell_activation_routine.h"
+#include "routines/cell_deactivation_routine.h"
+#include "routines/cell_lifecycle_target.h"
 #include "routines/initial_context_setup_routine.h"
 #include "routines/mobility/conditional_handover_cancellation_routine.h"
 #include "routines/mobility/conditional_handover_coordinator_routine.h"
@@ -1650,7 +1652,15 @@ void cu_cp_impl::handle_amf_reconnection(cu_cp_amf_index_t amf_index)
 
   std::vector<plmn_identity> served_plmns = ngap_db.find_ngap(amf_index)->get_ngap_context().get_supported_plmns();
 
-  common_task_sched.schedule(launch_async<cell_activation_routine>(cfg, served_plmns, du_db, logger));
+  // The common task scheduler takes a void task, so wrap the bool-returning activation routine.
+  common_task_sched.schedule(launch_async(
+      [this, targets = resolve_activation_targets(du_db, served_plmns)](coro_context<async_task<void>>& ctx) mutable {
+        CORO_BEGIN(ctx);
+        CORO_AWAIT_VALUE(bool cells_activated,
+                         launch_async<cell_activation_routine>(cfg, std::move(targets), du_db, logger));
+        (void)cells_activated;
+        CORO_RETURN();
+      }));
 }
 
 void cu_cp_impl::initialize_handover_ue_release_timer(
@@ -1949,4 +1959,59 @@ void cu_cp_impl::on_statistics_report_timer_expired()
   // Restart timer.
   statistics_report_timer.set(cfg.metrics.statistics_report_period, [this]() { on_statistics_report_timer_expired(); });
   statistics_report_timer.run();
+}
+
+async_task<cu_cp_cell_command_response> cu_cp_impl::deactivate_cell(const nr_cell_global_id_t& cgi)
+{
+  // Strict served-cells lookup: a cell that is already deactivated cannot be deactivated again.
+  cu_cp_du_index_t du_index = du_db.find_du(cgi);
+  if (du_index == cu_cp_du_index_t::invalid) {
+    logger.warning("deactivate_cell rejected. Cause: No DU found serving NR-CGI plmn={} nci={:#x}",
+                   cgi.plmn_id.to_string(),
+                   cgi.nci.value());
+    return launch_no_op_task(cu_cp_cell_command_response{});
+  }
+
+  std::vector<cell_lifecycle_target> targets = {cell_lifecycle_target{du_index, cgi, std::nullopt, {}}};
+  // The CU-CP releases the UEs on the cell itself, rather than relying on the DU to autonomously drain them, so
+  // that the behaviour does not depend on DU-specific cell-stop handling (which is not mandated by F1AP).
+  std::vector<cu_cp_ue_index_t> ues_to_release = collect_ues_on_cell(du_db, ue_mng, du_index, cgi);
+
+  return launch_async([this, targets = std::move(targets), ues_to_release = std::move(ues_to_release)](
+                          coro_context<async_task<cu_cp_cell_command_response>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+    CORO_AWAIT_VALUE(
+        bool success,
+        launch_async<cell_deactivation_routine>(cfg,
+                                                std::move(targets),
+                                                std::move(ues_to_release),
+                                                ngap_cause_t{ngap_cause_radio_network_t::cell_not_available},
+                                                du_db,
+                                                *this,
+                                                ue_mng,
+                                                logger));
+    CORO_RETURN(cu_cp_cell_command_response{success});
+  });
+}
+
+async_task<cu_cp_cell_command_response> cu_cp_impl::activate_cell(const nr_cell_global_id_t& cgi)
+{
+  // Any-state lookup: the cell to activate is currently in the DU's deactivated list, which the strict
+  // served-cells lookup would miss.
+  cu_cp_du_index_t du_index = du_db.find_du_any_state(cgi);
+  if (du_index == cu_cp_du_index_t::invalid) {
+    logger.warning("activate_cell rejected. Cause: No DU found serving NR-CGI plmn={} nci={:#x}",
+                   cgi.plmn_id.to_string(),
+                   cgi.nci.value());
+    return launch_no_op_task(cu_cp_cell_command_response{});
+  }
+
+  std::vector<cell_lifecycle_target> targets = {cell_lifecycle_target{du_index, cgi, std::nullopt, {}}};
+
+  return launch_async(
+      [this, targets = std::move(targets)](coro_context<async_task<cu_cp_cell_command_response>>& ctx) mutable {
+        CORO_BEGIN(ctx);
+        CORO_AWAIT_VALUE(bool success, launch_async<cell_activation_routine>(cfg, std::move(targets), du_db, logger));
+        CORO_RETURN(cu_cp_cell_command_response{success});
+      });
 }
