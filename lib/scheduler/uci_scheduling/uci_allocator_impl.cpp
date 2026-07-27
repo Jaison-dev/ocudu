@@ -138,7 +138,7 @@ void uci_allocator_impl::stop()
 
 static bool is_cg_slot(const cg_configuration* cg_cfg, slot_point slot)
 {
-  // TODO: support type 2.
+  // TODO: revise this when CG type 2 is supported.
   if (cg_cfg == nullptr) {
     return false;
   }
