@@ -3,9 +3,11 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ra_scheduler.h"
+#include "../config/time_domain_mapper.h"
 #include "../logging/cell_metrics_handler.h"
 #include "../logging/scheduler_event_logger.h"
 #include "../pdcch_scheduling/pdcch_resource_allocator_impl.h"
+#include "../pucch_scheduling/pucch_allocator.h"
 #include "../support/csi_rs_helpers.h"
 #include "../support/dci_builder.h"
 #include "../support/dmrs_helpers.h"
@@ -14,11 +16,13 @@
 #include "../support/sch_pdu_builder.h"
 #include "ocudu/adt/scope_exit.h"
 #include "ocudu/ran/band_helper.h"
+#include "ocudu/ran/pdcch/dci_format.h"
 #include "ocudu/ran/prach/prach_preamble_information.h"
 #include "ocudu/ran/prach/prach_time_mapping.h"
 #include "ocudu/ran/prach/ra_helper.h"
 #include "ocudu/ran/resource_allocation/resource_allocation_frequency.h"
 #include "ocudu/ran/sch/tbs_calculator.h"
+#include "ocudu/scheduler/config/pucch_default_resource.h"
 #include "ocudu/scheduler/config/pucch_guardbands.h"
 #include "ocudu/scheduler/support/rb_helper.h"
 #include "ocudu/support/compiler.h"
@@ -265,11 +269,13 @@ private:
 
 ra_scheduler::ra_scheduler(const cell_configuration& cellcfg_,
                            pdcch_resource_allocator& pdcch_sch_,
+                           pucch_allocator&          pucch_alloc_,
                            scheduler_event_logger&   ev_logger_,
                            cell_metrics_handler&     metrics_hdlr_) :
   sched_cfg(cellcfg_.expert_cfg.ra),
   cell_cfg(cellcfg_),
   pdcch_sch(pdcch_sch_),
+  pucch_alloc(pucch_alloc_),
   ev_logger(ev_logger_),
   metrics_hdlr(metrics_hdlr_),
   ra_win_nof_slots(cell_cfg.params.ul_cfg_common.init_ul_bwp.rach_cfg_common->rach_cfg_generic.ra_resp_window),
@@ -1852,15 +1858,26 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
     }
 
     // -- Fill DCI and PDSCH --
-    msgb_crbs.resize(get_nof_pdsch_prbs_required(pdsch_time_res_index, effective_nof_sched).nof_prbs);
+    // Note: a successRAR subPDU (TS 38.321, 6.1.5a/6.2.3a) is larger than a fallbackRAR subPDU, so the two counts are
+    // sized separately rather than through get_nof_pdsch_prbs_required, which assumes uniformly-sized fallbackRAR
+    // subPDUs.
+    const auto msgb_prbs_tbs =
+        get_nof_msgb_pdsch_prbs_required(pdsch_time_res_index, nof_fallback_to_sched, nof_success_to_sched);
+    msgb_crbs.resize(msgb_prbs_tbs.nof_prbs);
     cell_slot_resource_allocator& pdsch_alloc = res_alloc[pdcch_slot + pdsch_td_list[pdsch_time_res_index].k0];
 
     build_dci_f1_0_ra_rnti(pdcch->dci, init_dl_bwp, msgb_crbs, pdsch_time_res_index, sched_cfg.rar_mcs_index);
     pdsch_alloc.dl_res_grid.fill(grant_info{dl_scs, pdsch_td_list[pdsch_time_res_index].symbols, msgb_crbs});
 
+    // Candidate k1 values for the MsgB HARQ-ACK feedback (successRAR only), and the resulting PDSCH-to-PUCCH delay
+    // reference slot. All successRAR grants in this MsgB share the same PDSCH, so these are computed once.
+    const span<const uint8_t> msgb_k1_candidates =
+        cell_cfg.init_bwp.ul.td_mapper().k1_candidates(dci_dl_format::f1_0, pdsch_alloc.slot.count());
+    const unsigned msgb_pdsch_delay = pdsch_alloc.slot - res_alloc.slot_tx();
+
     rar_information& msgb_rar = pdsch_alloc.result.dl.rar_grants.emplace_back();
     build_pdsch_f1_0_ra_rnti(msgb_rar.pdsch_cfg,
-                             get_nof_pdsch_prbs_required(pdsch_time_res_index, effective_nof_sched).tbs_bytes,
+                             msgb_prbs_tbs.tbs_bytes,
                              msgb.msgb_rnti,
                              cell_cfg,
                              pdcch->dci.as_ra_rnti_f1_0(),
@@ -1881,15 +1898,33 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
                        pctx.info.tc_rnti);
           break;
         }
-        rar_ul_grant& g     = msgb_rar.grants.emplace_back();
-        g.rapid             = pctx.info.preamble_id;
-        g.ta                = pctx.info.time_advance.to_Ta(init_ul_bwp.generic_params.scs);
-        g.temp_crnti        = pctx.info.tc_rnti;
-        g.freq_hop_flag     = false;
-        g.mcs               = sched_cfg.msg3_mcs_index;
-        g.tpc               = 0;
-        g.csi_req           = false;
-        g.type              = rar_ul_grant::two_step_info{true};
+        ocudu_sanity_check(not msgb_k1_candidates.empty(),
+                           "No valid k1 candidate exists for the MsgB HARQ-ACK feedback of successRAR");
+
+        // Allocate a common PUCCH resource for the MsgB HARQ-ACK feedback, trying each k1 candidate in turn.
+        std::optional<rar_ul_grant::two_step_success_info> msgb_harq_ack =
+            alloc_msgb_harq_ack_pucch(res_alloc, pctx.info.tc_rnti, msgb_pdsch_delay, msgb_k1_candidates, *pdcch);
+        if (not msgb_harq_ack.has_value()) {
+          // No common PUCCH resource available for any k1 candidate this attempt. Leave this preamble pending, so
+          // a later slot within the MsgB window can retry, instead of granting a successRAR without HARQ-ACK
+          // feedback.
+          logger.debug("msgb-rnti={} tc-rnti={}: SuccessRAR postponed. Cause: No PUCCH resources available for "
+                       "the MsgB HARQ-ACK feedback",
+                       msgb.msgb_rnti,
+                       pctx.info.tc_rnti);
+          continue;
+        }
+
+        rar_ul_grant& g = msgb_rar.grants.emplace_back();
+        g.rapid         = pctx.info.preamble_id;
+        g.ta            = pctx.info.time_advance.to_Ta(init_ul_bwp.generic_params.scs);
+        g.temp_crnti    = pctx.info.tc_rnti;
+        g.freq_hop_flag = false;
+        g.mcs           = sched_cfg.msg3_mcs_index;
+        g.tpc           = 0;
+        g.csi_req       = false;
+        g.type          = *msgb_harq_ack;
+
         pctx.msgb_scheduled = true;
         ++success_count;
 
@@ -1939,7 +1974,7 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
         // Determine TPC command based on Table 8.2-2, TS 38.213.
         g.tpc     = (init_ul_bwp.pusch_cfg_common->msg3_delta_power.value() + 6) / 2;
         g.csi_req = false;
-        g.type    = rar_ul_grant::two_step_info{false};
+        g.type    = rar_ul_grant::two_step_fallback_info{};
 
         // Allocate Msg3 RBs.
         msg3_alloc.ul_res_grid.fill(grant_info{init_ul_bwp.generic_params.scs,
@@ -2018,6 +2053,59 @@ sch_prbs_tbs ra_scheduler::get_nof_pdsch_prbs_required(unsigned time_res_idx, un
 
   return rar_data[time_res_idx].prbs_tbs_per_nof_grants
       [std::min(nof_ul_grants, static_cast<unsigned>(rar_data[time_res_idx].prbs_tbs_per_nof_grants.size())) - 1];
+}
+
+sch_prbs_tbs ra_scheduler::get_nof_msgb_pdsch_prbs_required(unsigned time_res_idx,
+                                                            unsigned nof_fallback_grants,
+                                                            unsigned nof_success_grants) const
+{
+  // subPDU sizes (subheader + payload) as per TS 38.321, 6.1.5a and 6.2.3a.
+  static constexpr unsigned fallback_rar_subpdu_size_bytes = 8;
+  static constexpr unsigned success_rar_subpdu_size_bytes  = 12;
+  static constexpr unsigned nof_oh_prb                     = 0;
+  static constexpr unsigned nof_layers                     = 1;
+
+  ocudu_assert(nof_fallback_grants + nof_success_grants > 0, "Invalid number of MsgB UL grants");
+
+  const span<const pdsch_time_domain_resource_allocation> pdsch_td_list = get_ra_pdsch_td_list(cell_cfg);
+  const prbs_calculator_sch_config prbs_cfg{nof_fallback_grants * fallback_rar_subpdu_size_bytes +
+                                                nof_success_grants * success_rar_subpdu_size_bytes,
+                                            pdsch_td_list[time_res_idx].symbols.length(),
+                                            calculate_nof_dmrs_per_rb(rar_data[time_res_idx].dmrs_info),
+                                            nof_oh_prb,
+                                            rar_mcs_config,
+                                            nof_layers};
+  return get_nof_prbs(prbs_cfg);
+}
+
+std::optional<rar_ul_grant::two_step_success_info>
+ra_scheduler::alloc_msgb_harq_ack_pucch(cell_resource_allocator&    res_alloc,
+                                        rnti_t                      tc_rnti,
+                                        unsigned                    pdsch_delay,
+                                        span<const uint8_t>         k1_candidates,
+                                        const pdcch_dl_information& pdcch) const
+{
+  // TS 38.213, Section 8.2A: the successRAR's PUCCH slot is n + k + Delta (+ K_cell,offset,
+  // already added internally by alloc_common_harq_ack()), where Delta is the same processing delta already
+  // applied to Msg3 PUSCH timing, as per TS 38.214, Table 6.1.2.1.1-5.
+  const unsigned delta = ra_helper::get_pusch_delay_delta(cell_cfg.params.ul_cfg_common.init_ul_bwp.generic_params.scs);
+  for (unsigned k1_idx = 0, sz = k1_candidates.size(); k1_idx != sz; ++k1_idx) {
+    const std::optional<unsigned> delta_pri =
+        pucch_alloc.alloc_common_harq_ack(res_alloc, tc_rnti, pdsch_delay, k1_candidates[k1_idx] + delta, pdcch);
+    if (delta_pri.has_value()) {
+      // TS 38.213, Section 8.2A: unlike the regular DCI 1_0/1_1 HARQ-ACK PUCCH resource indicator (which carries
+      // Delta_PRI), the successRAR's HARQ Feedback Timing Indicator field value V maps to k1 = V + 1, and its
+      // PUCCH Resource Indicator field directly carries r_PUCCH, not Delta_PRI. r_PUCCH is derived here with the
+      // same (CCE position, Delta_PRI) inputs pucch_alloc used internally to pick the actual reserved resource, so
+      // this always matches what was allocated.
+      const unsigned r_pucch =
+          get_pucch_default_resource_index(pdcch.ctx.cces.ncce, pdcch.ctx.coreset_cfg->get_nof_cces(), *delta_pri);
+      return rar_ul_grant::two_step_success_info{.harq_feedback_timing_indicator =
+                                                     static_cast<uint8_t>(k1_candidates[k1_idx] - 1),
+                                                 .pucch_resource_indicator = static_cast<uint8_t>(r_pucch)};
+    }
+  }
+  return std::nullopt;
 }
 
 void ra_scheduler::log_postponed_rar(const pending_rar_alloc&  rar,
