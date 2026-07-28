@@ -148,6 +148,33 @@ TEST_F(ntn_configuration_manager_test, meas_cell_publishes_ntn_neighbour_info_wi
   EXPECT_DOUBLE_EQ(info.ref_location->longitude, 45.0);
 }
 
+TEST_F(ntn_configuration_manager_test, serving_cell_with_si_sched_anchors_epoch_at_si_window_end)
+{
+  ntn_configuration_manager_config cfg = make_meas_cell_config();
+  // Schedule SIB19 for the serving cell so the epoch is derived from the SI window. Per TS 38.331 v17.15.0, when the
+  // epochTime field is absent the epoch time is the end of the SI window where this SIB19 is scheduled.
+  // A cell configures exactly one of SI scheduling info or an update period; switch this cell to SIB19 scheduling.
+  cfg.cells.front().update_period.reset();
+  ntn_si_scheduling_info& sched = cfg.cells.front().si_sched.emplace();
+  sched.si_msg_idx              = 0;
+  sched.si_period_rf            = 4;
+  sched.si_window_len_slots     = 5;
+  sched.si_window_position      = 1;
+  create_manager(cfg);
+  time_provider->mapping = make_mapping(100);
+
+  // The timer period aligns to the SI period (si_period_rf * 10 ms) when SIB19 is scheduled.
+  tick(sched.si_period_rf * 10);
+
+  ASSERT_EQ(meas_handler->reqs.size(), 1);
+  const ntn_neighbour_meas_info& info = meas_handler->reqs.front().ncells.front();
+  // get_next_si_win_start({position=1, period=4, len=5}, slot{sfn=100, slot=0}) = slot{sfn=104, slot=0}, so the SI
+  // window occupies slots [104:0, 104:4] and ends at slot 104:5. The epoch must anchor exactly at the window end, not
+  // one slot past it.
+  EXPECT_EQ(info.epoch_time.sfn, 104U);
+  EXPECT_EQ(info.epoch_time.subframe_number, 5U);
+}
+
 TEST_F(ntn_configuration_manager_test, no_publication_until_time_mapping_is_available)
 {
   create_manager(make_meas_cell_config());
