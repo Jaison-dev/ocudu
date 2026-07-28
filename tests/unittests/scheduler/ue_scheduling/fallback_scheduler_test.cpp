@@ -344,11 +344,21 @@ struct srb0_test_params {
   duplex_mode duplx_mode;
 };
 
+void PrintTo(const srb0_test_params& p, std::ostream* os)
+{
+  *os << fmt::format("k0={} duplex={}", p.k0, to_string(p.duplx_mode));
+}
+
 // Parameters to be passed to test.
 struct fallback_sched_test_params {
   bool        is_srb0;
   duplex_mode duplx_mode;
 };
+
+void PrintTo(const fallback_sched_test_params& p, std::ostream* os)
+{
+  *os << fmt::format("is_srb0={} duplex={}", p.is_srb0, to_string(p.duplx_mode));
+}
 
 class fallback_scheduler_tester : public base_fallback_tester, public ::testing::TestWithParam<srb0_test_params>
 {
@@ -1405,6 +1415,12 @@ struct ul_fallback_sched_test_params {
   duplex_mode duplx_mode;
   bool        enable_pusch_transform_precoding;
 };
+
+void PrintTo(const ul_fallback_sched_test_params& p, std::ostream* os)
+{
+  *os << fmt::format(
+      "duplex={} pusch_transform_precoding={}", to_string(p.duplx_mode), p.enable_pusch_transform_precoding);
+}
 
 class ul_fallback_scheduler_tester : public base_fallback_tester,
                                      public ::testing::TestWithParam<ul_fallback_sched_test_params>
