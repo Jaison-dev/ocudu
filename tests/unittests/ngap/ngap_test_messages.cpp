@@ -626,7 +626,7 @@ ocudu::ocucp::generate_ngap_pdu_session_resource_setup_response(ngap_pdu_session
         pdu_session_setup_response_item.pdu_session_resource_setup_response_transfer.dlqos_flow_per_tnl_info;
     dlqos_flow_per_tnl_info.up_tp_layer_info = {transport_layer_address::create_from_string("0.0.0.0"),
                                                 int_to_gtpu_teid(0)};
-    ngap_associated_qos_flow assoc_qos_flow;
+    cu_cp_associated_qos_flow assoc_qos_flow;
     assoc_qos_flow.qos_flow_id = uint_to_qos_flow_id(1);
     dlqos_flow_per_tnl_info.associated_qos_flow_list.emplace(uint_to_qos_flow_id(1), assoc_qos_flow);
 
@@ -826,7 +826,7 @@ ocudu::ocucp::generate_ngap_pdu_session_resource_modify_response(pdu_session_id_
   qos_flow_per_tnl_info.up_tp_layer_info = {transport_layer_address::create_from_string("127.0.0.1"),
                                             int_to_gtpu_teid(1)};
 
-  ngap_associated_qos_flow assoc_qos_flow;
+  cu_cp_associated_qos_flow assoc_qos_flow;
   assoc_qos_flow.qos_flow_id = qos_flow_id;
 
   qos_flow_per_tnl_info.associated_qos_flow_list.emplace(qos_flow_id, assoc_qos_flow);
@@ -963,7 +963,7 @@ ocudu::ocucp::generate_error_indication_message(amf_ue_id_t amf_ue_id, ran_ue_id
   return ngap_msg;
 }
 
-ngap_message ocudu::ocucp::generate_valid_handover_request(amf_ue_id_t amf_ue_id)
+ngap_message ocudu::ocucp::generate_valid_handover_request(amf_ue_id_t amf_ue_id, bool include_drb_to_qos_flow_mapping)
 {
   ngap_message ngap_msg;
 
@@ -1021,6 +1021,15 @@ ngap_message ocudu::ocucp::generate_valid_handover_request(amf_ue_id_t amf_ue_id
   asn1::ngap::qos_flow_info_item_s flow_item;
   flow_item.qos_flow_id = 0;
   session_item.qos_flow_info_list.push_back(flow_item);
+  if (include_drb_to_qos_flow_mapping) {
+    // Report this source's own DRB-to-QoS-flow mapping (DRB1 <-> QFI0, matching the admitted PDU session).
+    asn1::ngap::drbs_to_qos_flows_map_item_s drb_to_qos_flow_map_item;
+    drb_to_qos_flow_map_item.drb_id = 1;
+    asn1::ngap::associated_qos_flow_item_s assoc_qos_flow;
+    assoc_qos_flow.qos_flow_id = 0;
+    drb_to_qos_flow_map_item.associated_qos_flow_list.push_back(assoc_qos_flow);
+    session_item.drbs_to_qos_flows_map_list.push_back(drb_to_qos_flow_map_item);
+  }
   transparent_container.pdu_session_res_info_list.push_back(session_item);
   // Fill NR CGI.
   auto& cgi = transparent_container.target_cell_id.set_nr_cgi();
@@ -1123,15 +1132,18 @@ ngap_handover_preparation_request ocudu::ocucp::generate_handover_preparation_re
   request.target_id.gnb_id                  = nci.gnb_id(gnb_id_bit_length);
   request.target_id.plmn = target_plmn, request.target_id.tac = 7;
   request.nci = nci;
-  // Fill create a map of all PDU sessions and their associated QoS flows.
+  // Fill create a map of all PDU sessions and their associated QoS flows, grouped by DRB.
   for (const auto& pdu_session : pdu_sessions) {
-    std::vector<qos_flow_id_t> qos_flows;
+    std::vector<cu_cp_drbs_to_qos_flows_map_item> drbs_to_qos_flows_map;
     for (const auto& drb : pdu_session.second.drbs) {
+      cu_cp_drbs_to_qos_flows_map_item drb_item;
+      drb_item.drb_id = drb.first;
       for (const auto& qos_flow : drb.second.qos_flows) {
-        qos_flows.push_back(qos_flow.first);
+        drb_item.associated_qos_flow_list.push_back(cu_cp_associated_qos_flow{qos_flow.first, std::nullopt});
       }
+      drbs_to_qos_flows_map.push_back(drb_item);
     }
-    request.pdu_sessions.insert({pdu_session.first, qos_flows});
+    request.pdu_sessions.insert({pdu_session.first, drbs_to_qos_flows_map});
   }
 
   return request;
