@@ -107,6 +107,39 @@ TEST_F(sib_pdu_assembler_test, when_invalid_si_msg_index_is_scheduled_then_a_pdu
   ASSERT_TRUE(std::all_of(pdu.begin(), pdu.end(), [](uint8_t c) { return c == 0; }));
 }
 
+TEST_F(sib_pdu_assembler_test, when_si_message_is_removed_then_readded_with_same_content_then_it_is_not_zeroed)
+{
+  byte_buffer sib1  = make_random_pdu();
+  byte_buffer pdu_a = make_random_pdu(50);
+  byte_buffer pdu_b = make_random_pdu(60);
+
+  auto two_msgs = [&]() {
+    std::vector<bcch_dl_sch_payload_type> v;
+    v.push_back(bcch_dl_sch_payload_type{pdu_a.copy()});
+    v.push_back(bcch_dl_sch_payload_type{pdu_b.copy()});
+    return v;
+  };
+
+  // Reconfigure [A, B] -> [A] -> [A, B], where the final B is byte-identical to the first. The removal shrinks the
+  // encoder vector; the re-add re-grows it with a null entry. If the content cache is not shrunk in lockstep, index 1
+  // is compared against its stale previous content, the encoder is not re-created, and encode_si_pdu emits all zeros.
+  update_si_pdus(sib1, two_msgs());
+  std::vector<bcch_dl_sch_payload_type> one;
+  one.push_back(bcch_dl_sch_payload_type{pdu_a.copy()});
+  update_si_pdus(sib1, one);
+  update_si_pdus(sib1, two_msgs());
+
+  current_slot++;
+  units::bytes        tbs{static_cast<unsigned>(pdu_b.length()) + 4};
+  sib_information     si_info = make_sib_pdu(1, last_version.value(), tbs);
+  span<const uint8_t> pdu     = assembler.encode_si_pdu(current_slot, si_info);
+
+  ASSERT_EQ(pdu.size(), tbs.value());
+  ASSERT_FALSE(std::all_of(pdu.begin(), pdu.end(), [](uint8_t c) { return c == 0; }))
+      << "SI-message index 1 re-added with identical content was broadcast as all zeros";
+  ASSERT_EQ(make_pdu_with_padding(pdu_b, tbs), pdu) << "re-added SI-message index 1 carries the wrong content";
+}
+
 TEST_F(sib_pdu_assembler_test, when_sib1_is_updated_and_old_version_is_scheduled_then_encoding_returns_old_version)
 {
   auto new_msg = make_random_pdu();

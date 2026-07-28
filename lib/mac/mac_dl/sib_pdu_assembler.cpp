@@ -424,6 +424,10 @@ void sib_pdu_assembler::save_buffers(si_version_type si_version, const mac_cell_
 
   // Check if SI messages have changed.
   last_cfg_buffers.si_msg_encoders.resize(req.si_messages.size());
+  // Keep the content cache in lockstep with the encoder vector (resize both ways). If it only ever grew, a removed and
+  // later re-added SI-message index would be compared against its stale previous content, skip encoder creation, and,
+  // once the encoder vector was re-grown with a null entry, be broadcast as all zeros.
+  last_si_messages.resize(req.si_messages.size());
   for (unsigned i = 0, e = req.si_messages.size(); i != e; ++i) {
     if (i < pws_encoders.size() and pws_encoders[i] != nullptr) {
       // This SI-message index is exclusively managed by its PWS encoder. Its content flows through
@@ -432,9 +436,6 @@ void sib_pdu_assembler::save_buffers(si_version_type si_version, const mac_cell_
       continue;
     }
 
-    if (last_si_messages.size() <= i) {
-      last_si_messages.resize(i + 1);
-    }
     if (req.si_messages[i] != last_si_messages[i]) {
       ocudu_assert(req.si_messages[i].size() == 1, "Static SI-messages must not be segmented");
       last_si_messages[i].resize(1);
