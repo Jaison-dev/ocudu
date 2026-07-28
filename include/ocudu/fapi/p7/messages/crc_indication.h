@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "formatter/formatter_helpers.h"
+#include "ocudu/fapi/p7/messages/formatter/formatter_helpers.h"
 #include "ocudu/ran/harq_id.h"
 #include "ocudu/ran/rnti.h"
 #include "ocudu/ran/slot_point.h"

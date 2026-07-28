@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "formatter/formatter_helpers.h"
 #include "ocudu/adt/static_vector.h"
+#include "ocudu/fapi/p7/messages/formatter/formatter_helpers.h"
 #include "ocudu/ran/slot_pdu_capacity_constants.h"
 #include "ocudu/ran/slot_point.h"
 #include <optional>

@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "formatter/formatter_helpers.h"
+#include "ocudu/fapi/p7/messages/formatter/formatter_helpers.h"
 #include "ocudu/fapi/p7/messages/uci_pucch_pdu_format_0_1.h"
 #include "ocudu/fapi/p7/messages/uci_pucch_pdu_format_2_3_4.h"
 #include "ocudu/fapi/p7/messages/uci_pusch_pdu.h"

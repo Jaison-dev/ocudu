@@ -284,6 +284,16 @@ include-guards:
       optional: true
       artifacts: false
 
+include-directives:
+  extends: .include-directives
+  allow_failure: true
+  rules:
+    - if: $ON_MR
+  needs:
+    - job: trigger static
+      optional: true
+      artifacts: false
+
 .codechecker:
   image: ${OCUDU_REGISTRY_URI}/codechecker:${DOCKER_BUILDER_VERSION}
   stage: static
