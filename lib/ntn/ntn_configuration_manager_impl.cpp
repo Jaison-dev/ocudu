@@ -458,8 +458,10 @@ void ntn_configuration_manager_impl::periodic_ntn_config_update_task(const nr_ce
   if (cell_cfg.si_sched) {
     next_si_win_start = get_next_si_win_start(*cell_cfg.si_sched, sl);
     next_si_win_end   = next_si_win_start + cell_cfg.si_sched->si_window_len_slots;
-    // If absent for the NTN serving cell, the epoch time is the end of SI window where this SIB19 is scheduled.
-    epoch_slot = next_si_win_end + 1;
+    // If absent for the NTN serving cell, the epoch time is the end of SI window where this SIB19 is scheduled
+    // (TS 38.331 v17.15.0, epochTime field). next_si_win_end already indexes the slot at which the window ends, so
+    // it is the epoch slot; do not add another slot.
+    epoch_slot = next_si_win_end;
   } else {
     // No SIB19 broadcast: this feeds NTN-NeighbourCellInfo-r18, whose EpochTime is delivered asynchronously via
     // dedicated RRC (only on a UE-triggered reconfiguration). Per TS 38.331 the neighbour epoch is the SFN nearest to
