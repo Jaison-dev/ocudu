@@ -11,7 +11,10 @@
 #include "ocudu/adt/slotted_array.h"
 #include "ocudu/du/du_high/du_manager/du_manager.h"
 #include "ocudu/du/du_high/du_manager/du_manager_params.h"
+#include "ocudu/support/async/async_no_op_task.h"
 #include "ocudu/support/async/fifo_async_task_scheduler.h"
+#include "ocudu/support/async/manual_event.h"
+#include <memory>
 #include <unordered_map>
 
 namespace ocudu {
@@ -73,6 +76,32 @@ public:
 
   gtpu_teid_pool& get_f1u_teid_pool() override { return f1u_teid_pool; }
 
+  /// \brief Returns a task that completes once the given UE has been fully removed from the DU UE
+  /// database.
+  ///
+  /// Used by procedures that need to confirm a UE's removal actually completed, regardless of which
+  /// procedure (if any other) is the one performing it. If the UE is already absent, a no-op task is
+  /// returned. Multiple callers can await the same UE's removal concurrently.
+  async_task<void> await_ue_removal(du_ue_index_t ue_index)
+  {
+    if (not ue_db.contains(ue_index)) {
+      // Already removed (or never existed under this index). No need to track anything.
+      return launch_no_op_task();
+    }
+    // Held via shared_ptr, and captured by value below, so the event remains alive for as long as the
+    // returned task exists, even if remove_ue() signals and erases this entry before the returned task is
+    // ever awaited.
+    std::shared_ptr<manual_event_flag> ev =
+        ue_removal_events.contains(ue_index)
+            ? ue_removal_events[ue_index]
+            : ue_removal_events.emplace(ue_index, std::make_shared<manual_event_flag>());
+    return launch_async([ev = std::move(ev)](coro_context<async_task<void>>& ctx) {
+      CORO_BEGIN(ctx);
+      CORO_AWAIT(*ev);
+      CORO_RETURN();
+    });
+  }
+
 private:
   expected<du_ue*, std::string> add_ue(const du_ue_context& ue_ctx, ue_ran_resource_configurator ue_ran_res) override;
   void                          update_crnti(du_ue_index_t ue_index, rnti_t crnti) override;
@@ -96,6 +125,11 @@ private:
 
   // task event loops indexed by ue_index
   slotted_array<fifo_async_task_scheduler, MAX_NOF_DU_UES> ue_ctrl_loop;
+
+  // Events, indexed by ue_index, signaled once the respective UE is fully removed from ue_db. Populated
+  // on-demand by await_ue_removal, and cleared once signaled (see remove_ue), so a reused ue_index always
+  // starts with no stale entry.
+  slotted_array<std::shared_ptr<manual_event_flag>, MAX_NOF_DU_UES> ue_removal_events;
 
   // Whether new UEs should be created.
   bool stop_accepting_ues = false;

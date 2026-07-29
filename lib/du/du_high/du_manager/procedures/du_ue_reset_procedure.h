@@ -7,7 +7,6 @@
 #include "ocudu/f1ap/du/f1ap_du_connection_manager.h"
 #include "ocudu/ran/du_types.h"
 #include "ocudu/support/async/async_task.h"
-#include "ocudu/support/async/manual_event.h"
 #include <vector>
 
 namespace ocudu {
@@ -35,6 +34,7 @@ public:
 
 private:
   async_task<void> reset_ues();
+  async_task<void> delete_ues();
 
   std::vector<du_ue_index_t> ues_to_reset;
   du_ue_manager&             ue_mng;

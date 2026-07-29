@@ -120,6 +120,9 @@ public:
 
   /// \brief Conditional mobility state for this UE.
   du_ue_cond_mobility_manager cond_mobility;
+
+  /// \brief Whether removal of this UE has already been initiated by another procedure.
+  bool being_removed = false;
 };
 
 } // namespace odu

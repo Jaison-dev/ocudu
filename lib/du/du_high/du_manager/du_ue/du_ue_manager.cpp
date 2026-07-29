@@ -262,6 +262,10 @@ void du_ue_manager::remove_ue(du_ue_index_t ue_index)
     ocudu_assert(ue_db.contains(ue_index), "ue={}: Remove UE called for inexistent UE", fmt::underlying(ue_index));
     rnti_to_ue_index.erase(ue_db[ue_index].rnti);
     ue_db.erase(ue_index);
+    if (ue_removal_events.contains(ue_index)) {
+      ue_removal_events[ue_index]->set();
+      ue_removal_events.erase(ue_index);
+    }
     ue_ctrl_loop[ue_index].clear_pending_tasks();
     logger.debug("ue={}: Freeing UE context", fmt::underlying(ue_index));
     CORO_RETURN();

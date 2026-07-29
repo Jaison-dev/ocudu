@@ -31,6 +31,12 @@ void ue_deletion_procedure::operator()(coro_context<async_task<void>>& ctx)
     proc_logger.log_proc_failure("ueId does not exist.");
     CORO_EARLY_RETURN();
   }
+  if (ue->being_removed) {
+    // Another procedure is already removing this UE.
+    proc_logger.log_proc_warning("Removal already in progress for this UE.");
+    CORO_EARLY_RETURN();
+  }
+  ue->being_removed = true;
 
   // > Disconnect DRBs from F1-U and SRBs from F1-C to stop handling traffic in flight and delivery notifications.
   CORO_AWAIT(stop_ue_bearer_traffic());

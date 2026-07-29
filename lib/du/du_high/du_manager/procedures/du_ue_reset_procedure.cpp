@@ -44,8 +44,30 @@ async_task<void> du_ue_reset_procedure::reset_ues()
     }
   }
 
-  // Remove UEs from within their own task scheduler.
-  // Note: This is needed to ensure sequential handling of the UE procedures and state.
+  return launch_async([this, i = 0U](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+
+    // Remove UEs from within their own task scheduler.
+    // Note: This is needed to ensure sequential handling of the UE procedures and state. If a UE's removal
+    // was already initiated by another procedure (e.g. an independent F1AP UE Context Release Command),
+    // its ue_deletion_procedure instance here just no-ops (see ue_deletion_procedure::being_removed) or
+    // gets discarded before ever running (see du_ue_manager::remove_ue, which clears pending tasks in the
+    // UE's scheduler before finalizing the removal).
+    CORO_AWAIT(delete_ues());
+
+    // Confirm every UE has actually been removed. The await above is not sufficient on its own: a
+    // discarded ue_deletion_procedure instance can make await_all_ues report completion before the UE,
+    // which is actually being removed elsewhere, is really gone.
+    for (; i != ues_to_reset.size(); ++i) {
+      CORO_AWAIT(ue_mng.await_ue_removal(ues_to_reset[i]));
+    }
+
+    CORO_RETURN();
+  });
+}
+
+async_task<void> du_ue_reset_procedure::delete_ues()
+{
   return await_all_ues(ue_mng, ues_to_reset, [this](du_ue& u) {
     return launch_async<ue_deletion_procedure>(u.ue_index, ue_mng, du_params);
   });
