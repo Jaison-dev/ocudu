@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <fmt/core.h>
 #include "ocudu/phy/generic_functions/dft_processor.h"
 #include "ocudu/phy/generic_functions/dft_processor_ci16.h"
 
@@ -90,13 +91,16 @@ inline std::shared_ptr<dft_processor_factory> create_dft_processor_factory()
   std::shared_ptr<dft_processor_factory> dft_proc_factory;
 
   if ((dft_proc_factory = create_dft_processor_factory_fftw())) {
+    fmt::println(stderr, "[upper_phy] DFT factory selected: fftw");
     return dft_proc_factory;
   }
 
   if ((dft_proc_factory = create_dft_processor_factory_fftz())) {
+    fmt::println(stderr, "[upper_phy] DFT factory selected: fftz");
     return dft_proc_factory;
   }
 
+  fmt::println(stderr, "[upper_phy] DFT factory selected: generic");
   return create_dft_processor_factory_generic();
 }
 

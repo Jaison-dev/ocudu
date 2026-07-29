@@ -4,6 +4,8 @@
 
 #include "dft_processor_fftw_impl.h"
 #include "ocudu/support/ocudu_assert.h"
+#include <chrono>
+#include <fmt/core.h>
 #include <pwd.h>
 #include <unistd.h>
 
@@ -138,6 +140,8 @@ dft_processor_fftw_impl::dft_processor_fftw_impl(const dft_processor_fftw_config
     fftwf_set_timelimit(fftw_config.plan_creation_timeout_s);
   }
 
+  // auto t0 = std::chrono::steady_clock::now();
+
   // Create plan.
   plan = fftwf_plan_dft_1d(fftw_size, fftw_input, fftw_output, fftw_sign, fftw_flags);
 
@@ -149,6 +153,13 @@ dft_processor_fftw_impl::dft_processor_fftw_impl(const dft_processor_fftw_config
 
   // Count as another successful instance.
   ++fftw_count;
+
+  // auto total = std::chrono::steady_clock::now();
+  // fmt::println(stderr, "[upper_phy] FFTW DFT impl: size={} dir={} optimization={} timeout={}s wisdom={} avoid_wisdom={} plan={} us",
+  //              dft_config.size, (int)dir,
+  //              static_cast<std::underlying_type_t<fftw_plan_optimization>>(fftw_config.optimization_flag),
+  //              fftw_config.plan_creation_timeout_s, fftw_config.wisdom_filename, fftw_config.avoid_wisdom,
+  //              std::chrono::duration_cast<std::chrono::microseconds>(total - t0).count());
 }
 
 dft_processor_fftw_impl::~dft_processor_fftw_impl()

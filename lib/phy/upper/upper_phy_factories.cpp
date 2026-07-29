@@ -3,6 +3,8 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ocudu/phy/upper/upper_phy_factories.h"
+#include <chrono>
+#include <fmt/core.h>
 #include "downlink_processor_multi_executor_impl.h"
 #include "downlink_processor_pool_impl.h"
 #include "metrics/upper_phy_metrics_collector_impl.h"
@@ -373,6 +375,8 @@ public:
     factory_deps(std::move(factory_dependencies_)),
     rg_factory(create_resource_grid_factory())
   {
+    auto t0 = std::chrono::steady_clock::now();
+
     ocudu_assert(rg_factory, "Invalid resource grid factory.");
 
     // Create upper PHY metrics collector.
@@ -430,10 +434,16 @@ public:
                                                              factory_config.rx_symbol_printer_prach);
       report_fatal_error_if_not(rx_symbol_handler_factory, "Invalid Rx symbol handler printer decorator factory.");
     }
+
+    auto total = std::chrono::steady_clock::now();
+    fmt::println(stderr, "[upper_phy] Upper PHY factory constructor: {} ms",
+                 std::chrono::duration_cast<std::chrono::milliseconds>(total - t0).count());
   }
 
   std::unique_ptr<upper_phy> create(const upper_phy_configuration& config, const upper_phy_dependencies& deps) override
   {
+    auto t0 = std::chrono::steady_clock::now();
+
     upper_phy_impl_config phy_config;
     phy_config.pusch_max_nof_layers        = config.pusch_max_nof_layers;
     phy_config.log_level                   = factory_config.log_level;
@@ -471,6 +481,10 @@ public:
     // Create the RX symbol handler.
     phy_config.rx_symbol_handler =
         rx_symbol_handler_factory->create(phy_config.ul_processor_pool->get_slot_processor_pool());
+
+    auto total = std::chrono::steady_clock::now();
+    fmt::println(stderr, "[upper_phy] Upper PHY create: {} ms",
+                 std::chrono::duration_cast<std::chrono::milliseconds>(total - t0).count());
 
     return std::make_unique<upper_phy_impl>(std::move(phy_config));
   }

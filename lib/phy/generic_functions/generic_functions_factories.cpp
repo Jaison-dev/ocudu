@@ -3,6 +3,7 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ocudu/phy/generic_functions/generic_functions_factories.h"
+#include <fmt/core.h>
 #include "dft_processor_generic_impl.h"
 #include "ocudu/support/cpu_features.h"
 #include "ocudu/support/error_handling.h"
@@ -129,6 +130,8 @@ std::shared_ptr<dft_processor_factory> ocudu::create_dft_processor_factory_fftw(
                                                                                 const std::string& wisdom_filename)
 {
 #ifdef HAVE_FFTW
+  fmt::println(stderr, "[upper_phy] FFTW DFT factory: optimization={} timeout={}s wisdom={} avoid_wisdom={}",
+               optimization_flag, plan_creation_timeout_s, wisdom_filename, avoid_wisdom);
   return std::make_shared<dft_processor_factory_fftw>(
       optimization_flag, plan_creation_timeout_s, avoid_wisdom, wisdom_filename);
 #else  // HAVE_FFTW
