@@ -5,7 +5,6 @@
 #pragma once
 
 #include "ocudu/adt/expected.h"
-#include "ocudu/adt/tensor.h"
 #include "ocudu/phy/generic_functions/dft_processor.h"
 #include "ocudu/phy/upper/channel_processors/prach/prach_detector.h"
 #include "ocudu/phy/upper/channel_processors/prach/prach_generator.h"
@@ -82,16 +81,10 @@ private:
   /// The actual detection threshold is given by the default value multiplied by this scaling factor.
   float threshold_scaling = 1.0F;
 
-  /// Metric global numerator.
-  static_tensor<static_cast<unsigned>(metric_global_dims::all), float, MAX_IDFT_SIZE, metric_global_dims>
-      metric_global_num;
-  /// Metric global denominator.
-  static_tensor<static_cast<unsigned>(metric_global_dims::all), float, MAX_IDFT_SIZE, metric_global_dims>
-      metric_global_den;
   /// Temporal storage.
-  std::array<cf_t, MAX_IDFT_SIZE>  cf_temp;
-  std::array<float, MAX_IDFT_SIZE> temp;
-  std::array<float, MAX_IDFT_SIZE> temp2;
+  std::array<float, MAX_IDFT_SIZE> mod_square_global_storage;
+  std::array<cf_t, MAX_IDFT_SIZE>  combined_symbols_storage;
+  std::array<float, MAX_IDFT_SIZE> mod_square_storage;
 
   std::unique_ptr<dft_processor>   idft_long;
   std::unique_ptr<dft_processor>   idft_short;
