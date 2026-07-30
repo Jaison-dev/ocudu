@@ -130,6 +130,37 @@ install_docker_dependencies_centos() {
     fi
 }
 
+install_docker_dependencies_hummingbird() {
+    local mode="${1:?}"
+    local -a pkgs=()
+
+    local -a build_pkgs=(git ca-certificates make gcc gcc-c++ pkgconf-pkg-config which)
+    # tini is not packaged on Hummingbird; use catatonit. chrony comes from Fedora fallback.
+    local -a run_pkgs=(curl chrony catatonit)
+
+    case "$mode" in
+        build)
+            pkgs+=( "${build_pkgs[@]}" )
+            ;;
+        run)
+            pkgs+=( "${run_pkgs[@]}" )
+            ;;
+        *)
+            echo >&2 "Unsupported mode: $mode"
+            exit 1
+            ;;
+    esac
+
+    hummingbird_enable_fedora_repos
+    hummingbird_prepare_dnf
+    install_rpm_pkgs "${pkgs[@]}"
+
+    if [[ "$mode" == "run" ]]; then
+        # Entrypoints / OCP expect /usr/bin/tini.
+        ln -sf /usr/libexec/catatonit/catatonit /usr/bin/tini
+    fi
+}
+
 install_docker_dependencies_rhel() {
     local mode="${1:?}"
     local -a pkgs=()
@@ -183,6 +214,9 @@ main() {
             ;;
         centos)
             install_docker_dependencies_centos "$mode"
+            ;;
+        hummingbird)
+            install_docker_dependencies_hummingbird "$mode"
             ;;
         *)
             echo "OS $ID not supported"

@@ -59,7 +59,7 @@ install_dpdk_dependencies_fedora() {
     local -a pip_pkgs=()
 
     local -a build_pkgs=(
-        curl ca-certificates xz
+        curl ca-certificates xz tar gzip
         python3-pip ninja-build gcc gcc-c++ make pkgconf-pkg-config numactl-devel libfdt-devel pciutils
         rdma-core-devel
     )
@@ -127,6 +127,12 @@ install_dpdk_dependencies_centos() {
     esac
 
     install_rpm_pkgs "${pkgs[@]}"
+}
+
+install_dpdk_dependencies_hummingbird() {
+    hummingbird_enable_fedora_repos
+    hummingbird_prepare_dnf
+    install_dpdk_dependencies_fedora "$@"
 }
 
 install_dpdk_dependencies_arch() {
@@ -246,6 +252,9 @@ main() {
             ;;
         centos)
             install_dpdk_dependencies_centos "$mode"
+            ;;
+        hummingbird)
+            install_dpdk_dependencies_hummingbird "$mode"
             ;;
         arch)
             install_dpdk_dependencies_arch "$mode"

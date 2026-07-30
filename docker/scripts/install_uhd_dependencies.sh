@@ -186,6 +186,61 @@ install_uhd_dependencies_rhel() {
     fi
 }
 
+
+install_uhd_dependencies_hummingbird() {
+    local mode="${1:?}"
+    local -a pkgs=()
+
+    # Omit boost-devel (needs boost-numpy3/python3-numpy -> GLIBC_2.43). python3-mako is
+    # required for LibUHD code generation even with ENABLE_PYTHON_API=Off.
+    # tar/gzip required by build_uhd.sh (Hummingbird base does not ship them).
+    local -a build_pkgs=(
+        curl ca-certificates xz tar gzip cmake make libusb1-devel
+        python3-mako python3-setuptools python3-requests
+    )
+    local -a run_pkgs=(
+        boost-atomic boost-chrono boost-container boost-date-time
+        boost-filesystem boost-serialization boost-thread
+        libusb1 python3-requests
+    )
+    local -a extra_pkgs=(
+        kernel-tools iputils ncurses-devel libusb1-devel python3-devel
+    )
+
+    hummingbird_enable_fedora_repos
+    hummingbird_prepare_dnf
+
+    case "$mode" in
+        all)
+            pkgs+=( "${build_pkgs[@]}" "${extra_pkgs[@]}" )
+            ;;
+        build)
+            pkgs+=( "${build_pkgs[@]}" )
+            ;;
+        run)
+            pkgs+=( "${run_pkgs[@]}" )
+            ;;
+        *)
+            echo >&2 "Unsupported mode: $mode"
+            exit 1
+            ;;
+    esac
+
+    if ((${#pkgs[@]})); then
+        install_rpm_pkgs "${pkgs[@]}"
+    fi
+
+    if [[ "$mode" == "all" || "$mode" == "build" ]]; then
+        hummingbird_install_boost_devel
+    fi
+
+    if [[ "$mode" == "all" || "$mode" == "run" ]]; then
+        if command -v uhd_images_downloader >/dev/null 2>&1; then
+            uhd_images_downloader
+        fi
+    fi
+}
+
 main() {
 
     if [ $# != 0 ] && [ $# != 1 ]; then
@@ -206,6 +261,9 @@ main() {
             ;;
         fedora|centos)
             install_uhd_dependencies_rpm "$mode"
+            ;;
+        hummingbird)
+            install_uhd_dependencies_hummingbird "$mode"
             ;;
         rhel)
             install_uhd_dependencies_rhel "$mode"

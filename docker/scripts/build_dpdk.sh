@@ -19,6 +19,7 @@ main() {
     local ncores="${3:-$(nproc)}"
 
     cd /tmp
+    #dnf install -y tar gzip
     curl -L "https://fast.dpdk.org/rel/dpdk-${dpdk_version}.tar.xz" | tar xJf -
     cd dpdk*"${dpdk_version}"
     read -ra arch_args <<< "${arch}"

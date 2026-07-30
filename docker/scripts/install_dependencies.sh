@@ -169,6 +169,12 @@ install_dependencies_centos() {
     install_rpm_pkgs "${pkgs[@]}"
 }
 
+install_dependencies_hummingbird() {
+    hummingbird_enable_fedora_repos
+    hummingbird_prepare_dnf
+    install_dependencies_fedora "$@"
+}
+
 install_dependencies_arch() {
     local mode="${1:?}"
     local -a pkgs=()
@@ -279,6 +285,9 @@ main() {
             ;;
         fedora)
             install_dependencies_fedora "$mode"
+            ;;
+        hummingbird)
+            install_dependencies_hummingbird "$mode"
             ;;
         centos)
             install_dependencies_centos "$mode"

@@ -1,0 +1,115 @@
+Hummingbird vs Fedora 44 — OCUDU Docker package gaps
+=====================================================
+
+This file lists RPMs required by the OCUDU Docker build (from the
+install_*_fedora() package lists in docker/scripts/install_*_dependencies.sh
+for build and runtime stages) that are NOT available in:
+
+  quay.io/hummingbird-ci/hummingbird-builder:latest
+
+(Hummingbird repository: public-hummingbird-x86_64-rpms)
+
+but ARE available in Fedora 44.
+
+Everything else referenced by those install scripts (e.g. cmake, gcc,
+boost-devel, lksctp-tools-devel, meson, ninja-build, curl, git, …) is
+available in both Hummingbird and Fedora 44.
+
+
+Build-time only (directly listed in install scripts)
+----------------------------------------------------
+
+Package              Used by
+-------              -------
+fftw-devel           install_dependencies.sh (build)
+yaml-cpp-devel       install_dependencies.sh (build)
+mbedtls-devel        install_dependencies.sh (build)
+gtest-devel          install_dependencies.sh (build)
+python3-mako         install_uhd_dependencies.sh (build)
+python3-numpy        install_uhd_dependencies.sh (build)
+numactl-devel        install_dpdk_dependencies.sh (build)
+libfdt-devel         install_dpdk_dependencies.sh (build)
+pciutils             install_dpdk_dependencies.sh (build)
+python3-mako         install_uhd_dependencies.sh (build)
+python3-pyelftools   install_dpdk_dependencies.sh (build)
+libpcap-devel        install_rohc_dependencies.sh (build)
+libcmocka-devel      install_rohc_dependencies.sh (build)
+
+
+Runtime only (directly listed in install scripts)
+-------------------------------------------------
+
+Package              Used by
+-------              -------
+fftw                 install_dependencies.sh (run)
+yaml-cpp             install_dependencies.sh (run)
+mbedtls              install_dependencies.sh (run)
+gtest                install_dependencies.sh (run)
+kernel-tools         install_uhd_dependencies.sh (run)
+iputils              install_uhd_dependencies.sh (run)
+numactl              install_dpdk_dependencies.sh (run)
+libfdt               install_dpdk_dependencies.sh (run)
+pciutils             install_dpdk_dependencies.sh (run)
+python3-pyelftools   install_dpdk_dependencies.sh (run)
+libpcap              install_rohc_dependencies.sh (run)
+libcmocka            install_rohc_dependencies.sh (run)
+chrony               install_docker_dependencies.sh (run)
+
+
+Transitive (not in install scripts, but required to install Hummingbird cmake)
+----------------------------------------------------------------------------
+
+Package    Why
+-------    ---
+jsoncpp    cmake dependency on Hummingbird
+rhash      cmake dependency on Hummingbird
+
+
+Complete deduplicated list (25 packages)
+----------------------------------------
+
+chrony
+fftw
+fftw-devel
+gtest
+gtest-devel
+iputils
+jsoncpp
+kernel-tools
+libcmocka
+libcmocka-devel
+libfdt
+libfdt-devel
+libpcap
+libpcap-devel
+mbedtls
+mbedtls-devel
+numactl
+numactl-devel
+pciutils
+python3-mako
+python3-numpy
+python3-pyelftools
+rhash
+yaml-cpp
+yaml-cpp-devel
+
+
+Note
+----
+
+Installing packages from the Fedora 44 fallback repository can pull in newer
+glibc (2.43) if core system RPMs are not excluded. That produces binaries
+requiring GLIBC_2.43 that fail on Hummingbird (glibc 2.42). The install scripts
+exclude glibc, glibc-common, and glibc-minimal-langpack (not glibc-devel) when installing on Hummingbird via ${DNF} excludes set by hummingbird_prepare_dnf in
+docker/scripts/common.sh.
+
+Installing these from a Fedora 44 fallback repository may also pull in
+additional Fedora runtime dependencies (libraries, and in some cases core
+packages such as glibc) that Hummingbird does not ship. The lists above
+cover only the top-level RPM names from the install scripts plus the two
+cmake dependencies.
+
+The install scripts enable a low-priority Fedora fallback repo via
+docker/scripts/common.sh (default:
+HUMMINGBIRD_FEDORA_FALLBACK_VERSION=44).
