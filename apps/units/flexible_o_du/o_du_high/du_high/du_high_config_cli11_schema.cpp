@@ -1506,9 +1506,6 @@ static void configure_cli11_cg_args(CLI::App& app, du_high_configured_grants& cg
       ->capture_default_str()
       ->check(CLI::IsMember({1U,  2U,   4U,   5U,   8U,   10U,  16U,  20U,   32U,   40U,   64U,
                              80U, 128U, 160U, 256U, 320U, 512U, 640U, 1024U, 1280U, 2560U, 5120U}));
-  add_option(app, "--nof_rbs", cg_params.nof_rbs, "Number of PRBs allocated to the CG resource. Values: {1,...,275}")
-      ->capture_default_str()
-      ->check(CLI::Range(1U, 275U));
   add_option(app, "--mcs", cg_params.mcs, "MCS index for the CG PUSCH. Values: {0,...,27}")
       ->capture_default_str()
       ->check(CLI::Range(0U, 27U));
@@ -1524,25 +1521,21 @@ static void configure_cli11_cg_args(CLI::App& app, du_high_configured_grants& cg
              "Maximum number of RBs that can be allocated to CG resources at cell-level. Values: {1,...,275}")
       ->capture_default_str()
       ->check(CLI::Range(1U, 275U));
-  CLI::Option* grant_size_opt =
-      add_option(
-          app, "--grant_size", cg_params.grant_size, "CG grant size in bytes. Ignored when requested_bitrate is set.")
-          ->capture_default_str()
-          ->check(CLI::PositiveNumber);
-  CLI::Option* requested_bitrate_opt =
-      add_option(app,
-                 "--requested_bitrate",
-                 cg_params.requested_bitrate,
-                 "CG requested bitrate in KBps. When set, grant_size gets ignored. The periodicity does not change "
-                 "this bitrate, but it affects the auto-computed grant size per period.")
-          ->capture_default_str()
-          ->check(CLI::PositiveNumber);
-  // If the user sets grant_size but not requested_bitrate, drop the default bitrate so that grant_size applies.
-  app.parse_complete_callback([grant_size_opt, requested_bitrate_opt, &cg_params]() {
-    if (grant_size_opt->count() != 0 and requested_bitrate_opt->count() == 0) {
-      cg_params.requested_bitrate.reset();
-    }
-  });
+  app.add_option_function<unsigned>(
+         "--grant_size",
+         [&cg_params](const unsigned& value) { cg_params.grant_size = units::bytes{value}; },
+         "CG grant size in bytes. Ignored when requested_bitrate is set.")
+      ->default_str(std::to_string(cg_params.grant_size.value()))
+      ->check(CLI::PositiveNumber);
+  app.add_option_function<double>(
+         "--requested_bitrate",
+         [&cg_params](const double& value) {
+           // The CLI value is expressed in kBps, while units::byterate stores bytes per second.
+           cg_params.requested_bitrate = units::byterate{value * 1e3};
+         },
+         "CG requested rate in kilobytes per second (kBps). When set, grant_size gets ignored. The periodicity "
+         "does not change this rate, but it affects the auto-computed grant size per period.")
+      ->check(CLI::PositiveNumber);
 }
 
 static void configure_cli11_si_sched_info(CLI::App& app, du_high_unit_sib_config::si_sched_info_config& si_sched_info)
