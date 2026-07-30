@@ -35,6 +35,9 @@ bool validate_pusch_csi_payload(const csi_report_packed&        csi1_packed,
 /// \param[in] csi1_packed Packed CSI Part 1 report.
 /// \param[in] csi2_packed Packed CSI Part 2 report.
 /// \param[in] config CSI report configuration.
+/// \remark An assertion is triggered if the RI restriction set is invalid for the given CSI configuration or if CSI
+/// Part 2 is empty while required.
+/// \note The CSI report should be previously validated by \ref validate_pusch_csi_payload.
 /// \return The CSI report data.
 csi_report_data csi_report_unpack_pusch(const csi_report_packed&        csi1_packed,
                                         const csi_report_packed&        csi2_packed,

@@ -93,6 +93,10 @@ decode_csi_bits(const mac_uci_pdu::pusch_type& pusch, const csi_report_configura
     csi2_bits.set(k, pusch.csi_part2_info->payload.test(k));
   }
 
+  if (!validate_pusch_csi_payload(csi1_bits, csi2_bits, csi_rep_cfg)) {
+    return std::nullopt;
+  }
+
   return csi_report_unpack_pusch(csi1_bits, csi2_bits, csi_rep_cfg);
 }
 
@@ -199,7 +203,10 @@ uci_indication uci_cell_decoder::decode_uci(const mac_uci_indication_message& ms
       }
 
       if (pusch->csi_part1_info.has_value()) {
-        if (pusch->csi_part1_info->is_valid and slot_ucis_rd != nullptr) {
+        // The CSI report is valid when Part 1 is valid and Part 2, if present, is also valid.
+        bool is_valid = pusch->csi_part1_info->is_valid and
+                        (not pusch->csi_part2_info.has_value() or pusch->csi_part2_info->is_valid);
+        if (is_valid and slot_ucis_rd != nullptr) {
           // Decode CSI bits given the CSI report config previously stored in the grid.
           // Search for CSI report config with matching RNTI.
           for (const auto& expected_slot_uci : *slot_ucis_rd) {
@@ -214,7 +221,7 @@ uci_indication uci_cell_decoder::decode_uci(const mac_uci_indication_message& ms
                            uci_pdu.ue_index,
                            uci_pdu.crnti);
           }
-        } else if (not pusch->csi_part1_info->is_valid) {
+        } else if (not is_valid) {
           pdu.csi = csi_report_data{.valid = false};
         }
 
