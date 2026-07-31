@@ -4,13 +4,12 @@
 
 #pragma once
 
-#include "ocudu/adt/bounded_bitset.h"
-#include "ocudu/adt/static_vector.h"
 #include "ocudu/ran/dmrs/dmrs_uplink_config.h"
 #include "ocudu/ran/pusch/pusch_configuration.h"
 #include "ocudu/ran/resource_allocation/resource_allocation_frequency.h"
 #include "ocudu/ran/rnti.h"
 #include "ocudu/ran/uci/uci_configuration.h"
+#include "ocudu/support/units.h"
 #include <optional>
 #include <variant>
 
@@ -172,7 +171,8 @@ struct cg_configuration {
   /// RRC-level resource grant (Type 1 CG). When absent, the grant is activated via DCI (Type 2 CG).
   /// \remark Type 2 CG is not currently supported.
   std::optional<rrc_configured_ul_grant> rrc_configured_ul_grant_cfg;
-  bool                                   operator==(const cg_configuration& rhs) const
+
+  bool operator==(const cg_configuration& rhs) const
   {
     return cg_dmrs_cfg == rhs.cg_dmrs_cfg && mcs_table == rhs.mcs_table && trans_precoder == rhs.trans_precoder &&
            uci_on_pusch_cfg == rhs.uci_on_pusch_cfg && nof_harq_processes == rhs.nof_harq_processes &&

@@ -567,14 +567,22 @@ struct du_high_configured_grants {
   /// For 12 symbol slots, all values above except {1014, 5120}.
   /// \remark Only 14-symbol slot is currently supported.
   std::optional<unsigned> periodicity_slots;
-  /// Number of RBs that are configured for the UE configured grant.
-  unsigned nof_rbs = 10;
+  /// Configured Grant grant size in bytes.
+  /// When \ref requested_bitrate is set, \c grant_size gets ignored.
+  units::bytes grant_size{512};
+  /// Configured Grant requested bitrate. The CLI value is expressed in kBps, while this field stores it normalized in
+  /// bytes per second.
+  /// Setting this automatically makes \ref grant_size be ignored.
+  /// \remark The periodicity doesn't change this bitrate, but it affects the auto-computed grant size per period.
+  std::optional<units::byterate> requested_bitrate;
   /// MCS configured for the UE configured grant. Values: {1,...,27}.
   unsigned mcs = 5;
   /// Number of HARQ processes reserved for configured grant. Values: {1,...,16}.
   unsigned nof_harq_processes = 4;
   /// Number of RBs that are available for configured grants at cell-level. Values: {1,...,275}.
   unsigned max_nof_cell_cg_rbs = 20;
+  /// SINR threshold required for the Configured Grant PUSCH to be detected as transmitted. Range: [-30.0, 30.0].
+  float sinr_threshold_dB = -8.0;
 };
 
 struct du_high_unit_srs_config {

@@ -205,13 +205,11 @@ ue_cell_grid_allocator::setup_dl_grant_builder(const slice_ue&                  
   // Allocate UE DL HARQ.
   if (not is_retx) {
     // It is a new tx.
-    h_dl = ue_cc.harqs
-               .alloc_dl_harq(pdsch_alloc.slot,
-                              k1 + ue_cell_cfg.cell_cfg_common.ntn_cs_koffset,
-                              expert_cfg.max_nof_dl_harq_retxs,
-                              uci.harq_bit_idx,
-                              user.ran_slice_id() == SRB_RAN_SLICE_ID)
-               .value();
+    h_dl = ue_cc.harqs.alloc_dl_harq(pdsch_alloc.slot,
+                                     k1 + ue_cell_cfg.cell_cfg_common.ntn_cs_koffset,
+                                     expert_cfg.max_nof_dl_harq_retxs,
+                                     uci.harq_bit_idx,
+                                     user.ran_slice_id() == SRB_RAN_SLICE_ID);
     ocudu_assert(h_dl.has_value(), "Failed to allocate DL HARQ");
   } else {
     // It is a retx.
@@ -582,12 +580,10 @@ ue_cell_grid_allocator::setup_ul_grant_builder(const slice_ue&                  
   if (not is_retx) {
     // It is a new tx.
     // NOTE: in this scheduler, we do not request a specific HARQ-ID process.
-    h_ul = ue_cc.harqs
-               .alloc_ul_harq(pusch_alloc.slot,
-                              expert_cfg.max_nof_ul_harq_retxs,
-                              /* harq_id */ std::nullopt,
-                              user.ran_slice_id() == SRB_RAN_SLICE_ID)
-               .value();
+    h_ul = ue_cc.harqs.alloc_ul_harq(pusch_alloc.slot,
+                                     expert_cfg.max_nof_ul_harq_retxs,
+                                     /* harq_id */ std::nullopt,
+                                     user.ran_slice_id() == SRB_RAN_SLICE_ID);
     ocudu_assert(h_ul.has_value(), "Failed to allocate UL HARQ");
   } else {
     // It is a retx.

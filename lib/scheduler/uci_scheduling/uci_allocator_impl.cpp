@@ -46,7 +46,8 @@ static void update_uci_on_pusch_harq_offsets(uci_info::harq_info& uci_harq, cons
   }
 }
 
-static void add_csi_to_uci_on_pusch(uci_info::csi_info& uci_csi, const ue_cell_configuration& ue_cell_cfg)
+static void
+add_csi_to_uci_on_pusch(uci_info::csi_info& uci_csi, const ue_cell_configuration& ue_cell_cfg, bool configured_grant)
 {
   uci_csi.csi_rep_cfg = create_csi_report_configuration(*ue_cell_cfg.csi_meas_cfg());
 
@@ -57,6 +58,7 @@ static void add_csi_to_uci_on_pusch(uci_info::csi_info& uci_csi, const ue_cell_c
     csi_report_size csi_size   = get_csi_report_pusch_size(uci_csi.csi_rep_cfg);
     uci_csi.csi_part1_nof_bits = csi_size.part1_size.value();
 
+    ocudu_assert(not configured_grant, "Aperiodic CSI not supported with Configured Grant");
     const auto& uci_cfg = ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg.value().uci_cfg.value();
 
     // We assume the configuration contains the values for beta_offsets.
@@ -78,7 +80,10 @@ static void add_csi_to_uci_on_pusch(uci_info::csi_info& uci_csi, const ue_cell_c
     uci_csi.csi_part1_nof_bits = get_csi_report_pucch_size(uci_csi.csi_rep_cfg).part1_size.value();
     // NOTE: with PUCCH-configured CSI report, CSI patrt 2 is not supported.
 
-    const auto& uci_cfg = ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg.value().uci_cfg.value();
+    ocudu_assert(not configured_grant or ue_cell_cfg.init_bwp().ul.ded()->cg_cfg.has_value(),
+                 "Missing configuration for Configured Grant");
+    const auto& uci_cfg = configured_grant ? ue_cell_cfg.init_bwp().ul.ded()->cg_cfg.value().uci_on_pusch_cfg
+                                           : ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg.value().uci_cfg.value();
 
     // We assume the configuration contains the values for beta_offsets.
     const auto& beta_offsets = std::get<uci_on_pusch::beta_offsets_semi_static>(uci_cfg.beta_offsets_cfg.value());
@@ -129,6 +134,25 @@ void uci_allocator_impl::stop()
   for (auto& sl_grid : uci_alloc_grid) {
     sl_grid.ucis.clear();
   }
+}
+
+static bool is_cg_slot(const cg_configuration* cg_cfg, slot_point slot)
+{
+  // TODO: revise this when CG type 2 is supported.
+  if (cg_cfg == nullptr) {
+    return false;
+  }
+
+  if (not cg_cfg->rrc_configured_ul_grant_cfg.has_value()) {
+    return false;
+  }
+
+  const auto& rrc_cg_cfg = cg_cfg->rrc_configured_ul_grant_cfg.value();
+  if (slot.count() % static_cast<unsigned>(cg_cfg->periodicity) == rrc_cg_cfg.time_domain_offset) {
+    return true;
+  }
+
+  return false;
 }
 
 std::optional<uci_allocation> uci_allocator_impl::alloc_harq_ack(cell_resource_allocator&     res_alloc,
@@ -199,6 +223,12 @@ std::optional<uci_allocation> uci_allocator_impl::alloc_harq_ack(cell_resource_a
         *ue_cell_cfg.init_bwp().ul.ue_cfg(), cell_cfg.params.init_bwp.pucch.sr_period, uci_slot);
     const unsigned scheduled_harq_bits     = get_scheduled_pdsch_counter_in_ue_uci(slot_alloc.slot, ue_cell_cfg.crnti);
     unsigned       nof_available_harq_bits = 0U;
+
+    // This is needed as the test UE currently doesn't support more than 1 HARQ-ACK bit in UCI on CG.
+    // TODO: remove this once test UE supports more than 1 HARQ-ACK bit in UCI on CG.
+    if (is_cg_slot(ue_cell_cfg.init_bwp().ul.cg_cfg(), uci_slot) and scheduled_harq_bits != 0) {
+      continue;
+    }
 
     if (ue_cell_cfg.init_bwp().ul.ue_cfg()->periodic_csi_report.has_value() and
         csi_helper::is_csi_reporting_slot(*ue_cell_cfg.init_bwp().ul.ue_cfg()->periodic_csi_report,
@@ -282,7 +312,11 @@ bool uci_allocator_impl::alloc_csi_opportunity(cell_slot_resource_allocator& slo
     existing_pusch->uci.emplace();
     existing_pusch->uci.value().alpha = ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg.value().uci_cfg.value().scaling;
 
-    add_csi_to_uci_on_pusch(existing_pusch->uci.value().csi.emplace(uci_info::csi_info()), ue_cell_cfg);
+    // The UCI scheduler should always start before the Configured Grant scheduler; therefore, when this function is
+    // called, there should never be a Configured Grant PUSCH present.
+    constexpr bool configured_grant = false;
+    add_csi_to_uci_on_pusch(
+        existing_pusch->uci.value().csi.emplace(uci_info::csi_info()), ue_cell_cfg, configured_grant);
     return false;
   }
 
@@ -293,7 +327,9 @@ bool uci_allocator_impl::alloc_csi_opportunity(cell_slot_resource_allocator& slo
 void uci_allocator_impl::multiplex_uci_on_pusch(ul_sched_info&                pusch_grant,
                                                 cell_slot_resource_allocator& slot_alloc,
                                                 const ue_cell_configuration&  ue_cell_cfg,
-                                                bool                          include_aperiodic_csi)
+                                                bool                          include_aperiodic_csi,
+                                                bool                          configured_grant)
+
 {
   // Move the bits that are carried by the PUCCH into the PUSCH.
   const pucch_uci_bits pucch_uci = pucch_alloc.remove_ue_uci_from_pucch(slot_alloc, ue_cell_cfg);
@@ -305,11 +341,13 @@ void uci_allocator_impl::multiplex_uci_on_pusch(ul_sched_info&                pu
 
   // We assume that at this point, there are no existing UCI grants in the PUSCH; allocate a new one.
   uci_info& uci = pusch_grant.uci.emplace();
-  uci.alpha     = ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg.value().uci_cfg.value().scaling;
+  // NOTE: As per TS 38.214, Section 6.1 (Second paragraph in Rel. 15.14.0), with Configured Grant, "scaling of
+  // UCI-OnPUSCH" is provided by PUSCH-Config.
+  uci.alpha = ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg.value().uci_cfg.value().scaling;
 
   if (pucch_uci.csi_part1_nof_bits != 0 or include_aperiodic_csi) {
     // The number of bits is computed based on the CSI report configuration.
-    add_csi_to_uci_on_pusch(uci.csi.emplace(uci_info::csi_info()), ue_cell_cfg);
+    add_csi_to_uci_on_pusch(uci.csi.emplace(uci_info::csi_info()), ue_cell_cfg, configured_grant);
   }
 
   if (pucch_uci.harq_ack_nof_bits != 0) {
