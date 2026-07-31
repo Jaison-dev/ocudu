@@ -35,7 +35,7 @@ private:
   class unlocked_repetition_bitset : public bounded_bitset<max_nof_repetitions>
   {
   public:
-    /// Default constructor - creates a bitset of the maximum size without any unlocked repetition bitset.
+    /// Default constructor - creates a bitset of the maximum size without any unlocked repetition bit set.
     unlocked_repetition_bitset() : bounded_bitset(max_nof_repetitions) {}
   };
 
