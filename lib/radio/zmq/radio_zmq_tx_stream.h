@@ -22,8 +22,10 @@ class radio_zmq_tx_stream : public baseband_gateway_transmitter, public radio_zm
   bool successful = false;
   /// Stores independent channels.
   std::vector<std::unique_ptr<radio_zmq_tx_channel>> channels;
-  /// Buffer to hold complex floating-point based samples.
+  /// Buffer to hold complex floating-point based samples. Only used on the non-unity-gain path.
   std::vector<cf_t> cf_buffer;
+  /// Scratch buffer to hold gain-scaled 16-bit complex samples. Only used on the non-unity-gain path.
+  std::vector<ci16_t> ci16_buffer;
   /// Per-channel linear amplitude gains. Atomic for lock-free concurrent set/read.
   std::array<std::atomic<float>, RADIO_MAX_NOF_CHANNELS> channel_gains;
 

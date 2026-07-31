@@ -32,9 +32,9 @@ class radio_zmq_rx_channel
   /// Logger.
   ocudulog::basic_logger& logger;
   /// Stores transmit buffer.
-  blocking_queue<cf_t> circular_buffer;
+  blocking_queue<ci16_t> circular_buffer;
   /// Transmission buffer.
-  std::vector<cf_t> buffer;
+  std::vector<ci16_t> buffer;
   /// Notification handler.
   radio_event_notifier& notification_handler;
   /// Asynchronous task executor.
@@ -76,7 +76,7 @@ public:
 
   void stop();
 
-  void receive(span<cf_t> buffer);
+  void receive(span<ci16_t> data);
 
 private:
   void send_request();

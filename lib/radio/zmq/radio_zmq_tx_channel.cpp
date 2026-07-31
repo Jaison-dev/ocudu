@@ -25,7 +25,7 @@ radio_zmq_tx_channel::radio_zmq_tx_channel(void*                      zmq_contex
   socket_type(config.socket_type),
   logger(ocudulog::fetch_basic_logger(config.channel_id_str, false)),
   circular_buffer(config.buffer_size),
-  buffer(config.buffer_size * sizeof(cf_t)),
+  buffer(config.buffer_size),
   notification_handler(notification_handler_),
   async_executor(async_executor_)
 {
@@ -163,7 +163,7 @@ void radio_zmq_tx_channel::send_response()
   }
 
   // Otherwise, send samples over socket.
-  int nbytes = count * sizeof(cf_t);
+  int nbytes = count * sizeof(ci16_t);
   int n      = ::zmq_send(sock, (void*)buffer.data(), nbytes, 0);
 
   // Check if an error occurred.
@@ -216,7 +216,7 @@ void radio_zmq_tx_channel::run_async()
   }
 }
 
-void radio_zmq_tx_channel::transmit_samples(span<const cf_t> data)
+void radio_zmq_tx_channel::transmit_samples(span<const ci16_t> data)
 {
   unsigned count = 0;
   while (state_fsm.is_running() && (count != data.size())) {
@@ -275,11 +275,11 @@ bool radio_zmq_tx_channel::align(uint64_t timestamp, std::chrono::milliseconds t
     is_tx_enabled = false;
   }
 
-  std::array<cf_t, 1024> zero_buffer = {};
+  std::array<ci16_t, 1024> zero_buffer = {};
   // Transmit zeros until the sample count reaches the timestamp.
   while (sample_count < timestamp && state_fsm.is_running()) {
-    unsigned   to_send = std::min(zero_buffer.size(), timestamp - sample_count);
-    span<cf_t> zeros   = span<cf_t>(zero_buffer.begin(), to_send);
+    unsigned     to_send = std::min(zero_buffer.size(), timestamp - sample_count);
+    span<ci16_t> zeros   = span<ci16_t>(zero_buffer.begin(), to_send);
     transmit_samples(zeros);
     count += zeros.size();
   }
@@ -290,7 +290,7 @@ bool radio_zmq_tx_channel::align(uint64_t timestamp, std::chrono::milliseconds t
   return false;
 }
 
-void radio_zmq_tx_channel::transmit(span<const cf_t> data)
+void radio_zmq_tx_channel::transmit(span<const ci16_t> data)
 {
   auto token = stop_control.get_token();
   if (OCUDU_UNLIKELY(token.is_stop_requested())) {
