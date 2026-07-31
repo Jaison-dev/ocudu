@@ -41,6 +41,14 @@ public:
   virtual void on_feedback_disabled_harq_timeout(du_ue_index_t ue_idx, bool is_dl, units::bytes tbs) = 0;
 };
 
+/// Parameters for the allocation of a UL HARQ process reserved for Configured Grants.
+struct cg_harq_alloc_params {
+  /// HARQ process ID reserved for the CG occasion.
+  harq_id_t harq_id;
+  /// Timeout, in slots, after which the CG HARQ process is released (configured_grant_timer x periodicity).
+  unsigned cg_harq_timeout;
+};
+
 namespace harq_utils {
 
 /// Possible states of a HARQ process.
@@ -129,6 +137,7 @@ struct ul_harq_process_impl : public base_harq_process {
 
   /// Parameters used for the last Tx of this HARQ process.
   alloc_params prev_tx_params;
+  bool         is_cg = false;
 };
 
 class ntn_dl_harq_alloc_history;
@@ -180,12 +189,12 @@ struct cell_harq_repository {
   void               slot_indication(slot_point sl_tx);
   void               stop();
   void               handle_harq_ack_timeout(harq_type& h, slot_point sl_tx);
-  harq_type*         alloc_harq(du_ue_index_t            ue_idx,
-                                slot_point               sl_tx,
-                                slot_point               sl_ack,
-                                unsigned                 max_nof_harq_retxs,
-                                std::optional<harq_id_t> harq_id            = std::nullopt,
-                                bool                     select_normal_mode = true);
+  harq_type*         alloc_harq(du_ue_index_t                       ue_idx,
+                                slot_point                          sl_tx,
+                                slot_point                          sl_ack,
+                                unsigned                            max_nof_harq_retxs,
+                                std::optional<cg_harq_alloc_params> cg_params          = std::nullopt,
+                                bool                                select_normal_mode = true);
   void               dealloc_harq(harq_type& h);
   void               handle_ack(harq_type& h, bool ack);
   void               set_pending_retx(harq_type& h);
@@ -342,6 +351,8 @@ public:
   slot_point pusch_slot() const { return impl->slot_tx; }
 
   const grant_params& get_grant_params() const { return impl->prev_tx_params; }
+
+  bool is_cg() const { return impl->is_cg; }
 };
 
 namespace harq_utils {
@@ -477,12 +488,12 @@ private:
                                               bool          select_normal_mode = true);
 
   /// \brief Called on every UL new Tx to allocate an UL HARQ process.
-  harq_utils::ul_harq_process_impl* new_ul_tx(du_ue_index_t            ue_idx,
-                                              rnti_t                   rnti,
-                                              slot_point               pusch_slot,
-                                              unsigned                 max_harq_nof_retxs,
-                                              std::optional<harq_id_t> harq_id            = std::nullopt,
-                                              bool                     select_normal_mode = true);
+  harq_utils::ul_harq_process_impl* new_ul_tx(du_ue_index_t                       ue_idx,
+                                              rnti_t                              rnti,
+                                              slot_point                          pusch_slot,
+                                              unsigned                            max_harq_nof_retxs,
+                                              std::optional<cg_harq_alloc_params> cg_params          = std::nullopt,
+                                              bool                                select_normal_mode = true);
 
   const uint8_t                          max_harqs_per_ue;
   std::unique_ptr<harq_timeout_notifier> dl_timeout_notifier;
@@ -579,10 +590,10 @@ public:
                                                       unsigned   max_harq_nof_retxs,
                                                       unsigned   harq_bit_idx,
                                                       bool       select_normal_mode = true);
-  std::optional<ul_harq_process_handle> alloc_ul_harq(slot_point               sl_tx,
-                                                      unsigned                 max_harq_nof_retxs,
-                                                      std::optional<harq_id_t> harq_id            = std::nullopt,
-                                                      bool                     select_normal_mode = true);
+  std::optional<ul_harq_process_handle> alloc_ul_harq(slot_point                          sl_tx,
+                                                      unsigned                            max_harq_nof_retxs,
+                                                      std::optional<cg_harq_alloc_params> cg_params = std::nullopt,
+                                                      bool                                select_normal_mode = true);
 
   std::optional<dl_harq_process_handle>       find_pending_dl_retx();
   std::optional<const dl_harq_process_handle> find_pending_dl_retx() const;

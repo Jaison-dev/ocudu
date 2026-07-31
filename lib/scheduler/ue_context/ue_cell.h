@@ -141,7 +141,13 @@ public:
   }
 
   /// \brief Handle CRC PDU indication.
-  expected<units::bytes> handle_crc_pdu(slot_point pusch_slot, const ul_crc_pdu_indication& crc_pdu);
+  ///
+  /// Dynamic PUSCH CRC always yields a "detected" outcome (i.e., ACK or NACK); whereas, the Configured Grant PUSCH CRC
+  /// can yield a not-detected outcome, e.g., when the SINR associated with its PUSCH is below the detection threshold.
+  ///
+  /// \return A pair with the TBS that was (N)ACKed or not detected (DTX) and boolean indicating whether the PDU was
+  /// detected as transmitted (True if detected, false if not detected).
+  expected<std::pair<units::bytes, bool>> handle_crc_pdu(slot_point pusch_slot, const ul_crc_pdu_indication& crc_pdu);
 
   /// \brief Handle Sounding Reference Signal (SRS) channel matrix.
   void handle_srs_channel_matrix(const srs_channel_matrix& channel_matrix);

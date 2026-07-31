@@ -6,6 +6,7 @@
 #include "ocudu/scheduler/resource_grid_util.h"
 #include "ocudu/scheduler/result/pdsch_info.h"
 #include "ocudu/scheduler/result/pusch_info.h"
+#include "ocudu/support/format/fmt_to_c_str.h"
 #include <algorithm>
 
 using namespace ocudu;
@@ -264,21 +265,28 @@ void cell_harq_repository<IsDl>::handle_harq_ack_timeout(harq_type& h, slot_poin
 }
 
 template <bool IsDl>
-typename cell_harq_repository<IsDl>::harq_type* cell_harq_repository<IsDl>::alloc_harq(du_ue_index_t ue_idx,
-                                                                                       slot_point    sl_tx,
-                                                                                       slot_point    sl_ack,
-                                                                                       unsigned      max_nof_harq_retxs,
-                                                                                       std::optional<harq_id_t> harq_id,
-                                                                                       bool select_normal_mode)
+typename cell_harq_repository<IsDl>::harq_type*
+cell_harq_repository<IsDl>::alloc_harq(du_ue_index_t                       ue_idx,
+                                       slot_point                          sl_tx,
+                                       slot_point                          sl_ack,
+                                       unsigned                            max_nof_harq_retxs,
+                                       std::optional<cg_harq_alloc_params> cg_params,
+                                       bool                                select_normal_mode)
 {
   ue_harq_entity_impl& ue_harq_entity = ues[ue_idx];
   if (ue_harq_entity.free_harq_ids.empty()) {
     return nullptr;
   }
 
-  ocudu_assert(not((harq_id.has_value() or ue_harq_entity.first_non_reserved_harq_id != 0) and
+  if constexpr (IsDl) {
+    ocudu_assert(not cg_params.has_value(), "HARQ-ID reservation is only supported for UL");
+  }
+  ocudu_assert(not((cg_params.has_value() or ue_harq_entity.first_non_reserved_harq_id != 0) and
                    ue_harq_entity.feedback_disabled_or_mode_b_harq_present),
                "Reserved CG HARQ processes not supported with mode B or disabled feedback");
+  // This is for Configured Grant.
+  ocudu_assert(not cg_params.has_value() or cg_params->cg_harq_timeout != 0,
+               "If a CG HARQ is requested, the HARQ timeout needs to be non-zero");
 
   // Allocation of free HARQ-id for the UE.
   if (ntn_cs_koffset > 0 && ue_harq_entity.feedback_disabled_or_mode_b_harq_present) {
@@ -294,14 +302,21 @@ typename cell_harq_repository<IsDl>::harq_type* cell_harq_repository<IsDl>::allo
     std::iter_swap(rit, ue_harq_entity.free_harq_ids.rbegin());
   }
   // TODO: review this once feedback disabled / mode B HARQ will be compatible with reserved HARQ for CG.
-  if (harq_id.has_value()) {
-    if (harq_id.value() >= ue_harq_entity.first_non_reserved_harq_id) {
+  if (cg_params.has_value()) {
+    const harq_id_t cg_h_id = cg_params->harq_id;
+    if (cg_h_id >= ue_harq_entity.first_non_reserved_harq_id) {
       logger.warning("Requested HARQ-ID from non reserved set");
       return nullptr;
     }
-    auto rit = std::find(ue_harq_entity.free_harq_ids.rbegin(), ue_harq_entity.free_harq_ids.rend(), harq_id.value());
+    auto rit = std::find(ue_harq_entity.free_harq_ids.rbegin(), ue_harq_entity.free_harq_ids.rend(), cg_h_id);
     if (rit == ue_harq_entity.free_harq_ids.rend()) {
-      return nullptr;
+      // With a CG-specific HARQ timeout (configured_grant_timer × periodicity), the HARQ should have been
+      // freed by the timeout wheel before the next CG occasion. If this fires, the timeout is misconfigured.
+      logger.warning("rnti={} h_id={}: CG HARQ forced reuse — timeout did not release the process in time",
+                     ue_harq_entity.harqs[cg_h_id].rnti,
+                     fmt::underlying(cg_h_id));
+      dealloc_harq(ue_harq_entity.harqs[cg_h_id]);
+      rit = ue_harq_entity.free_harq_ids.rbegin();
     }
     std::iter_swap(rit, ue_harq_entity.free_harq_ids.rbegin());
   } else {
@@ -328,6 +343,9 @@ typename cell_harq_repository<IsDl>::harq_type* cell_harq_repository<IsDl>::allo
   h.ndi                = !h.ndi;
   h.max_nof_harq_retxs = max_nof_harq_retxs;
   h.retxs_cancelled    = false;
+  if constexpr (not IsDl) {
+    h.is_cg = cg_params.has_value();
+  }
 
   // Set UE HARQ entity common params.
   ue_harq_entity.last_slot_tx =
@@ -337,6 +355,12 @@ typename cell_harq_repository<IsDl>::harq_type* cell_harq_repository<IsDl>::allo
 
   // Add HARQ to the timeout list.
   h.slot_timeout = sl_ack + max_ack_wait_in_slots;
+
+  // CG-specific timeout: configured_grant_timer × periodicity slots. This ensures the HARQ is freed by the timeout
+  // wheel before the next CG occasion for the same HARQ ID.
+  if (cg_params.has_value()) {
+    h.slot_timeout = sl_ack + cg_params->cg_harq_timeout;
+  }
 
   // If HARQ mode B or DL HARQ Feedback disabled, set short timeout to release and reuse process quickly.
   // Note: sl_ack - ntn_cs_koffset = k1 (or k2).
@@ -394,7 +418,7 @@ void cell_harq_repository<IsDl>::handle_ack(harq_type& h, bool ack)
                    fmt::underlying(h.h_id),
                    IsDl ? std::string_view{"DL"} : std::string_view{"UL"},
                    h.prev_tx_params.tbs);
-    } else {
+    } else if (h.max_nof_harq_retxs != 0) {
       logger.info(
           "rnti={} h_id={}: Discarding {} HARQ process TB with tbs={}. Cause: Maximum number of reTxs {} exceeded",
           h.rnti,
@@ -703,15 +727,15 @@ harq_utils::dl_harq_process_impl* cell_harq_manager::new_dl_tx(du_ue_index_t ue_
   return h;
 }
 
-harq_utils::ul_harq_process_impl* cell_harq_manager::new_ul_tx(du_ue_index_t            ue_idx,
-                                                               rnti_t                   rnti,
-                                                               slot_point               pusch_slot,
-                                                               unsigned                 max_harq_nof_retxs,
-                                                               std::optional<harq_id_t> harq_id,
-                                                               bool                     select_normal_mode)
+harq_utils::ul_harq_process_impl* cell_harq_manager::new_ul_tx(du_ue_index_t                       ue_idx,
+                                                               rnti_t                              rnti,
+                                                               slot_point                          pusch_slot,
+                                                               unsigned                            max_harq_nof_retxs,
+                                                               std::optional<cg_harq_alloc_params> cg_params,
+                                                               bool                                select_normal_mode)
 {
   ul_harq_process_impl* h =
-      ul.alloc_harq(ue_idx, pusch_slot, pusch_slot, max_harq_nof_retxs, harq_id, select_normal_mode);
+      ul.alloc_harq(ue_idx, pusch_slot, pusch_slot, max_harq_nof_retxs, cg_params, select_normal_mode);
   if (h == nullptr) {
     return nullptr;
   }
@@ -906,7 +930,6 @@ void unique_ue_harq_entity::reconfigure(unsigned                              ne
                cell_harq_mgr->ul.max_harqs_per_ue);
 
   first_non_reserved_harq_id             = to_harq_id(nof_cg_reserved_harqs);
-  get_dl_ue().first_non_reserved_harq_id = first_non_reserved_harq_id;
   get_ul_ue().first_non_reserved_harq_id = first_non_reserved_harq_id;
 
   if (cell_harq_mgr->ul.ntn_cs_koffset == 0) {
@@ -969,7 +992,9 @@ bool unique_ue_harq_entity::has_empty_ul_harqs(bool select_normal_mode_only) con
               get_ul_ue().harqs[h_id].status == harq_state_t::empty);
     });
   }
-  return not get_ul_ue().free_harq_ids.empty();
+  return std::any_of(get_ul_ue().free_harq_ids.begin(), get_ul_ue().free_harq_ids.end(), [&](auto h_id) {
+    return h_id >= first_non_reserved_harq_id and get_ul_ue().harqs[h_id].status == harq_state_t::empty;
+  });
 }
 
 size_t unique_ue_harq_entity::nof_empty_dl_harqs(bool select_normal_mode_only) const
@@ -1057,13 +1082,14 @@ std::optional<dl_harq_process_handle> unique_ue_harq_entity::alloc_dl_harq(slot_
   return dl_harq_process_handle(cell_harq_mgr->dl, *h);
 }
 
-std::optional<ul_harq_process_handle> unique_ue_harq_entity::alloc_ul_harq(slot_point               sl_tx,
-                                                                           unsigned                 max_harq_nof_retxs,
-                                                                           std::optional<harq_id_t> harq_id,
-                                                                           bool                     select_normal_mode)
+std::optional<ul_harq_process_handle>
+unique_ue_harq_entity::alloc_ul_harq(slot_point                          sl_tx,
+                                     unsigned                            max_harq_nof_retxs,
+                                     std::optional<cg_harq_alloc_params> cg_params,
+                                     bool                                select_normal_mode)
 {
   ul_harq_process_impl* h =
-      cell_harq_mgr->new_ul_tx(ue_index, crnti, sl_tx, max_harq_nof_retxs, harq_id, select_normal_mode);
+      cell_harq_mgr->new_ul_tx(ue_index, crnti, sl_tx, max_harq_nof_retxs, cg_params, select_normal_mode);
   if (h == nullptr) {
     return std::nullopt;
   }
