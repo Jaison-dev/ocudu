@@ -1046,17 +1046,7 @@ void test_helper::ra_scheduler_tracker::on_new_result(slot_point sl_tx, const sc
 bool test_helper::ra_scheduler_tracker::is_msga_preamble(uint8_t preamble_id) const
 {
   const rach_config_common& rach_cfg = *cell_cfg.params.ul_cfg_common.init_ul_bwp.rach_cfg_common;
-  if (not rach_cfg.two_step_rach_cfg.has_value()) {
-    return false;
-  }
-  const auto     ssb_per_ro_idx    = static_cast<unsigned>(rach_cfg.nof_ssb_per_ro);
-  const auto     one_idx           = static_cast<unsigned>(ssb_per_rach_occasions::one);
-  const unsigned nof_ssbs_per_ro   = ssb_per_ro_idx >= one_idx ? (1U << (ssb_per_ro_idx - one_idx)) : 1U;
-  const unsigned preambles_per_ssb = rach_cfg.total_nof_ra_preambles / nof_ssbs_per_ro;
-  const unsigned local_id          = preamble_id % preambles_per_ssb;
-  return local_id >= rach_cfg.nof_cb_preambles_per_ssb and
-         local_id < static_cast<unsigned>(rach_cfg.nof_cb_preambles_per_ssb) +
-                        rach_cfg.two_step_rach_cfg->cb_preambles_per_ssb_per_shared_ro;
+  return ra_helper::is_msga_cb_preamble(rach_cfg, preamble_id);
 }
 
 bool test_helper::ra_scheduler_tracker::is_expired(const preamble_context& ctxt, slot_point sl_tx) const
@@ -1107,8 +1097,16 @@ void test_helper::harq_tracker::on_new_result(slot_point /*sl_tx*/, const sched_
     const pdsch_codeword&    cw     = pdsch.codewords[0];
     const harq_key           key    = {pdsch.rnti, pdsch.harq_id};
     const auto               ndi_it = dl_ndi_map.find(key);
-    ASSERT_TRUE(ndi_it != dl_ndi_map.end()) << fmt::format(
-        "DL UE grant has no matching PDCCH for rnti={} h_id={}", pdsch.rnti, fmt::underlying(pdsch.harq_id));
+    if (ndi_it == dl_ndi_map.end()) {
+      // PDCCH-less PDSCH: only allowed for Rel-16 PDSCH repetition occasions, which re-transmit the TB of a PDSCH
+      // scheduled in a preceding slot.
+      ASSERT_FALSE(cw.new_data) << fmt::format(
+          "DL UE grant has no matching PDCCH for rnti={} h_id={}", pdsch.rnti, fmt::underlying(pdsch.harq_id));
+      const auto rep_it = dl_harqs.find(key);
+      ASSERT_NE(rep_it, dl_harqs.end()) << "PDSCH repetition occasion but no previous PDSCH for the same HARQ";
+      ASSERT_EQ(rep_it->second.tbs, cw.tb_size_bytes) << "TBS mismatch for PDSCH repetition occasion";
+      continue;
+    }
     const bool ndi = ndi_it->second;
     const auto it  = dl_harqs.find(key);
     if (cw.new_data) {

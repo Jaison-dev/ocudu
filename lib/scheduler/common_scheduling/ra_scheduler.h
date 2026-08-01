@@ -8,7 +8,7 @@
 #include "../cell/resource_grid.h"
 #include "../pdcch_scheduling/pdcch_resource_allocator.h"
 #include "../support/prbs_calculator.h"
-#include "ocudu/adt/circular_map.h"
+#include "ra_ue_repository.h"
 #include "ocudu/adt/mpmc_queue.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/resource_allocation/rb_bitmap.h"
@@ -30,6 +30,7 @@ public:
   explicit ra_scheduler(const cell_configuration& cfg_,
                         pdcch_resource_allocator& pdcch_sched_,
                         pucch_allocator&          pucch_alloc_,
+                        ra_ue_repository&         ra_ue_repo_,
                         scheduler_event_logger&   ev_logger_,
                         cell_metrics_handler&     metrics_handler_);
   ~ra_scheduler();
@@ -52,8 +53,6 @@ public:
   void stop();
 
 private:
-  class msg3_harq_timeout_notifier;
-  class msgb_harq_timeout_notifier;
   class cached_bwp_info;
 
   struct pending_rar_failed_attempts_t {
@@ -81,15 +80,6 @@ private:
     bool send_backoff_indicator = false;
   };
 
-  /// State of Msg3 grant pending to be scheduled and/or positive ACKed.
-  struct pending_msg3_alloc {
-    /// Detected PRACH Preamble associated to this Msg3 being scheduled.
-    rach_indication_message::preamble preamble{};
-    /// UL HARQ entity used to allocate an UL HARQ process for Msg3.
-    /// Note: [TS 38.321, 5.4.2.1] "For UL transmission with UL grant in RA Response, HARQ process identifier 0 is
-    /// used".
-    unique_ue_harq_entity harq_ent;
-  };
   struct msg3_alloc_candidate {
     uint8_t      pusch_td_res_index;
     rnti_t       rnti_to_alloc;
@@ -149,6 +139,11 @@ private:
 
   void handle_pending_crc_indications_impl(cell_resource_allocator& res_alloc);
 
+  /// Marks the MsgA PUSCH CRC outcome for preamble \c rapid under \c ra_rnti, and creates the ra_ue_repository
+  /// entry (successRAR placeholder or Msg3 fallback entry).
+  /// \return false if the preamble wasn't found, or the entry couldn't be created (TC-RNTI ring slot collision).
+  bool handle_msga_crc(rnti_t ra_rnti, uint8_t rapid, bool success);
+
   void log_postponed_rar(const pending_rar_alloc&  rar,
                          const char*               cause_str,
                          std::optional<slot_point> sl = std::nullopt) const;
@@ -197,7 +192,7 @@ private:
                       bool                             send_backoff_indicator = false);
 
   /// Schedule retransmission of Msg3.
-  void schedule_msg3_retx(cell_resource_allocator& res_alloc, pending_msg3_alloc& msg3_ctx) const;
+  void schedule_msg3_retx(cell_resource_allocator& res_alloc, ra_ue_context& msg3_ctx) const;
 
   /// Schedule pending MsgB grants in the cell resource grid.
   void schedule_pending_msgbs(cell_resource_allocator& res_alloc);
@@ -215,10 +210,8 @@ private:
                                                 unsigned nof_fallback_grants,
                                                 unsigned nof_success_grants) const;
 
-  /// \brief Allocates a common PUCCH resource for a successRAR's MsgB HARQ-ACK feedback, trying each of the
-  /// provided k1 candidates in turn.
-  /// \return The successRAR HARQ feedback fields to use in the RAR grant, if a PUCCH resource was allocated;
-  /// \c std::nullopt if no PUCCH resource is available for any of the k1 candidates.
+  /// Allocates a common PUCCH resource for a successRAR's MsgB HARQ-ACK, trying each k1 candidate in turn.
+  /// \return The HARQ feedback fields for the RAR grant; \c std::nullopt if no PUCCH resource is available.
   std::optional<rar_ul_grant::two_step_success_info> alloc_msgb_harq_ack_pucch(cell_resource_allocator& res_alloc,
                                                                                rnti_t                   tc_rnti,
                                                                                unsigned                 pdsch_delay,
@@ -245,10 +238,9 @@ private:
   // -- Derived from args.
 
   /// RA window size in number of slots.
-  const unsigned           ra_win_nof_slots;
-  const crb_interval       ra_crb_lims;
-  const interval<unsigned> cfra_preambles;
-  const bool               prach_format_is_long;
+  const unsigned     ra_win_nof_slots;
+  const crb_interval ra_crb_lims;
+  const bool         prach_format_is_long;
   /// Duration of a single PRACH occasion in slots.
   const unsigned prach_occasion_duration_slots;
   /// Backoff Indicator value included in the RAR, as per TS38.321 Table 7.2-1, mapped from
@@ -284,9 +276,6 @@ private:
 
   // -- State.
 
-  // Currently managed HARQ processes for Random Access in this cell (Msg3 UL retx + MsgB DL retx).
-  cell_harq_manager ra_harqs;
-
   // RACH indications pending to be processed.
   rach_indication_queue pending_rachs;
 
@@ -296,9 +285,10 @@ private:
   // List of pending RARs to be scheduled.
   std::vector<pending_rar_alloc> pending_rars;
 
-  // Map of pending Msg3 grants to be scheduled or waiting for a positive HARQ-ACK.
-  // Keyed by ring_idx = to_value(tc_rnti) % SIZE.
-  circular_map<uint16_t, pending_msg3_alloc> pending_msg3s;
+  // Shared repository of in-flight RA attempts (Msg3 grants pending to be scheduled or waiting for a positive
+  // HARQ-ACK, plus 2-step RACH contention-resolution outcome), keyed by TC-RNTI. Owned by the cell scheduler,
+  // read by the UE-dedicated scheduler.
+  ra_ue_repository& ra_ue_repo;
 
   // List of pending MsgBs (2-step RACH responses) to be scheduled.
   std::vector<pending_msgb_alloc> pending_msgbs;
