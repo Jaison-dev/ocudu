@@ -3,6 +3,7 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ue_fallback_scheduler.h"
+#include "../common_scheduling/ra_ue_repository.h"
 #include "../logging/cell_metrics_handler.h"
 #include "../pdcch_scheduling/pdcch_resource_allocator.h"
 #include "../pucch_scheduling/pucch_allocator.h"
@@ -32,6 +33,7 @@ ue_fallback_scheduler::ue_fallback_scheduler(const scheduler_ue_expert_config& e
                                              pucch_allocator&                  pucch_alloc_,
                                              uci_allocator&                    uci_alloc_,
                                              ue_repository&                    ues_,
+                                             ra_ue_repository&                 ra_ue_repo_,
                                              cell_metrics_handler&             metrics_) :
   expert_cfg(expert_cfg_),
   cell_cfg(cell_cfg_),
@@ -39,6 +41,7 @@ ue_fallback_scheduler::ue_fallback_scheduler(const scheduler_ue_expert_config& e
   pucch_alloc(pucch_alloc_),
   uci_alloc(uci_alloc_),
   ues(ues_),
+  ra_ue_repo(ra_ue_repo_),
   metrics(metrics_),
   initial_active_dl_bwp(cell_cfg.params.dl_cfg_common.init_dl_bwp.generic_params),
   ss_cfg(cell_cfg.params.dl_cfg_common.init_dl_bwp.pdcch_common
@@ -271,7 +274,15 @@ bool ue_fallback_scheduler::schedule_dl_new_tx(cell_resource_allocator& res_allo
 {
   for (auto next_ue = pending_dl_ues_new_tx.begin(); next_ue != pending_dl_ues_new_tx.end();) {
     // Determine if we should schedule ConRes, SRB0, SRB1 for the given UE.
-    auto&      u          = ues[next_ue->ue_index];
+    auto& u = ues[next_ue->ue_index];
+
+    // 2-step RACH: don't schedule ConRes CE/SRB0/SRB1 before the UE's successRAR PDSCH is sent.
+    auto ra_it = ra_ue_repo.find(u.crnti);
+    if (ra_it != ra_ue_repo.end() and ra_it->is_msgb_success_rar_pending(res_alloc.slot_tx())) {
+      ++next_ue;
+      continue;
+    }
+
     const auto alloc_type = get_dl_new_tx_alloc_type(u);
     if (alloc_type == dl_new_tx_alloc_type::error) {
       // The UE is not in a state for scheduling
@@ -297,6 +308,8 @@ bool ue_fallback_scheduler::schedule_dl_new_tx(cell_resource_allocator& res_allo
       continue;
     }
 
+    const bool conres_ce_pending_before = u.logical_channels().is_con_res_id_pending();
+
     // Make the scheduling attempt.
     dl_sched_outcome outcome = schedule_dl_srb(res_alloc, u, std::nullopt);
     if (outcome == dl_sched_outcome::next_ue) {
@@ -308,6 +321,12 @@ bool ue_fallback_scheduler::schedule_dl_new_tx(cell_resource_allocator& res_allo
       // This is the case the DL fallback scheduler has reached the maximum number of scheduling attempts and the fnc
       // returns \ref stop_dl_scheduling.
       return false;
+    }
+
+    if (ra_it != ra_ue_repo.end() and conres_ce_pending_before and not u.logical_channels().is_con_res_id_pending()) {
+      // Free the RA entry's ring slot now that ConRes CE was scheduled, instead of waiting for the ConRes-timer
+      // sweep. erase() defers removal if a Msg3 HARQ is still awaiting ACK/CRC.
+      ra_ue_repo.erase(ra_it);
     }
 
     // There was a successful allocation. This does not, however, mean that the pending data was completely flushed.
@@ -355,7 +374,6 @@ ue_fallback_scheduler::schedule_dl_srb(cell_resource_allocator&              res
 
   // Retrieve the slot of the last PDSCH for this UE.
   const slot_point last_pdsch_slot = u.get_pcell().harqs.last_pdsch_slot();
-  const slot_point last_slot_ack   = u.get_pcell().harqs.last_ack_slot();
 
   // \ref starting_slot is the slot from which the scheduler will search for PDSCH space for a given UE.
   // As per TS 38.214, clause 5.1, the PDSCHs need to follow the same order as PDCCHs for a given UE. Thus, we set the
@@ -393,9 +411,9 @@ ue_fallback_scheduler::schedule_dl_srb(cell_resource_allocator&              res
           static_cast<uint32_t>(
               u.get_pcell().cfg().init_bwp().ul.common().rach_cfg_common.value().ra_con_res_timer.count()) +
           ntn_cs_koffset_subframes;
-      const int conres_msg3_slot_diff = pdsch_alloc.slot - u.get_pcell().get_pcell_state().msg3_rx_slot;
-      if (conres_msg3_slot_diff < 0 or
-          divide_ceil<uint32_t, uint32_t>(static_cast<uint32_t>(conres_msg3_slot_diff),
+      const int conres_prach_slot_diff = pdsch_alloc.slot - u.get_pcell().get_pcell_state().conres_win_start();
+      if (conres_prach_slot_diff < 0 or
+          divide_ceil<uint32_t, uint32_t>(static_cast<uint32_t>(conres_prach_slot_diff),
                                           pdsch_alloc.slot.nof_slots_per_subframe()) > ra_conres_timer_subframes) {
         // If the slot difference is larger than the RA ConRes timer, then it's too late to schedule the ConRes.
         logger.debug(
@@ -434,12 +452,19 @@ ue_fallback_scheduler::schedule_dl_srb(cell_resource_allocator&              res
     // As per TS 38.214, clause 5.1, it is not possible to schedule a PDSCH whose related PUCCH falls in a slot that
     // is the same as or older than the most recent already scheduled ACK slot (for the same UE). Whenever we detect
     // this is the case we skip the allocation in advance.
-    slot_point most_recent_ack_slot = pdsch_alloc.slot;
-    if (last_slot_ack.valid()) {
-      if (pdsch_alloc.slot + dci_1_0_k1_values.back() <= last_slot_ack) {
-        continue;
-      }
+    const slot_point last_slot_ack        = u.get_pcell().harqs.last_ack_slot();
+    slot_point       most_recent_ack_slot = pdsch_alloc.slot;
+    if (last_slot_ack.valid() and last_slot_ack > most_recent_ack_slot) {
       most_recent_ack_slot = last_slot_ack;
+    }
+    // Fold in the still-pending successRAR's own HARQ-ACK slot, if any.
+    const auto ra_it = ra_ue_repo.find(u.crnti);
+    if (ra_it != ra_ue_repo.end() and ra_it->msgb_ack_slot_tx.has_value() and
+        *ra_it->msgb_ack_slot_tx > most_recent_ack_slot) {
+      most_recent_ack_slot = *ra_it->msgb_ack_slot_tx;
+    }
+    if (pdsch_alloc.slot + dci_1_0_k1_values.back() <= most_recent_ack_slot) {
+      continue;
     }
 
     auto h_dl =
@@ -1379,15 +1404,18 @@ bool ue_fallback_scheduler::handle_conres_expiry(ue& u, slot_point sl_tx)
     return false;
   }
 
-  if (not ue_pcell.get_pcell_state().msg3_rx_slot.valid()) {
-    logger.warning("ue={} rnti={}: attempting to compute ra-ContentionResolutionTimer with non-valid msg3 rx slot",
+  const slot_point conres_ref_slot = ue_pcell.get_pcell_state().conres_win_start();
+  if (not conres_ref_slot.valid()) {
+    logger.warning("ue={} rnti={}: attempting to compute ra-ContentionResolutionTimer with non-valid prach/msg3 rx "
+                   "slot",
                    u.ue_index,
                    u.crnti);
+    return false;
   }
 
   const auto conres_timer       = ue_pcell.cfg().init_bwp().ul.common().rach_cfg_common->ra_con_res_timer.count();
   const auto conres_timer_slots = conres_timer * sl_tx.nof_slots_per_subframe() + ntn_cs_koffset;
-  const auto sl_conres          = ue_pcell.get_pcell_state().msg3_rx_slot + conres_timer_slots;
+  const auto sl_conres          = conres_ref_slot + conres_timer_slots;
   if (sl_conres > sl_tx) {
     // ConRes window has not yet elapsed.
     return false;
@@ -1398,11 +1426,11 @@ bool ue_fallback_scheduler::handle_conres_expiry(ue& u, slot_point sl_tx)
     const auto ntn_cs_koffset_ms =
         ntn_cs_koffset ? divide_ceil<uint32_t, uint32_t>(ntn_cs_koffset, sl_tx.nof_slots_per_subframe()) : 0;
     logger.warning(
-        "ue={} rnti={}: ra-ContentionResolutionTimer, for msg3 rx at slot={}, expired ({}ms{}) before ConRes "
+        "ue={} rnti={}: ra-ContentionResolutionTimer, for prach/msg3 rx at slot={}, expired ({}ms{}) before ConRes "
         "CE was scheduled. UE will stop being scheduled",
         u.ue_index,
         u.crnti,
-        ue_pcell.get_pcell_state().msg3_rx_slot,
+        conres_ref_slot,
         conres_timer,
         make_formattable([k = ntn_cs_koffset_ms](auto& ctx) {
           return k ? fmt::format_to(ctx.out(), " + RTT: {}ms", k) : ctx.out();

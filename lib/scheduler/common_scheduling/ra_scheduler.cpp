@@ -43,87 +43,6 @@ static crb_interval msg3_vrb_to_crb(const cell_configuration& cell_cfg, vrb_inte
       grant_vrbs, cell_cfg.params.ul_cfg_common.init_ul_bwp.generic_params.crbs.start());
 }
 
-class ra_scheduler::msgb_harq_timeout_notifier final : public harq_timeout_notifier
-{
-public:
-  msgb_harq_timeout_notifier(circular_map<uint16_t, pending_msg3_alloc>& pending_msgbs_,
-                             pci_t                                       pci_,
-                             ocudulog::basic_logger&                     logger_) :
-    pci(pci_), logger(logger_)
-  {
-  }
-
-  void on_feedback_timeout(du_ue_index_t ue_idx, bool is_dl, bool ack) override
-  {
-    ocudu_sanity_check(is_dl, "Only DL HARQs are managed in the MsgB HARQ notifier");
-
-    logger.debug("pci={}: MsgB HARQ timed out. Clearing HARQ entity.", pci);
-  }
-
-  void on_retx_timeout(du_ue_index_t ue_idx, bool is_dl) override
-  {
-    ocudu_sanity_check(is_dl, "Only DL HARQs are managed in the MsgB HARQ notifier");
-
-    logger.debug("pci={}: MsgB HARQ retransmission timed out. Clearing HARQ entity.", pci);
-  }
-
-  void on_feedback_disabled_harq_timeout(du_ue_index_t ue_idx, bool is_dl, units::bytes tbs) override {}
-
-private:
-  const pci_t             pci;
-  ocudulog::basic_logger& logger;
-};
-
-/// Notifier of HARQ process timeouts.
-class ra_scheduler::msg3_harq_timeout_notifier final : public harq_timeout_notifier
-{
-public:
-  msg3_harq_timeout_notifier(circular_map<uint16_t, pending_msg3_alloc>& pending_msg3s_,
-                             pci_t                                       pci_,
-                             ocudulog::basic_logger&                     logger_) :
-    pending_msg3s(pending_msg3s_), pci(pci_), logger(logger_)
-  {
-  }
-
-  void on_feedback_timeout(du_ue_index_t ue_idx, bool is_dl, bool ack) override { release(ue_idx, is_dl, true); }
-
-  void on_retx_timeout(du_ue_index_t ue_idx, bool is_dl) override { release(ue_idx, is_dl, false); }
-
-  void on_feedback_disabled_harq_timeout(du_ue_index_t ue_idx, bool is_dl, units::bytes tbs) override {}
-
-private:
-  // Common to both timeout causes: the Msg3 HARQ is gone either way, so its pending_msg3s ring entry must be
-  // released too, or the ring slot leaks forever.
-  void release(du_ue_index_t ue_idx, bool is_dl, bool is_feedback_timeout)
-  {
-    ocudu_sanity_check(not is_dl, "Only UL HARQs are managed in the RA scheduler");
-    auto it = pending_msg3s.find(static_cast<uint16_t>(ue_idx));
-    ocudu_sanity_check(it != pending_msg3s.end(), "timeout called but HARQ entity does not exist");
-
-    logger.warning("pci={} tc-rnti={}: {}",
-                   pci,
-                   it->second.preamble.tc_rnti,
-                   is_feedback_timeout
-                       ? "Discarding Msg3 HARQ process. Cause: HARQ-ACK/CRC feedback was not received in time."
-                       : "Discarding Msg3 retransmission HARQ process. Cause: Retransmission period timed out.");
-
-    // Erase the entry to make the slot available again.
-    pending_msg3s.erase(it);
-  }
-
-  circular_map<uint16_t, pending_msg3_alloc>& pending_msg3s;
-  const pci_t                                 pci;
-  ocudulog::basic_logger&                     logger;
-};
-
-/// Compute max Msg3 reTx timeout period, based on the fact that it should not be longer than the ConRes timer.
-static unsigned get_harq_retx_timeout_slots(const cell_configuration& cell_cfg)
-{
-  const auto conres_timer       = cell_cfg.params.ul_cfg_common.init_ul_bwp.rach_cfg_common->ra_con_res_timer;
-  const auto conres_timer_slots = conres_timer.count() * get_nof_slots_per_subframe(cell_cfg.scs_common());
-  return conres_timer_slots;
-}
-
 /// Maps a requested Backoff Indicator duration to its index in TS 38.321, Table 7.2-1.
 static uint8_t backoff_ms_to_indicator(std::chrono::milliseconds backoff_duration)
 {
@@ -132,9 +51,6 @@ static uint8_t backoff_ms_to_indicator(std::chrono::milliseconds backoff_duratio
   ocudu_assert(it != table.end(), "Invalid Backoff Indicator duration={}ms", backoff_duration.count());
   return static_cast<uint8_t>(std::distance(table.begin(), it));
 }
-
-// (Implementation-defined) limit for maximum number of concurrent Msg3s or MsgBs.
-static constexpr size_t MAX_CONCURRENT_MSG3_OR_MSGB = 512;
 
 // (Implementation-defined) limit for maximum number of pending RACH indications.
 static constexpr size_t RACH_IND_QUEUE_SIZE = MAX_PRACH_OCCASIONS_PER_SLOT * 2;
@@ -153,39 +69,6 @@ static unsigned compute_prach_occasion_duration_slots(const cell_configuration& 
       band_helper::get_duplex_mode(cell_cfg.band()),
       cell_cfg.params.ul_cfg_common.init_ul_bwp.rach_cfg_common->rach_cfg_generic.prach_config_index);
   return get_prach_duration_info(prach_cfg, cell_cfg.scs_common()).prach_length_slots;
-}
-
-/// Determine if a PRACH preamble detected in a shared RO is a 2-step RACH (MsgA) preamble.
-///
-/// With shared occasions, per SSB the preamble set is split as follows (see TS 38.321, 5.1.1 and TS 38.331):
-///   [0,              nof_cb_preambles_per_ssb)                              → 4-step CB preambles
-///   [nof_cb_preambles_per_ssb, ... + cb_preambles_per_ssb_per_shared_ro)   → 2-step CB (MsgA) preambles
-///   [... + cb_preambles_per_ssb_per_shared_ro, preambles_per_ssb)          → non-CB preambles
-static bool is_msga_preamble(const rach_config_common& rach_cfg, uint8_t preamble_id)
-{
-  if (not rach_cfg.two_step_rach_cfg.has_value()) {
-    return false;
-  }
-  // Number of SSBs per RO, as an integer. For fractional values (< 1 SSB per RO), one SSB covers
-  // multiple ROs and all preambles in the RO belong to that SSB (nof_ssbs_per_ro = 1).
-  const auto     ssb_per_ro_idx  = static_cast<unsigned>(rach_cfg.nof_ssb_per_ro);
-  const auto     one_idx         = static_cast<unsigned>(ssb_per_rach_occasions::one);
-  const unsigned nof_ssbs_per_ro = ssb_per_ro_idx >= one_idx ? (1U << (ssb_per_ro_idx - one_idx)) : 1U;
-  // Number of preambles assigned to each SSB within this RO.
-  const unsigned preambles_per_ssb = rach_cfg.total_nof_ra_preambles / nof_ssbs_per_ro;
-  // Preamble ID relative to the start of its SSB's preamble set.
-  const unsigned local_id = preamble_id % preambles_per_ssb;
-  return local_id >= rach_cfg.nof_cb_preambles_per_ssb and
-         local_id < static_cast<unsigned>(rach_cfg.nof_cb_preambles_per_ssb) +
-                        rach_cfg.two_step_rach_cfg->cb_preambles_per_ssb_per_shared_ro;
-}
-
-/// Generate circular map key of Msg3 grant based on its TC-RNTI.
-/// \note the returned key can be larger than the circular_map size. This helps with disambiguation. However,
-/// it cannot be higher than MAX_NOF_DU_UES, because the key is translated into a ue_index_t by the cell_harq_manager.
-static uint16_t get_msg3_ring_key(rnti_t tc_rnti)
-{
-  return to_value(tc_rnti) % MAX_NOF_DU_UES;
 }
 
 /// Helper to fetch list of PDSCH time-domain resources for RA.
@@ -270,6 +153,7 @@ private:
 ra_scheduler::ra_scheduler(const cell_configuration& cellcfg_,
                            pdcch_resource_allocator& pdcch_sch_,
                            pucch_allocator&          pucch_alloc_,
+                           ra_ue_repository&         ra_ue_repo_,
                            scheduler_event_logger&   ev_logger_,
                            cell_metrics_handler&     metrics_hdlr_) :
   sched_cfg(cellcfg_.expert_cfg.ra),
@@ -282,7 +166,6 @@ ra_scheduler::ra_scheduler(const cell_configuration& cellcfg_,
   ra_crb_lims(pdsch_helper::get_ra_crb_limits_common(
       cell_cfg.params.dl_cfg_common.init_dl_bwp,
       cell_cfg.params.dl_cfg_common.init_dl_bwp.pdcch_common.ra_search_space_id)),
-  cfra_preambles(ra_helper::get_cfra_preambles(*cell_cfg.params.ul_cfg_common.init_ul_bwp.rach_cfg_common)),
   prach_format_is_long(is_long_preamble(
       prach_configuration_get(
           band_helper::get_freq_range(cell_cfg.band()),
@@ -295,19 +178,13 @@ ra_scheduler::ra_scheduler(const cell_configuration& cellcfg_,
                                 cell_cfg.params.ul_cfg_common.init_ul_bwp.pucch_cfg_common->pucch_resource_common,
                                 cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated)),
   cached_init_bwp_info(std::make_unique<cached_bwp_info>(cell_cfg)),
-  ra_harqs(MAX_NOF_DU_UES,
-           1,
-           std::make_unique<msgb_harq_timeout_notifier>(pending_msg3s, cell_cfg.params.pci, logger),
-           std::make_unique<msg3_harq_timeout_notifier>(pending_msg3s, cell_cfg.params.pci, logger),
-           get_harq_retx_timeout_slots(cell_cfg),
-           get_harq_retx_timeout_slots(cell_cfg),
-           cell_harq_manager::DEFAULT_ACK_TIMEOUT_SLOTS,
-           cell_cfg.ntn_cs_koffset,
-           cell_cfg.params.ntn_params.has_value() && cell_cfg.params.ntn_params->ul_harq_mode_b),
   pending_rachs(RACH_IND_QUEUE_SIZE),
   pending_crcs(CRC_IND_QUEUE_SIZE),
-  pending_msg3s(MAX_CONCURRENT_MSG3_OR_MSGB),
-  pending_cfra_ues(cfra_preambles.empty() ? 0 : MAX_NOF_DU_UES)
+  ra_ue_repo(ra_ue_repo_),
+  pending_cfra_ues(
+      ra_helper::get_msg1_cfra_preambles_per_ssb(*cell_cfg.params.ul_cfg_common.init_ul_bwp.rach_cfg_common) > 0
+          ? MAX_NOF_DU_UES
+          : 0)
 {
   // The maximum number of pending RARs is given by the maximum number of PRACH occasions that can accumulate from a
   // given UL slot (at which the PRACH is received) until the expiration of the RAR window. The worst case is when:
@@ -464,7 +341,7 @@ void ra_scheduler::handle_rach_indication_impl(const rach_indication_message& ms
       // preamble_id, so the two groups form contiguous ranges.
       const auto msga_begin = std::partition_point(
           prach_occ.preambles.begin(), prach_occ.preambles.end(), [&](const rach_indication_message::preamble& p) {
-            return not is_msga_preamble(rach_cfg, p.preamble_id);
+            return not ra_helper::is_msga_cb_preamble(rach_cfg, p.preamble_id);
           });
       msg1_preambles = {prach_occ.preambles.begin(), msga_begin};
       msga_preambles = {msga_begin, prach_occ.preambles.end()};
@@ -588,22 +465,17 @@ void ra_scheduler::handle_msg1_occasion(const rach_indication_message::occasion&
       continue;
     }
 
-    // Check if TC-RNTI value to be scheduled is already under use.
-    const uint16_t msg3_ring_idx = get_msg3_ring_key(preamble.tc_rnti);
-    if (not pending_msg3s.emplace(msg3_ring_idx)) {
+    // Create a new UE RA context.
+    ra_ue_context* msg3_entry = ra_ue_repo.add(preamble, prach_slot_rx);
+    if (msg3_entry == nullptr) {
       logger.warning("pci={}: PRACH ignored, as the allocated TC-RNTI={} is already under use",
                      cell_cfg.params.pci,
                      preamble.tc_rnti);
       continue;
     }
-    auto& msg3_entry = pending_msg3s[msg3_ring_idx];
 
     // Store TC-RNTI of the preamble.
     rar_req->tc_rntis.emplace_back(preamble.tc_rnti);
-
-    // Store Msg3 request and create a HARQ entity of 1 UL HARQ.
-    msg3_entry.preamble = preamble;
-    msg3_entry.harq_ent = ra_harqs.add_ue(to_du_ue_index(msg3_ring_idx), preamble.tc_rnti, 1, 1);
   }
 }
 
@@ -716,7 +588,7 @@ void ra_scheduler::handle_msga_occasion(const rach_indication_message::occasion&
   const unsigned preambles_per_po  = two_step_cfg.cb_preambles_per_ssb_per_shared_ro / msga_pusch_cfg.po_fdm;
 
   for (const auto& preamble : preambles) {
-    ocudu_sanity_check(is_msga_preamble(rach_cfg, preamble.preamble_id),
+    ocudu_sanity_check(ra_helper::is_msga_cb_preamble(rach_cfg, preamble.preamble_id),
                        "Handling preamble that is not for MsgA. Are preamble IDs sorted in the RACH indication?");
     ev_logger.enqueue(scheduler_event_logger::prach_event{
         prach_slot_rx,
@@ -833,11 +705,12 @@ void ra_scheduler::handle_cfra_mapping_update(du_ue_index_t ue_index, rnti_t crn
 
 bool ra_scheduler::can_allocate_rar_ul_grant(rnti_t crnti, const cell_slot_resource_allocator& slot_alloc) const
 {
-  auto msg3_it = pending_msg3s.find(get_msg3_ring_key(crnti));
-  if (msg3_it == pending_msg3s.end()) {
+  auto msg3_it = ra_ue_repo.find(crnti);
+  if (msg3_it == ra_ue_repo.end()) {
     return false;
   }
-  if (not cfra_preambles.contains(msg3_it->second.preamble.preamble_id)) {
+  const rach_config_common& rach_cfg = *cell_cfg.params.ul_cfg_common.init_ul_bwp.rach_cfg_common;
+  if (not ra_helper::is_msg1_cf_preamble(rach_cfg, msg3_it->preamble.preamble_id)) {
     // If it is a CBRA, RAR UL grant can be allocated.
     return true;
   }
@@ -847,38 +720,58 @@ bool ra_scheduler::can_allocate_rar_ul_grant(rnti_t crnti, const cell_slot_resou
   return std::none_of(pucchs.begin(), pucchs.end(), [crnti](const pucch_info& pucch) { return pucch.crnti == crnti; });
 }
 
-void ra_scheduler::handle_pending_crc_indications_impl(cell_resource_allocator& res_alloc)
+bool ra_scheduler::handle_msga_crc(rnti_t ra_rnti, uint8_t rapid, bool success)
 {
-  // Helper to mark MsgA PUSCH CRC outcome in pending_msgbs, matching on the exact preamble that originated it.
-  auto mark_msga_crc = [this](rnti_t ra_rnti, uint8_t rapid, bool success) {
-    for (auto& msgb : pending_msgbs) {
-      if (msgb.ra_rnti != ra_rnti) {
+  for (auto& msgb : pending_msgbs) {
+    if (msgb.ra_rnti != ra_rnti) {
+      continue;
+    }
+    for (auto& p : msgb.preambles) {
+      if (p.info.preamble_id != rapid) {
         continue;
       }
-      for (auto& p : msgb.preambles) {
-        if (p.info.preamble_id == rapid) {
-          p.crc_result = success;
-          return true;
-        }
-      }
-    }
-    return false;
-  };
+      p.crc_result = success;
 
+      // Track the outcome now: schedule_pending_msgbs can commit the grant several slots later, and the fallback
+      // gate needs an entry to check against before then.
+      ra_ue_context* ctx = success ? ra_ue_repo.add_msgb_pending(p.info, msgb.prach_slot_rx)
+                                   : ra_ue_repo.add(p.info, msgb.prach_slot_rx);
+      if (ctx != nullptr) {
+        return true;
+      }
+      logger.warning("pci={} tc-rnti={}: Could not track pending {}. Cause: TC-RNTI ring slot already in use",
+                     cell_cfg.params.pci,
+                     p.info.tc_rnti,
+                     success ? "successRAR completion" : "Msg3 fallback");
+      return false;
+    }
+  }
+
+  logger.warning(
+      "pci={} rnti={}: Invalid UL CRC PDU indication. Cause: Nonexistent 2-step RA UE", cell_cfg.params.pci, ra_rnti);
+  return false;
+}
+
+void ra_scheduler::handle_pending_crc_indications_impl(cell_resource_allocator& res_alloc)
+{
   // Pop pending CRCs and process them.
   ul_crc_indication crc_ind;
   while (pending_crcs.try_pop(crc_ind)) {
     for (const ul_crc_pdu_indication& crc : crc_ind.crcs) {
-      auto crc_it = pending_msg3s.find(get_msg3_ring_key(crc.rnti));
-      if (crc_it == pending_msg3s.end()) {
-        if (not crc.rapid.has_value() or not mark_msga_crc(crc.rnti, *crc.rapid, crc.tb_crc_success)) {
-          logger.warning("pci={} rnti={}: Invalid UL CRC PDU indication. Cause: Nonexistent tc-rnti",
-                         cell_cfg.params.pci,
-                         crc.rnti);
+      auto crc_it = ra_ue_repo.find(crc.rnti);
+      if (crc_it == ra_ue_repo.end()) {
+        // RNTI of the CRC is not associated with any existing TC-RNTI.
+        if (not crc.rapid.has_value()) {
+          // It is a UE which has finished RA. Ignore it.
+          continue;
         }
+
+        // It is a 2-step RA UE. Handle its MsgA PUSCH CRC.
+        handle_msga_crc(crc.rnti, *crc.rapid, crc.tb_crc_success);
         continue;
       }
-      auto& pending_msg3 = crc_it->second;
+      // It is a 4-step RA.
+      auto& pending_msg3 = *crc_it;
 
       // See TS 38.321, 5.4.2.1 - "For UL transmission with UL grant in RA Response, HARQ process identifier 0 is used."
       harq_id_t                             h_id = to_harq_id(0);
@@ -894,8 +787,9 @@ void ra_scheduler::handle_pending_crc_indications_impl(cell_resource_allocator& 
       // Handle CRC info.
       h_ul->ul_crc_info(crc.tb_crc_success);
       if (h_ul->empty()) {
-        // Deallocate Msg3 entry.
-        pending_msg3s.erase(crc_it);
+        // Note: The ra_ue_repository entry is intentionally left in place here (its Msg3 HARQ is already empty, so
+        // slot_indication's ConRes-timer sweep will reclaim its ring slot in due course): the async UE-creation
+        // event still needs to read prach_slot_rx from it (see ue_cell_event_manager::handle_ue_creation).
         // In case of CFRA, update cfra mapping.
         if (crc.ue_index != INVALID_DU_UE_INDEX) {
           pending_cfra_ues[crc.ue_index].store(rnti_t::INVALID_RNTI, std::memory_order_release);
@@ -909,13 +803,13 @@ void ra_scheduler::handle_pending_crc_indications_impl(cell_resource_allocator& 
 
   // Allocate pending Msg3 retransmissions.
   // Note: pending_ul_retxs size will change in this iteration, so we prefetch the next iterator.
-  auto pending_ul_retxs = ra_harqs.pending_ul_retxs();
+  auto pending_ul_retxs = ra_ue_repo.harqs().pending_ul_retxs();
   for (auto it = pending_ul_retxs.begin(); it != pending_ul_retxs.end();) {
     ul_harq_process_handle h_ul = *it;
     ++it;
-    auto retx_it = pending_msg3s.find(static_cast<uint16_t>(h_ul.ue_index()));
-    ocudu_sanity_check(retx_it != pending_msg3s.end(), "Msg3 retx HARQ has no matching pending_msg3 entry");
-    schedule_msg3_retx(res_alloc, retx_it->second);
+    auto retx_it = ra_ue_repo.find(h_ul.rnti());
+    ocudu_sanity_check(retx_it != ra_ue_repo.end(), "Msg3 retx HARQ has no matching pending_msg3 entry");
+    schedule_msg3_retx(res_alloc, *retx_it);
   }
 }
 
@@ -924,8 +818,8 @@ void ra_scheduler::run_slot(cell_resource_allocator& res_alloc)
   // Reserve MsgA PUSCH space.
   reserve_msga_pusch_rbs(res_alloc);
 
-  // Update Msg3 HARQ state.
-  ra_harqs.slot_indication(res_alloc.slot_tx());
+  // Update Msg3 HARQ state and erase RA UE entries whose ra-ContentionResolutionTimer has expired.
+  ra_ue_repo.slot_indication(res_alloc.slot_tx());
 
   // Handle pending CRCs, which may lead to Msg3 reTxs.
   handle_pending_crc_indications_impl(res_alloc);
@@ -952,7 +846,7 @@ void ra_scheduler::stop()
   while (pending_crcs.try_pop(crc)) {
   }
   pending_rars.clear();
-  pending_msg3s.clear();
+  ra_ue_repo.clear();
   pending_msgbs.clear();
 }
 
@@ -977,7 +871,7 @@ void ra_scheduler::update_pending_rars(slot_point pdcch_slot)
                        rar_req.failed_attempts.pusch);
         // Clear associated Msg3 grants that were not yet scheduled.
         for (rnti_t tcrnti : rar_req.tc_rntis) {
-          pending_msg3s.erase(get_msg3_ring_key(tcrnti));
+          ra_ue_repo.erase(tcrnti);
         }
         it = pending_rars.erase(it);
         continue;
@@ -1126,7 +1020,7 @@ auto ra_scheduler::schedule_rar(std::vector<pending_rar_alloc>::iterator rar_it,
   const unsigned coreset_duration = cell_cfg.get_common_coreset(ss_cfg.get_coreset_id()).duration();
 
   unsigned     pdsch_time_res_index = pdsch_td_res_alloc_list.size();
-  unsigned     max_nof_allocs       = 0;
+  unsigned     max_alloc_preambles  = 0;
   crb_interval rar_crbs{};
   for (const auto& pdsch_td_res : pdsch_td_res_alloc_list) {
     const unsigned                      time_resource = std::distance(pdsch_td_res_alloc_list.begin(), &pdsch_td_res);
@@ -1172,24 +1066,24 @@ auto ra_scheduler::schedule_rar(std::vector<pending_rar_alloc>::iterator rar_it,
     const crb_bitmap        used_crbs      = pdsch_alloc.dl_res_grid.used_crbs(dl_scs, ra_crb_lims, symbols);
     const auto              available_crbs = rb_helper::find_empty_interval_of_length(used_crbs, nof_rar_rbs);
     // Check how many allocations can we fit in the available interval.
-    // Note: we have to call \c get_nof_pdsch_prbs_required for every nof_allocs because the number of PRBs is not
-    // linear w.r.t. the payload size (all RARs are sent in the same PDSCH grant). See \ref ocudu::get_nof_prbs.
-    unsigned nof_allocs = rar.tc_rntis.size();
-    while (nof_allocs != 0 and
-           get_nof_pdsch_prbs_required(time_resource, nof_allocs, rar.send_backoff_indicator).nof_prbs >
+    // Note: we have to call \c get_nof_pdsch_prbs_required for every max_preamble_allocs because the number of PRBs is
+    // not linear w.r.t. the payload size (all RARs are sent in the same PDSCH grant). See \ref ocudu::get_nof_prbs.
+    unsigned max_preamble_allocs = rar.tc_rntis.size();
+    while (max_preamble_allocs != 0 and
+           get_nof_pdsch_prbs_required(time_resource, max_preamble_allocs, rar.send_backoff_indicator).nof_prbs >
                available_crbs.length()) {
-      --nof_allocs;
+      --max_preamble_allocs;
     }
 
     // > Pick the TD resource that leads to the maximum allocations possible.
-    if (nof_allocs > max_nof_allocs) {
-      max_nof_allocs       = nof_allocs;
+    if (max_preamble_allocs > max_alloc_preambles) {
+      max_alloc_preambles  = max_preamble_allocs;
       rar_crbs             = available_crbs;
       pdsch_time_res_index = time_resource;
     }
   }
 
-  if (max_nof_allocs == 0) {
+  if (max_alloc_preambles == 0) {
     // Early exit.
     log_postponed_rar(rar, "Not enough PRBs available for RAR PDSCH", pdcch_slot);
     ++rar.failed_attempts.pdsch;
@@ -1229,7 +1123,7 @@ auto ra_scheduler::schedule_rar(std::vector<pending_rar_alloc>::iterator rar_it,
     }
 
     unsigned pusch_res_max_grants =
-        std::min<unsigned>(msg3_candidates.capacity(), max_nof_allocs) - msg3_candidates.size();
+        std::min<unsigned>(msg3_candidates.capacity(), max_alloc_preambles) - msg3_candidates.size();
 
     // >> Check space in UL sched result for remaining Msg3s.
     const unsigned list_space = msg3_alloc.result.ul.puschs.capacity() - msg3_alloc.result.ul.puschs.size();
@@ -1280,14 +1174,14 @@ auto ra_scheduler::schedule_rar(std::vector<pending_rar_alloc>::iterator rar_it,
       last_crb += nof_rbs_per_msg3;
     }
   }
-  max_nof_allocs = msg3_candidates.size();
-  if (max_nof_allocs == 0) {
+  max_alloc_preambles = msg3_candidates.size();
+  if (max_alloc_preambles == 0) {
     log_postponed_rar(rar, "No PUSCH time domain resource found for Msg3");
     ++rar.failed_attempts.pusch;
     return std::next(rar_it);
   }
   rar_crbs.resize(
-      get_nof_pdsch_prbs_required(pdsch_time_res_index, max_nof_allocs, rar.send_backoff_indicator).nof_prbs);
+      get_nof_pdsch_prbs_required(pdsch_time_res_index, max_alloc_preambles, rar.send_backoff_indicator).nof_prbs);
 
   // > Find space in PDCCH for RAR.
   static constexpr aggregation_level aggr_lvl = aggregation_level::n4;
@@ -1424,10 +1318,10 @@ void ra_scheduler::fill_rar_grant(cell_resource_allocator&         res_alloc,
     cell_slot_resource_allocator& msg3_alloc = res_alloc[pdcch_slot + msg3_delay];
     const vrb_interval            vrbs       = ul_crb_to_vrb(cell_cfg, msg3_candidate.crbs);
 
-    auto msg3_it = pending_msg3s.find(get_msg3_ring_key(msg3_candidate.rnti_to_alloc));
-    ocudu_sanity_check(msg3_it != pending_msg3s.end(),
+    auto msg3_it = ra_ue_repo.find(msg3_candidate.rnti_to_alloc);
+    ocudu_sanity_check(msg3_it != ra_ue_repo.end(),
                        "Pending Msg3 entry should have been reserved when RACH was received");
-    auto& pending_msg3 = msg3_it->second;
+    auto& pending_msg3 = *msg3_it;
 
     // Allocate Msg3 UL HARQ.
     std::optional<ul_harq_process_handle> h_ul =
@@ -1498,7 +1392,7 @@ static void log_failed_msg3_retx(ocudulog::basic_logger& logger,
   }
 }
 
-void ra_scheduler::schedule_msg3_retx(cell_resource_allocator& res_alloc, pending_msg3_alloc& msg3_ctx) const
+void ra_scheduler::schedule_msg3_retx(cell_resource_allocator& res_alloc, ra_ue_context& msg3_ctx) const
 {
   cell_slot_resource_allocator& pdcch_alloc = res_alloc[0];
   const bwp_configuration&      bwp_ul_cmn  = cell_cfg.params.ul_cfg_common.init_ul_bwp.generic_params;
@@ -1664,7 +1558,7 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc)
 
 void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, slot_point pdcch_slot)
 {
-  // Expire MsgB entries whose window has passed.
+  // -- Expire MsgB entries whose window has passed.
   for (auto it = pending_msgbs.begin(); it != pending_msgbs.end();) {
     if (pdcch_slot >= it->msgb_window.stop()) {
       logger.warning("msgb-rnti={}: Could not transmit MsgB within the window={}, prach_slot={}",
@@ -1680,17 +1574,14 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
     return;
   }
 
-  // Check common PDCCH slot conditions.
+  // -- Check common PDCCH slot conditions.
   if (not cell_cfg.is_dl_enabled(pdcch_slot)) {
     return;
   }
   const cell_slot_resource_allocator& pdcch_slot_alloc = res_alloc[pdcch_slot];
-  if (pdcch_slot_alloc.result.dl.dl_pdcchs.full()) {
-    return;
-  }
-  const search_space_configuration& ss_cfg           = get_ra_ss_cfg(cell_cfg);
-  const coreset_configuration&      cs_cfg           = cell_cfg.get_common_coreset(ss_cfg.get_coreset_id());
-  const unsigned                    coreset_duration = cs_cfg.duration();
+  const search_space_configuration&   ss_cfg           = get_ra_ss_cfg(cell_cfg);
+  const coreset_configuration&        cs_cfg           = cell_cfg.get_common_coreset(ss_cfg.get_coreset_id());
+  const unsigned                      coreset_duration = cs_cfg.duration();
   if (not pdcch_helper::is_pdcch_monitoring_active(pdcch_slot, ss_cfg) or
       ss_cfg.get_first_symbol_index() + coreset_duration > cell_cfg.get_nof_dl_symbol_per_slot(pdcch_slot)) {
     return;
@@ -1705,6 +1596,10 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
   const search_space_id                                   ss_id         = init_dl_bwp.pdcch_common.ra_search_space_id;
 
   for (auto msgb_it = pending_msgbs.begin(); msgb_it != pending_msgbs.end();) {
+    if (pdcch_slot_alloc.result.dl.dl_pdcchs.full()) {
+      // Early exit if slot is already at max PDCCH capacity.
+      return;
+    }
     pending_msgb_alloc& msgb = *msgb_it;
 
     if (not msgb.msgb_window.contains(pdcch_slot)) {
@@ -1717,18 +1612,16 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
     // case, we proceed and treat pending CRCs as FallbackRAR.
     const bool any_crc_pending = std::any_of(
         msgb.preambles.begin(), msgb.preambles.end(), [](const auto& p) { return not p.crc_result.has_value(); });
-    const bool last_slot_in_window = (pdcch_slot + 1 >= msgb.msgb_window.stop());
-    if (any_crc_pending and not last_slot_in_window) {
+    const bool is_last_slot_in_window = pdcch_slot + 1 >= msgb.msgb_window.stop();
+    if (any_crc_pending and not is_last_slot_in_window) {
       // Postpone MsgB.
       ++msgb_it;
       continue;
     }
 
-    const unsigned nof_preambles = msgb.preambles.size();
-
     // -- Find PDSCH time domain resource and available CRBs that maximizes the number of MsgB allocations --
     unsigned     pdsch_time_res_index = pdsch_td_list.size();
-    unsigned     max_nof_allocs       = 0;
+    unsigned     max_alloc_preambles  = 0;
     crb_interval msgb_crbs{};
     for (unsigned time_resource = 0; time_resource != pdsch_td_list.size(); ++time_resource) {
       const auto&                         pdsch_td_res = pdsch_td_list[time_resource];
@@ -1750,27 +1643,26 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
 
       const crb_bitmap used_crbs      = pdsch_alloc.dl_res_grid.used_crbs(dl_scs, ra_crb_lims, pdsch_td_res.symbols);
       const auto       available_crbs = rb_helper::find_empty_interval_of_length(
-          used_crbs, get_nof_pdsch_prbs_required(time_resource, nof_preambles).nof_prbs);
+          used_crbs, get_nof_pdsch_prbs_required(time_resource, msgb.preambles.size()).nof_prbs);
 
-      unsigned nof_allocs = nof_preambles;
-      while (nof_allocs != 0 and
-             get_nof_pdsch_prbs_required(time_resource, nof_allocs).nof_prbs > available_crbs.length()) {
-        --nof_allocs;
+      unsigned max_preamble_allocs = msgb.preambles.size();
+      while (max_preamble_allocs != 0 and
+             get_nof_pdsch_prbs_required(time_resource, max_preamble_allocs).nof_prbs > available_crbs.length()) {
+        --max_preamble_allocs;
       }
 
-      if (nof_allocs > max_nof_allocs) {
-        max_nof_allocs       = nof_allocs;
+      if (max_preamble_allocs > max_alloc_preambles) {
+        max_alloc_preambles  = max_preamble_allocs;
         msgb_crbs            = available_crbs;
         pdsch_time_res_index = time_resource;
       }
     }
-    if (max_nof_allocs == 0 or pdsch_time_res_index == pdsch_td_list.size()) {
-      logger.debug("msgb-rnti={}: MsgB postponed. Cause: No PDSCH resources available", msgb.msgb_rnti);
+    if (max_alloc_preambles == 0 or pdsch_time_res_index == pdsch_td_list.size()) {
+      logger.debug("msgb-rnti={}: MsgB postponed. Cause: No PDSCH TDRA candidates available", msgb.msgb_rnti);
       ++msgb_it;
       continue;
     }
 
-    // Count SuccessRAR (crc_result == true) and FallbackRAR (crc_result != true) preambles.
     // Pending CRCs (nullopt) are treated as FallbackRAR at this point.
     unsigned nof_success  = 0;
     unsigned nof_fallback = 0;
@@ -1781,19 +1673,15 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
         ++nof_fallback;
       }
     }
+    nof_success  = std::min(max_alloc_preambles, nof_success);
+    nof_fallback = std::min(max_alloc_preambles, nof_fallback);
 
-    // Determine how many FallbackRAR preambles we need Msg3 resources for, within the PDSCH capacity.
-    // FallbackRAR preambles that cannot get Msg3 resources are dropped from this scheduling round.
-    // SuccessRAR preambles are always included if PDSCH space allows.
-    const unsigned nof_fallback_candidates = std::min(nof_fallback, max_nof_allocs);
-
-    // -- Find Msg3 PUSCH candidates for FallbackRAR preambles --
+    // -- Find Msg3 PUSCH candidates for FallbackRAR preambles.
     static_vector<msg3_alloc_candidate, MAX_GRANTS_PER_RAR> msg3_candidates;
-    for (unsigned pusch_idx = 0, sz = pusch_td_list.size();
-         pusch_idx != sz and msg3_candidates.size() < nof_fallback_candidates;
+    for (unsigned pusch_idx = 0, sz = pusch_td_list.size(); pusch_idx != sz and msg3_candidates.size() < nof_fallback;
          ++pusch_idx) {
-      const unsigned pusch_res_max_allocs = std::min(msg3_candidates.capacity() - msg3_candidates.size(),
-                                                     nof_fallback_candidates - msg3_candidates.size());
+      unsigned pusch_res_max_allocs =
+          std::min(msg3_candidates.capacity() - msg3_candidates.size(), nof_fallback - msg3_candidates.size());
 
       const unsigned msg3_delay =
           ra_helper::get_msg3_delay(init_ul_bwp.generic_params.scs, pusch_td_list[pusch_idx].k2) +
@@ -1811,8 +1699,8 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
       }
 
       const unsigned list_space = msg3_alloc.result.ul.puschs.capacity() - msg3_alloc.result.ul.puschs.size();
-      const unsigned max_allocs = std::min(pusch_res_max_allocs, list_space);
-      if (max_allocs == 0) {
+      pusch_res_max_allocs      = std::min(pusch_res_max_allocs, list_space);
+      if (pusch_res_max_allocs == 0) {
         continue;
       }
 
@@ -1821,14 +1709,14 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
           msg3_alloc.ul_res_grid.used_crbs(init_ul_bwp.generic_params, pusch_td_list[pusch_idx].symbols);
       used_ul_crbs |= pucch_crbs;
       const crb_interval msg3_crbs =
-          rb_helper::find_empty_interval_of_length(used_ul_crbs, nof_rbs_per_msg3 * max_allocs);
+          rb_helper::find_empty_interval_of_length(used_ul_crbs, nof_rbs_per_msg3 * pusch_res_max_allocs);
       const unsigned max_allocs_on_free_rbs = msg3_crbs.length() / nof_rbs_per_msg3;
       if (max_allocs_on_free_rbs == 0) {
         continue;
       }
 
       unsigned last_crb = msg3_crbs.start();
-      for (unsigned i = 0; i != std::min(max_allocs, max_allocs_on_free_rbs); ++i) {
+      for (unsigned i = 0; i != std::min(pusch_res_max_allocs, max_allocs_on_free_rbs); ++i) {
         msg3_alloc_candidate& candidate = msg3_candidates.emplace_back();
         candidate.crbs                  = {last_crb, last_crb + nof_rbs_per_msg3};
         candidate.pusch_td_res_index    = pusch_idx;
@@ -1837,12 +1725,10 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
     }
 
     // Determine the effective number of grants we can schedule.
-    const unsigned nof_fallback_to_sched = msg3_candidates.size();
-    const unsigned nof_success_to_sched =
-        (nof_fallback_to_sched < max_nof_allocs) ? std::min(nof_success, max_nof_allocs - nof_fallback_to_sched) : 0U;
-    const unsigned effective_nof_sched = nof_success_to_sched + nof_fallback_to_sched;
-
-    if (effective_nof_sched == 0) {
+    nof_fallback        = msg3_candidates.size();
+    nof_success         = std::min(nof_success, max_alloc_preambles - nof_fallback);
+    max_alloc_preambles = nof_success + nof_fallback;
+    if (max_alloc_preambles == 0) {
       logger.debug("msgb-rnti={}: MsgB postponed. Cause: No PUSCH resources available for Msg3", msgb.msgb_rnti);
       ++msgb_it;
       continue;
@@ -1857,23 +1743,70 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
       continue;
     }
 
-    // -- Fill DCI and PDSCH --
-    // Note: a successRAR subPDU (TS 38.321, 6.1.5a/6.2.3a) is larger than a fallbackRAR subPDU, so the two counts are
-    // sized separately rather than through get_nof_pdsch_prbs_required, which assumes uniformly-sized fallbackRAR
-    // subPDUs.
-    const auto msgb_prbs_tbs =
-        get_nof_msgb_pdsch_prbs_required(pdsch_time_res_index, nof_fallback_to_sched, nof_success_to_sched);
-    msgb_crbs.resize(msgb_prbs_tbs.nof_prbs);
     cell_slot_resource_allocator& pdsch_alloc = res_alloc[pdcch_slot + pdsch_td_list[pdsch_time_res_index].k0];
-
-    build_dci_f1_0_ra_rnti(pdcch->dci, init_dl_bwp, msgb_crbs, pdsch_time_res_index, sched_cfg.rar_mcs_index);
-    pdsch_alloc.dl_res_grid.fill(grant_info{dl_scs, pdsch_td_list[pdsch_time_res_index].symbols, msgb_crbs});
 
     // Candidate k1 values for the MsgB HARQ-ACK feedback (successRAR only), and the resulting PDSCH-to-PUCCH delay
     // reference slot. All successRAR grants in this MsgB share the same PDSCH, so these are computed once.
     const span<const uint8_t> msgb_k1_candidates =
         cell_cfg.init_bwp.ul.td_mapper().k1_candidates(dci_dl_format::f1_0, pdsch_alloc.slot.count());
     const unsigned msgb_pdsch_delay = pdsch_alloc.slot - res_alloc.slot_tx();
+    ocudu_sanity_check(not msgb_k1_candidates.empty(),
+                       "No valid k1 candidate exists for the MsgB HARQ-ACK feedback of successRAR");
+
+    // -- Attempt the successRAR HARQ-ACK PUCCH allocations up front --
+    // The PUCCH resource index depends on this PDCCH's CCE position (TS 38.213, 9.2.3), so availability can only be
+    // known once the PDCCH above is allocated. Doing these attempts before sizing/filling the PDSCH and pushing the
+    // RAR grant means the PDSCH is sized to, and the RAR grant list filled with, only preambles that actually
+    // secured a PUCCH resource, so the RAR PDU can never end up empty with leftover unschedulable preambles.
+    static_vector<std::pair<pending_msgb_alloc::preamble_ctx*, rar_ul_grant::two_step_success_info>, MAX_GRANTS_PER_RAR>
+        success_allocs;
+    for (auto& pctx : msgb.preambles) {
+      if (success_allocs.size() >= nof_success) {
+        break;
+      }
+      if (success_allocs.full()) {
+        logger.error("msgb-rnti={}: SuccessRAR grants dropped. Cause: No space in grant list", msgb.msgb_rnti);
+        break;
+      }
+      if (not pctx.crc_result.has_value() or not *pctx.crc_result) {
+        continue;
+      }
+
+      // Allocate a common PUCCH resource for the MsgB HARQ-ACK feedback, trying each k1 candidate in turn.
+      std::optional<rar_ul_grant::two_step_success_info> msgb_harq_ack =
+          alloc_msgb_harq_ack_pucch(res_alloc, pctx.info.tc_rnti, msgb_pdsch_delay, msgb_k1_candidates, *pdcch);
+      if (msgb_harq_ack.has_value()) {
+        success_allocs.emplace_back(&pctx, *msgb_harq_ack);
+      } else {
+        // No common PUCCH resource available for any k1 candidate this attempt. Leave this preamble pending, so a
+        // later slot within the MsgB window can retry, instead of granting a successRAR without HARQ-ACK feedback.
+        logger.debug("msgb-rnti={} tc-rnti={}: SuccessRAR postponed. Cause: No PUCCH resources available for "
+                     "the MsgB HARQ-ACK feedback",
+                     msgb.msgb_rnti,
+                     pctx.info.tc_rnti);
+      }
+    }
+    nof_success = success_allocs.size();
+
+    if (nof_success + nof_fallback == 0) {
+      // Nothing could actually be scheduled this attempt (e.g. every successRAR PUCCH allocation above failed, and
+      // there were no FallbackRAR candidates). The PDSCH grid and RAR grant haven't been touched yet, and no PUCCH
+      // was committed either (success_allocs is empty), so only the PDCCH needs undoing.
+      pdcch_sch.cancel_last_pdcch(pdcch_alloc);
+      logger.debug("msgb-rnti={}: MsgB postponed. Cause: No grant could be scheduled", msgb.msgb_rnti);
+      ++msgb_it;
+      continue;
+    }
+
+    // -- Fill DCI and PDSCH --
+    // Note: a successRAR subPDU (TS 38.321, 6.1.5a/6.2.3a) is larger than a fallbackRAR subPDU, so the two counts are
+    // sized separately rather than through get_nof_pdsch_prbs_required, which assumes uniformly-sized fallbackRAR
+    // subPDUs.
+    const auto msgb_prbs_tbs = get_nof_msgb_pdsch_prbs_required(pdsch_time_res_index, nof_fallback, nof_success);
+    msgb_crbs.resize(msgb_prbs_tbs.nof_prbs);
+
+    build_dci_f1_0_ra_rnti(pdcch->dci, init_dl_bwp, msgb_crbs, pdsch_time_res_index, sched_cfg.rar_mcs_index);
+    pdsch_alloc.dl_res_grid.fill(grant_info{dl_scs, pdsch_td_list[pdsch_time_res_index].symbols, msgb_crbs});
 
     rar_information& msgb_rar = pdsch_alloc.result.dl.rar_grants.emplace_back();
     build_pdsch_f1_0_ra_rnti(msgb_rar.pdsch_cfg,
@@ -1885,125 +1818,102 @@ void ra_scheduler::schedule_pending_msgbs(cell_resource_allocator& res_alloc, sl
                              rar_data[pdsch_time_res_index].dmrs_info);
 
     // -- Fill per-preamble grants --
-    // Iterate preambles in order: schedule SuccessRAR up to nof_success_to_sched,
-    // FallbackRAR up to nof_fallback_to_sched (limited by msg3_candidates).
-    for (unsigned i = 0, success_count = 0, fallback_count = 0; i != nof_preambles; ++i) {
+    // SuccessRAR: UE's MsgA PUSCH decoded — 2-step RACH completes, no Msg3 needed. Already secured a PUCCH
+    // resource above.
+    for (auto& [pctx, msgb_harq_ack] : success_allocs) {
+      rar_ul_grant& g = msgb_rar.grants.emplace_back();
+      g.rapid         = pctx->info.preamble_id;
+      g.ta            = pctx->info.time_advance.to_Ta(init_ul_bwp.generic_params.scs);
+      g.temp_crnti    = pctx->info.tc_rnti;
+      g.freq_hop_flag = false;
+      g.mcs           = sched_cfg.msg3_mcs_index;
+      g.tpc           = 0;
+      g.csi_req       = false;
+      g.type          = msgb_harq_ack;
+
+      pctx->msgb_scheduled = true;
+    }
+
+    // FallbackRAR up to nof_fallback (limited by msg3_candidates).
+    for (unsigned i = 0, fallback_count = 0, sz = msgb.preambles.size(); i != sz and fallback_count < nof_fallback;
+         ++i) {
       pending_msgb_alloc::preamble_ctx& pctx = msgb.preambles[i];
 
-      if (pctx.crc_result.has_value() and *pctx.crc_result and success_count < nof_success_to_sched) {
-        // SuccessRAR: UE's MsgA PUSCH decoded — 2-step RACH completes, no Msg3 needed.
-        if (msgb_rar.grants.full()) {
-          logger.error("msgb-rnti={}: SuccessRAR grant for tc-rnti={} dropped. Cause: No space in grant list",
-                       msgb.msgb_rnti,
+      if (not pctx.crc_result.has_value() or *pctx.crc_result) {
+        continue;
+      }
+      // FallbackRAR: MsgA PUSCH not decoded (or CRC pending at window boundary) — UE falls back to Msg3.
+      if (msgb_rar.grants.full()) {
+        logger.error("msgb-rnti={}: FallbackRAR grant for tc-rnti={} dropped. Cause: No space in grant list",
+                     msgb.msgb_rnti,
+                     pctx.info.tc_rnti);
+        break;
+      }
+
+      const msg3_alloc_candidate& msg3_candidate = msg3_candidates[fallback_count];
+      const auto&                 pusch_res      = pusch_td_list[msg3_candidate.pusch_td_res_index];
+      const unsigned              msg3_delay =
+          ra_helper::get_msg3_delay(init_ul_bwp.generic_params.scs, pusch_res.k2) + cell_cfg.ntn_cs_koffset;
+      cell_slot_resource_allocator& msg3_alloc = res_alloc[pdcch_slot + msg3_delay];
+      const vrb_interval            vrbs       = ul_crb_to_vrb(cell_cfg, msg3_candidate.crbs);
+
+      // Fetch the pending Msg3 entry handle_msga_crc already created for this CRC=KO.
+      auto pending_msg3_it = ra_ue_repo.find(pctx.info.tc_rnti);
+      if (pending_msg3_it == ra_ue_repo.end()) {
+        logger.warning("pci={} tc-rnti={}: Cannot schedule Msg3 for FallbackRAR. Cause: No pending entry found "
+                       "for this TC-RNTI",
+                       cell_cfg.params.pci,
                        pctx.info.tc_rnti);
-          break;
-        }
-        ocudu_sanity_check(not msgb_k1_candidates.empty(),
-                           "No valid k1 candidate exists for the MsgB HARQ-ACK feedback of successRAR");
-
-        // Allocate a common PUCCH resource for the MsgB HARQ-ACK feedback, trying each k1 candidate in turn.
-        std::optional<rar_ul_grant::two_step_success_info> msgb_harq_ack =
-            alloc_msgb_harq_ack_pucch(res_alloc, pctx.info.tc_rnti, msgb_pdsch_delay, msgb_k1_candidates, *pdcch);
-        if (not msgb_harq_ack.has_value()) {
-          // No common PUCCH resource available for any k1 candidate this attempt. Leave this preamble pending, so
-          // a later slot within the MsgB window can retry, instead of granting a successRAR without HARQ-ACK
-          // feedback.
-          logger.debug("msgb-rnti={} tc-rnti={}: SuccessRAR postponed. Cause: No PUCCH resources available for "
-                       "the MsgB HARQ-ACK feedback",
-                       msgb.msgb_rnti,
-                       pctx.info.tc_rnti);
-          continue;
-        }
-
-        rar_ul_grant& g = msgb_rar.grants.emplace_back();
-        g.rapid         = pctx.info.preamble_id;
-        g.ta            = pctx.info.time_advance.to_Ta(init_ul_bwp.generic_params.scs);
-        g.temp_crnti    = pctx.info.tc_rnti;
-        g.freq_hop_flag = false;
-        g.mcs           = sched_cfg.msg3_mcs_index;
-        g.tpc           = 0;
-        g.csi_req       = false;
-        g.type          = *msgb_harq_ack;
-
-        pctx.msgb_scheduled = true;
-        ++success_count;
-
-      } else if (pctx.crc_result.has_value() and not *pctx.crc_result and fallback_count < nof_fallback_to_sched) {
-        // FallbackRAR: MsgA PUSCH not decoded (or CRC pending at window boundary) — UE falls back to Msg3.
-        if (msgb_rar.grants.full()) {
-          logger.error("msgb-rnti={}: FallbackRAR grant for tc-rnti={} dropped. Cause: No space in grant list",
-                       msgb.msgb_rnti,
-                       pctx.info.tc_rnti);
-          break;
-        }
-
-        const msg3_alloc_candidate& msg3_candidate = msg3_candidates[fallback_count];
-        const auto&                 pusch_res      = pusch_td_list[msg3_candidate.pusch_td_res_index];
-        const unsigned              msg3_delay =
-            ra_helper::get_msg3_delay(init_ul_bwp.generic_params.scs, pusch_res.k2) + cell_cfg.ntn_cs_koffset;
-        cell_slot_resource_allocator& msg3_alloc = res_alloc[pdcch_slot + msg3_delay];
-        const vrb_interval            vrbs       = ul_crb_to_vrb(cell_cfg, msg3_candidate.crbs);
-
-        // Create pending Msg3 entry (HARQ entity + preamble info).
-        const uint16_t msg3_ring_idx = get_msg3_ring_key(pctx.info.tc_rnti);
-        if (not pending_msg3s.emplace(msg3_ring_idx)) {
-          logger.warning("pci={} tc-rnti={}: Cannot create Msg3 entry for FallbackRAR. Cause: TC-RNTI already in use",
-                         cell_cfg.params.pci,
-                         pctx.info.tc_rnti);
-          pctx.msgb_scheduled = true;
-          ++fallback_count;
-          continue;
-        }
-        auto& pending_msg3    = pending_msg3s[msg3_ring_idx];
-        pending_msg3.preamble = pctx.info;
-        pending_msg3.harq_ent = ra_harqs.add_ue(to_du_ue_index(msg3_ring_idx), pctx.info.tc_rnti, 1, 1);
-        std::optional<ul_harq_process_handle> h_ul =
-            pending_msg3.harq_ent.alloc_ul_harq(msg3_alloc.slot, sched_cfg.max_nof_msg3_harq_retxs);
-        ocudu_sanity_check(h_ul.has_value(), "Pending Msg3 HARQ must be available for FallbackRAR");
-
-        // Fill rar_ul_grant.
-        rar_ul_grant& g            = msgb_rar.grants.emplace_back();
-        g.rapid                    = pctx.info.preamble_id;
-        g.ta                       = pctx.info.time_advance.to_Ta(init_ul_bwp.generic_params.scs);
-        g.temp_crnti               = pctx.info.tc_rnti;
-        g.freq_hop_flag            = false;
-        g.time_resource_assignment = msg3_candidate.pusch_td_res_index;
-        g.freq_resource_assignment = ra_frequency_type1_get_riv(
-            ra_frequency_type1_configuration{init_ul_bwp.generic_params.crbs.length(), vrbs.start(), vrbs.length()});
-        g.mcs = sched_cfg.msg3_mcs_index;
-        // Determine TPC command based on Table 8.2-2, TS 38.213.
-        g.tpc     = (init_ul_bwp.pusch_cfg_common->msg3_delta_power.value() + 6) / 2;
-        g.csi_req = false;
-        g.type    = rar_ul_grant::two_step_fallback_info{};
-
-        // Allocate Msg3 RBs.
-        msg3_alloc.ul_res_grid.fill(grant_info{init_ul_bwp.generic_params.scs,
-                                               pusch_td_list[msg3_candidate.pusch_td_res_index].symbols,
-                                               msg3_candidate.crbs});
-
-        // Fill Msg3 PUSCH.
-        ul_sched_info& ul_info     = msg3_alloc.result.ul.puschs.emplace_back();
-        ul_info.context.ue_index   = INVALID_DU_UE_INDEX;
-        ul_info.context.ss_id      = init_dl_bwp.pdcch_common.ra_search_space_id;
-        ul_info.context.nof_retxs  = 0;
-        ul_info.context.msg3_delay = msg3_delay;
-        ul_info.pusch_cfg          = msg3_data[msg3_candidate.pusch_td_res_index].pusch;
-        ul_info.pusch_cfg.rnti     = pctx.info.tc_rnti;
-        ul_info.pusch_cfg.rbs      = vrbs;
-        ul_info.pusch_cfg.rv_index = 0;
-        ul_info.pusch_cfg.new_data = true;
-        h_ul->save_grant_params(ul_harq_alloc_context{dci_ul_rnti_config_type::tc_rnti_f0_0}, ul_info.pusch_cfg);
-
         pctx.msgb_scheduled = true;
         ++fallback_count;
+        continue;
       }
+      ra_ue_context*                        pending_msg3 = &*pending_msg3_it;
+      std::optional<ul_harq_process_handle> h_ul =
+          pending_msg3->harq_ent.alloc_ul_harq(msg3_alloc.slot, sched_cfg.max_nof_msg3_harq_retxs);
+      ocudu_sanity_check(h_ul.has_value(), "Pending Msg3 HARQ must be available for FallbackRAR");
+
+      // Fill rar_ul_grant.
+      rar_ul_grant& g            = msgb_rar.grants.emplace_back();
+      g.rapid                    = pctx.info.preamble_id;
+      g.ta                       = pctx.info.time_advance.to_Ta(init_ul_bwp.generic_params.scs);
+      g.temp_crnti               = pctx.info.tc_rnti;
+      g.freq_hop_flag            = false;
+      g.time_resource_assignment = msg3_candidate.pusch_td_res_index;
+      g.freq_resource_assignment = ra_frequency_type1_get_riv(
+          ra_frequency_type1_configuration{init_ul_bwp.generic_params.crbs.length(), vrbs.start(), vrbs.length()});
+      g.mcs = sched_cfg.msg3_mcs_index;
+      // Determine TPC command based on Table 8.2-2, TS 38.213.
+      g.tpc     = (init_ul_bwp.pusch_cfg_common->msg3_delta_power.value() + 6) / 2;
+      g.csi_req = false;
+      g.type    = rar_ul_grant::two_step_fallback_info{};
+
+      // Allocate Msg3 RBs.
+      msg3_alloc.ul_res_grid.fill(grant_info{init_ul_bwp.generic_params.scs,
+                                             pusch_td_list[msg3_candidate.pusch_td_res_index].symbols,
+                                             msg3_candidate.crbs});
+
+      // Fill Msg3 PUSCH.
+      ul_sched_info& ul_info     = msg3_alloc.result.ul.puschs.emplace_back();
+      ul_info.context.ue_index   = INVALID_DU_UE_INDEX;
+      ul_info.context.ss_id      = init_dl_bwp.pdcch_common.ra_search_space_id;
+      ul_info.context.nof_retxs  = 0;
+      ul_info.context.msg3_delay = msg3_delay;
+      ul_info.pusch_cfg          = msg3_data[msg3_candidate.pusch_td_res_index].pusch;
+      ul_info.pusch_cfg.rnti     = pctx.info.tc_rnti;
+      ul_info.pusch_cfg.rbs      = vrbs;
+      ul_info.pusch_cfg.rv_index = 0;
+      ul_info.pusch_cfg.new_data = true;
+      h_ul->save_grant_params(ul_harq_alloc_context{dci_ul_rnti_config_type::tc_rnti_f0_0}, ul_info.pusch_cfg);
+
+      pctx.msgb_scheduled = true;
+      ++fallback_count;
     }
 
     // Erase scheduled preambles.
-    auto new_end =
+    auto* new_end =
         std::remove_if(msgb.preambles.begin(), msgb.preambles.end(), [](const auto& p) { return p.msgb_scheduled; });
     msgb.preambles.erase(new_end, msgb.preambles.end());
-
     if (msgb.preambles.empty()) {
       msgb_it = pending_msgbs.erase(msgb_it);
     } else {
@@ -2100,6 +2010,18 @@ ra_scheduler::alloc_msgb_harq_ack_pucch(cell_resource_allocator&    res_alloc,
       // this always matches what was allocated.
       const unsigned r_pucch =
           get_pucch_default_resource_index(pdcch.ctx.cces.ncce, pdcch.ctx.coreset_cfg->get_nof_cces(), *delta_pri);
+
+      // PDSCH slot gates contention resolution (is_msgb_success_rar_pending); ACK slot is a separate PUCCH
+      // constraint, so a later PUCCH for this RNTI can't land at or before it.
+      const slot_point msgb_pdsch_slot = res_alloc.slot_tx() + pdsch_delay;
+      const slot_point harq_ack_slot   = msgb_pdsch_slot + k1_candidates[k1_idx] + delta;
+      if (not ra_ue_repo.set_msgb_scheduled(tc_rnti, msgb_pdsch_slot, harq_ack_slot)) {
+        logger.warning("pci={} tc-rnti={}: Could not track successRAR completion. Cause: No pending entry found "
+                       "for this TC-RNTI",
+                       cell_cfg.params.pci,
+                       tc_rnti);
+      }
+
       return rar_ul_grant::two_step_success_info{.harq_feedback_timing_indicator =
                                                      static_cast<uint8_t>(k1_candidates[k1_idx] - 1),
                                                  .pucch_resource_indicator = static_cast<uint8_t>(r_pucch)};

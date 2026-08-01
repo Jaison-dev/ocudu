@@ -3,14 +3,16 @@
 
 #pragma once
 
+#include "ocudu/adt/ranges/iota.h"
+#include "ocudu/adt/ranges/transform.h"
 #include "ocudu/adt/span.h"
 #include "ocudu/adt/static_vector.h"
 #include "ocudu/support/math/bit_ops.h"
 #include "ocudu/support/math/math_utils.h"
 #include "ocudu/support/ocudu_assert.h"
 #include "fmt/format.h"
+#include <algorithm>
 #include <cinttypes>
-#include <string>
 
 namespace ocudu {
 
@@ -19,6 +21,142 @@ namespace detail {
 struct default_bounded_bitset_tag {};
 
 } // namespace detail
+
+namespace bounded_bitset_detail {
+
+/// Number of bits held by a single word of a bounded_bitset, regardless of its template parameters.
+inline constexpr size_t bits_per_word = 8U * sizeof(uint64_t);
+
+/// Index of the word that holds bit position \c bitidx.
+constexpr size_t get_word_idx(size_t bitidx) noexcept
+{
+  return bitidx / bits_per_word;
+}
+
+/// Transform predicate that computes, for a word index, the mask of bits (within that word) that fall inside
+/// [start, stop).
+///
+/// \tparam LowestInfoBitIsMSB Bit index order in memory. See \c bounded_bitset for more details.
+template <bool LowestInfoBitIsMSB>
+struct word_mask_functor {
+  /// Value yielded by the range: the index of a word intersecting [start, stop) and its selected-bit mask.
+  struct value_type {
+    size_t   word_idx;
+    uint64_t mask;
+  };
+
+  size_t start_word;
+  size_t end_word;
+  size_t startmod;
+  size_t stopmod;
+  size_t tail_unused;
+
+  value_type operator()(size_t idx) const noexcept
+  {
+    uint64_t mask = ~static_cast<uint64_t>(0);
+    if (idx == start_word and startmod != 0) {
+      if constexpr (LowestInfoBitIsMSB) {
+        mask &= mask_msb_zeros<uint64_t>(startmod);
+      } else {
+        mask &= mask_lsb_zeros<uint64_t>(startmod);
+      }
+    }
+    if (idx == end_word - 1 and stopmod != 0) {
+      if constexpr (LowestInfoBitIsMSB) {
+        mask &= mask_lsb_zeros<uint64_t>(tail_unused);
+      } else {
+        mask &= mask_msb_zeros<uint64_t>(tail_unused);
+      }
+    }
+    return {idx, mask};
+  }
+};
+
+/// \brief Base class of \c bounded_bitset holding the current bitset size and the operations that depend solely on
+/// it and/or on the bit index order (\c LowestInfoBitIsMSB), but not on the bitset capacity.
+///
+/// \tparam LowestInfoBitIsMSB Bit index order in memory. See \c bounded_bitset for more details.
+template <bool LowestInfoBitIsMSB>
+class base_bounded_bitset
+{
+public:
+  constexpr base_bounded_bitset() = default;
+  constexpr explicit base_bounded_bitset(size_t cur_size_) noexcept : cur_size(cur_size_) {}
+
+  static constexpr bool bit_order() noexcept { return LowestInfoBitIsMSB; }
+
+  /// Current size of the bounded_bitset in bits.
+  OCUDU_FORCE_INLINE constexpr size_t size() const noexcept { return cur_size; }
+
+  /// Returns true if the bounded_bitset size is 0.
+  OCUDU_FORCE_INLINE constexpr bool empty() const noexcept { return size() == 0; }
+
+protected:
+  /// Number of words currently in use.
+  OCUDU_FORCE_INLINE constexpr size_t nof_words_() const noexcept { return divide_ceil(size(), bits_per_word); }
+
+  constexpr void assert_within_bounds_(size_t pos, bool strict) const noexcept
+  {
+    ocudu_assert(pos < size() or (not strict and pos == size()),
+                 "ERROR: index='{}' is out-of-bounds for bitset of size='{}'",
+                 pos,
+                 size());
+  }
+
+  constexpr void assert_range_bounds_(size_t startpos, size_t endpos) const noexcept
+  {
+    ocudu_assert(startpos <= endpos and endpos <= size(),
+                 "ERROR: range ['{}', '{}') out-of-bounds for bitsize of size='{}'",
+                 startpos,
+                 endpos,
+                 size());
+  }
+
+  OCUDU_FORCE_INLINE size_t convert_bitpos_(size_t bitpos) const noexcept
+  {
+    if constexpr (LowestInfoBitIsMSB) {
+      return bits_per_word - 1 - (bitpos % bits_per_word);
+    } else {
+      return bitpos;
+    }
+  }
+
+  OCUDU_FORCE_INLINE static constexpr uint64_t maskbit(size_t pos) noexcept
+  {
+    if constexpr (LowestInfoBitIsMSB) {
+      return static_cast<uint64_t>(1U) << (bits_per_word - 1 - (pos % bits_per_word));
+    } else {
+      return static_cast<uint64_t>(1U) << (pos % bits_per_word);
+    }
+  }
+
+  /// \brief Returns a range that enumerates, for a bit interval [start, stop), the indices of the words that
+  /// intersect the interval, together with the mask of bits (within each word) that fall inside it.
+  ///
+  /// \param start first bit index of the bounded_bitset.
+  /// \param stop end bit index of the bounded_bitset.
+  auto make_word_mask_range(size_t start, size_t stop) const noexcept
+  {
+    ocudu_assert(start <= stop and stop <= size(),
+                 "ERROR: range ['{}', '{}') out-of-bounds for bitsize of size='{}'",
+                 start,
+                 stop,
+                 size());
+    const size_t start_word  = get_word_idx(start);
+    const size_t end_word    = start == stop ? start_word : get_word_idx(stop - 1) + 1;
+    const size_t startmod    = start % bits_per_word;
+    const size_t stopmod     = stop % bits_per_word;
+    const size_t tail_unused = stopmod == 0 ? 0 : bits_per_word - stopmod;
+
+    return views::transform(
+        views::iota(start_word, end_word),
+        word_mask_functor<LowestInfoBitIsMSB>{start_word, end_word, startmod, stopmod, tail_unused});
+  }
+
+  size_t cur_size = 0;
+};
+
+} // namespace bounded_bitset_detail
 
 /// \brief Represents a dynamically-sized bitset with an upper bound capacity of N bits.
 ///
@@ -51,23 +189,23 @@ struct default_bounded_bitset_tag {};
 /// Bit) corresponds to either the LSB or MSB of the bitset. Note that this argument has an effect on the underlying
 /// bitset memory layout.
 template <size_t N, bool LowestInfoBitIsMSB = false, typename Tag = detail::default_bounded_bitset_tag>
-class bounded_bitset
+class bounded_bitset : public bounded_bitset_detail::base_bounded_bitset<LowestInfoBitIsMSB>
 {
   using word_t                          = uint64_t;
-  static constexpr size_t bits_per_word = 8U * sizeof(word_t);
+  static constexpr size_t bits_per_word = bounded_bitset_detail::bits_per_word;
+  using base_t                          = bounded_bitset_detail::base_bounded_bitset<LowestInfoBitIsMSB>;
 
 public:
+  using base_t::bit_order;
+  using base_t::empty;
+  using base_t::size;
+
   constexpr bounded_bitset() = default;
 
-  constexpr explicit bounded_bitset(size_t cur_size_) : cur_size(cur_size_)
+  constexpr explicit bounded_bitset(size_t cur_size_) noexcept : base_t(cur_size_)
   {
     report_fatal_error_if_not(cur_size_ <= max_size(),
                               "The bounded_bitset current size cannot exceed its maximum size");
-  }
-
-  constexpr bounded_bitset(const bounded_bitset& other) noexcept : cur_size(other.cur_size)
-  {
-    std::copy(other.buffer.begin(), other.buffer.begin() + nof_words_(), buffer.begin());
   }
 
   /// \brief Constructs a bitset using iterators.
@@ -95,7 +233,7 @@ public:
   /// The constructed bitset size is equal to \c values size. The values in the list are mapped one to one.
   ///
   /// \param[in] values Boolean initializer list.
-  constexpr bounded_bitset(const std::initializer_list<const bool>& values)
+  constexpr bounded_bitset(const std::initializer_list<const bool>& values) noexcept
   {
     resize(values.size());
     auto it = values.begin();
@@ -105,26 +243,8 @@ public:
     }
   }
 
-  constexpr bounded_bitset& operator=(const bounded_bitset& other) noexcept
-  {
-    if (this != &other) {
-      // In case of shrink, reset erased bits.
-      const size_t other_nof_words = other.nof_words_();
-      const size_t this_nof_words  = nof_words_();
-      ocudu_assume(other_nof_words <= buffer.size());
-      ocudu_assume(this_nof_words <= buffer.size());
-      // Note: We use < comparison because other can be larger than this.
-      for (size_t i = other_nof_words; i < this_nof_words; ++i) {
-        buffer[i] = static_cast<word_t>(0);
-      }
-      cur_size = other.cur_size;
-      std::copy(other.buffer.begin(), other.buffer.begin() + other_nof_words, buffer.begin());
-    }
-    return *this;
-  }
-
   template <typename BoundedBitSet>
-  BoundedBitSet convert_to() const
+  BoundedBitSet convert_to() const noexcept
   {
     static_assert(BoundedBitSet::max_size() == max_size() and BoundedBitSet::bit_order() == bit_order(),
                   "Conversion only supported for same N and LowestInfoBitIsMSB");
@@ -134,20 +254,12 @@ public:
     return ret;
   }
 
-  static constexpr bool bit_order() noexcept { return LowestInfoBitIsMSB; }
-
   /// Capacity of the bounded_bitset in bits.
   static constexpr size_t max_size() noexcept { return N; }
 
-  /// Current size of the bounded_bitset in bits.
-  OCUDU_FORCE_INLINE constexpr size_t size() const noexcept { return cur_size; }
-
-  /// Returns true if the bounded_bitset size is 0.
-  OCUDU_FORCE_INLINE constexpr bool empty() const noexcept { return size() == 0; }
-
   /// \brief Resize of the bounded_bitset. If <tt> new_size > max_size() </tt>, an assertion is triggered. The newly
   /// created are set to zero.
-  constexpr void resize(size_t new_size)
+  constexpr void resize(size_t new_size) noexcept
   {
     if (new_size == cur_size) {
       return;
@@ -171,7 +283,7 @@ public:
   /// \brief Set bit with provided index to either true or false. Assertion is triggered if pos >= max_size().
   /// \param[in] pos Position in bitset.
   /// \param[in] val Value to set the bit.
-  void set(size_t pos, bool val)
+  void set(size_t pos, bool val) noexcept
   {
     assert_within_bounds_(pos, true);
     set_(pos, val);
@@ -179,7 +291,7 @@ public:
 
   /// \brief Set bit with provided index to true. Assertion is triggered if pos >= N.
   /// \param[in] pos Position in bitset.
-  void set(size_t pos)
+  void set(size_t pos) noexcept
   {
     assert_within_bounds_(pos, true);
     set_(pos);
@@ -187,7 +299,7 @@ public:
 
   /// \brief Set bit with provided index to false. Assertion is triggered if pos >= N.
   /// \param[in] pos Position in bitset.
-  void reset(size_t pos)
+  void reset(size_t pos) noexcept
   {
     assert_within_bounds_(pos, true);
     reset_(pos);
@@ -217,7 +329,7 @@ public:
   /// \brief Appends a bit with value \c val to the set.
   ///
   /// Assertion is triggered if the resultant size exceeds the maximum size of the bitset.
-  void push_back(bool val)
+  void push_back(bool val) noexcept
   {
     size_t bitpos = size();
     resize(bitpos + 1);
@@ -231,7 +343,7 @@ public:
   ///
   /// Assertion is triggered if the resultant size exceeds the maximum size of the bitset.
   template <typename Integer>
-  void push_back(Integer val, unsigned nof_bits)
+  void push_back(Integer val, unsigned nof_bits) noexcept
   {
     static_assert(std::is_unsigned_v<Integer>, "push_back only works for unsigned integers");
     unsigned bitpos = size();
@@ -247,7 +359,7 @@ public:
   /// finishing with the most significant bit.
   /// \remark An assertion is triggered if the bit range exceed the set size.
   template <typename Integer = unsigned>
-  Integer extract(unsigned startpos, unsigned nof_bits) const
+  Integer extract(unsigned startpos, unsigned nof_bits) const noexcept
   {
     static_assert(std::is_unsigned_v<Integer>, "Extract only works for unsigned integers");
     ocudu_assert(nof_bits <= sizeof(Integer) * 8,
@@ -282,7 +394,7 @@ public:
   /// \remark The current implementation supports only a bitset containing one word. An assertion is triggered if \c
   /// other contains more than one word.
   template <unsigned long Factor>
-  bounded_bitset<Factor * N> kronecker_product(const bounded_bitset<Factor>& other) const
+  bounded_bitset<Factor * N> kronecker_product(const bounded_bitset<Factor>& other) const noexcept
   {
     static_assert(Factor <= bits_per_word,
                   "The current algorithm does not support a filter containing more than one word.");
@@ -344,7 +456,7 @@ public:
   /// \brief Check if bit with provided index is set to true.
   /// \param[in] pos Position in bitset.
   /// \return Returns true if bit at position pos is set.
-  [[nodiscard]] constexpr bool test(size_t pos) const
+  [[nodiscard]] constexpr bool test(size_t pos) const noexcept
   {
     assert_within_bounds_(pos, true);
     return test_(pos);
@@ -352,7 +464,7 @@ public:
 
   /// \brief Toggle the value at position pos. Assertion is triggered if pos >= N.
   /// \param[in] pos Position in bitset.
-  void flip(size_t pos)
+  void flip(size_t pos) noexcept
   {
     assert_within_bounds_(pos, true);
     if (test(pos)) {
@@ -378,16 +490,15 @@ public:
   /// \param[in] endpos End bit index (excluding) where the bits stop being set.
   /// \param[in] value Set bit range values to either true or false.
   /// \return Returns a reference to this object.
-  bounded_bitset& fill(size_t startpos, size_t endpos, bool value = true)
+  bounded_bitset& fill(size_t startpos, size_t endpos, bool value = true) noexcept
   {
-    find_first_word_(*this, startpos, endpos, [value](word_t& w, const word_t& mask) {
+    for (const auto& [word_idx, mask] : make_word_mask_range(startpos, endpos)) {
       if (value) {
-        w |= mask;
+        buffer[word_idx] |= mask;
       } else {
-        w &= ~mask;
+        buffer[word_idx] &= ~mask;
       }
-      return false;
-    });
+    }
     return *this;
   }
 
@@ -397,7 +508,7 @@ public:
   /// \param[in] startpos The bit index where the subview starts.
   /// \param[in] endpos The bit index where the subview stops.
   template <size_t N2 = N, typename NewTag = Tag>
-  bounded_bitset<N2, LowestInfoBitIsMSB, NewTag> slice(size_t startpos, size_t endpos) const
+  bounded_bitset<N2, LowestInfoBitIsMSB, NewTag> slice(size_t startpos, size_t endpos) const noexcept
   {
     bounded_bitset<N2, LowestInfoBitIsMSB, NewTag> sliced(endpos - startpos);
     const unsigned                                 start_word = startpos / bits_per_word;
@@ -446,23 +557,21 @@ public:
   /// \return Returns the lowest found bit index or -1 in case no bit was found with the provided value argument.
   int find_lowest(size_t startpos, size_t endpos, bool value = true) const noexcept
   {
-    int pos = -1;
-    find_first_word_(*this, startpos, endpos, [this, value, &pos](const word_t& word_ref, const word_t& mask) {
-      word_t w = value ? word_ref : ~word_ref;
+    for (const auto& [word_idx, mask] : make_word_mask_range(startpos, endpos)) {
+      word_t w = value ? buffer[word_idx] : ~buffer[word_idx];
       w &= mask;
       if (w != 0) {
         // Found bit. Store its position.
-        pos = (&word_ref - buffer.data()) * bits_per_word;
+        int pos = static_cast<int>(word_idx * bits_per_word);
         if constexpr (LowestInfoBitIsMSB) {
           pos += convert_bitpos_(find_first_msb_one(w));
         } else {
           pos += find_first_lsb_one(w);
         }
-        return true;
+        return pos;
       }
-      return false;
-    });
-    return pos;
+    }
+    return -1;
   }
 
   /// \brief Executes a function for all \c true (or all \c false) bits in the given bitset interval.
@@ -609,12 +718,14 @@ public:
 
   /// \brief Checks if all bits within a bit index range are set to 1.
   /// \return Returns true if all the bits within the range are 1.
-  bool all(size_t start, size_t stop) const
+  bool all(size_t start, size_t stop) const noexcept
   {
-    bool not_all_found = find_first_word_(*this, start, stop, [](const word_t& word, const word_t& mask) {
-      return (word | ~mask) != ~static_cast<word_t>(0);
-    });
-    return !not_all_found;
+    for (const auto& [word_idx, mask] : make_word_mask_range(start, stop)) {
+      if ((buffer[word_idx] | ~mask) != ~static_cast<word_t>(0)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// \brief Finds the highest bit with value set to the value passed as argument.
@@ -683,11 +794,34 @@ public:
 
   /// \brief Checks if at least one bit in the bitset is set to 1 within a bit index range.
   /// \return Returns true if at least one bit equal to 1 was found within the range.
-  bool any(size_t start, size_t stop) const
+  bool any(size_t start, size_t stop) const noexcept
   {
-    bool any_found = find_first_word_(
-        *this, start, stop, [](const word_t& w, const word_t& mask) { return (w & mask) != static_cast<word_t>(0); });
-    return any_found;
+    for (const auto& [word_idx, mask] : make_word_mask_range(start, stop)) {
+      if ((buffer[word_idx] & mask) != static_cast<word_t>(0)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// \brief Checks if all bits set to 1 in this bitset, within a bit index range, are also set to 1 in "other".
+  /// \param[in] other Bitset to compare against. Must have the same size as this bitset.
+  /// \param[in] start Starting bit index of the range (included).
+  /// \param[in] stop End bit index of the range (excluded).
+  /// \return Returns true if this bitset restricted to [start, stop) is a subset of "other", false otherwise.
+  bool is_subset_of(const bounded_bitset& other, size_t start, size_t stop) const noexcept
+  {
+    ocudu_assert(other.size() == size(),
+                 "ERROR: is_subset_of called for bitsets of different sizes ('{}'!='{}')",
+                 size(),
+                 other.size());
+    // A bit set in "this" but not in "other" (within the mask) breaks the subset relation.
+    for (const auto& [word_idx, mask] : make_word_mask_range(start, stop)) {
+      if ((buffer[word_idx] & ~other.buffer[word_idx] & mask) != static_cast<word_t>(0)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// \brief Checks if at no bit in the bitset is set to 1.
@@ -768,7 +902,7 @@ public:
   /// \brief Applies bitwise OR operation lhs |= rhs.
   /// \param[in] other Bitset which corresponds to the rhs of the operation.
   /// \return This object updated after the bitwise OR operation.
-  bounded_bitset& operator|=(const bounded_bitset& other)
+  bounded_bitset& operator|=(const bounded_bitset& other) noexcept
   {
     ocudu_assert(other.size() == size(),
                  "ERROR: operator|= called for bitsets of different sizes ('{}'!='{}')",
@@ -783,7 +917,7 @@ public:
   /// \brief Applies bitwise AND operation lhs &= rhs.
   /// \param[in] other Bitset which corresponds to the rhs of the operation.
   /// \return This object updated after the bitwise AND operation.
-  bounded_bitset& operator&=(const bounded_bitset& other)
+  bounded_bitset& operator&=(const bounded_bitset& other) noexcept
   {
     ocudu_assert(other.size() == size(),
                  "ERROR: operator&= called for bitsets of different sizes ('{}'!='{}')",
@@ -807,7 +941,7 @@ public:
   /// \brief Conversion of bounded_bitset to unsigned integer of 64 bits. If bitset size is larger than 64 bits, an
   /// assertion is triggered.
   /// \return Unsigned integer representation of the bounded_bitset.
-  uint64_t to_uint64() const
+  uint64_t to_uint64() const noexcept
   {
     ocudu_assert(nof_words_() == 1, "ERROR: cannot convert bitset of size='{}' to uint64_t", size());
     if constexpr (LowestInfoBitIsMSB) {
@@ -820,7 +954,7 @@ public:
   /// \brief Conversion of unsigned integer of 64 bits to bounded_bitset. If passed bitmap doesn't fit in the bitset,
   /// an assertion is triggered.
   /// \param[in] v Integer bitmap that is going to be stored in the bitset.
-  void from_uint64(uint64_t v)
+  void from_uint64(uint64_t v) noexcept
   {
     ocudu_assert(nof_words_() == 1, "ERROR: cannot convert bitset of size='{}' to uint64_t", size());
     ocudu_assert((size() == 64U) || (v < (static_cast<uint64_t>(1U) << size())),
@@ -842,7 +976,7 @@ public:
   /// bitset size (in bits) divided by \c sizeof(UnsignedInteger) * 8U (the number of bits per integer).
   /// \return Returns the number of positions of \c packed_bits that were written during the function call.
   template <typename UnsignedInteger>
-  size_t to_packed_bits(span<UnsignedInteger> packed_bits) const
+  size_t to_packed_bits(span<UnsignedInteger> packed_bits) const noexcept
   {
     static_assert(sizeof(UnsignedInteger) <= sizeof(word_t), "ERROR: provided array type is too large");
     static_assert(std::is_unsigned_v<UnsignedInteger>, "Only unsigned integers are supported");
@@ -890,7 +1024,7 @@ public:
   /// unsigned integer. \param[in] unpacked_bits Array where the unpacked bits will be stored. The array size must be
   /// equal or larger than the bitset size (in bits). \return Returns the number of bits packed.
   template <typename UnsignedInteger>
-  void to_unpacked_bits(span<UnsignedInteger> unpacked_bits) const
+  void to_unpacked_bits(span<UnsignedInteger> unpacked_bits) const noexcept
   {
     static_assert(std::is_unsigned_v<UnsignedInteger>, "Only unsigned integers are supported");
     ocudu_assert(size() == unpacked_bits.size(),
@@ -910,7 +1044,7 @@ public:
   ///
   /// \param[in] value Selects the bits whose positions are returned. Set to \c true to find ones, \c false for zeros.
   /// \return A list containing the bit positions.
-  static_vector<size_t, N> get_bit_positions(bool value = true) const
+  static_vector<size_t, N> get_bit_positions(bool value = true) const noexcept
   {
     static_vector<size_t, N> positions;
 
@@ -936,13 +1070,20 @@ private:
   friend class bounded_bitset;
   friend struct fmt::formatter<bounded_bitset<N, LowestInfoBitIsMSB, Tag>>;
 
+  using base_t::assert_range_bounds_;
+  using base_t::assert_within_bounds_;
+  using base_t::convert_bitpos_;
+  using base_t::cur_size;
+  using base_t::make_word_mask_range;
+  using base_t::maskbit;
+  using base_t::nof_words_;
+
   // Capacity of the underlying array in number of words.
   static constexpr size_t max_nof_words_() noexcept { return (N + bits_per_word - 1) / bits_per_word; }
 
   std::array<word_t, max_nof_words_()> buffer{};
-  size_t                               cur_size = 0;
 
-  constexpr void sanitize_()
+  constexpr void sanitize_() noexcept
   {
     const size_t n = size() % bits_per_word;
     if (n != 0) {
@@ -952,15 +1093,6 @@ private:
       } else {
         buffer[nwords - 1] &= ~((~static_cast<word_t>(0)) << n);
       }
-    }
-  }
-
-  OCUDU_FORCE_INLINE size_t convert_bitpos_(size_t bitpos) const noexcept
-  {
-    if constexpr (LowestInfoBitIsMSB) {
-      return bits_per_word - 1 - (bitpos % bits_per_word);
-    } else {
-      return bitpos;
     }
   }
 
@@ -994,86 +1126,6 @@ private:
     buffer[word_idx] &= ~maskbit(bitpos);
   }
 
-  /// Number of words currently in use.
-  OCUDU_FORCE_INLINE constexpr size_t nof_words_() const noexcept { return divide_ceil(size(), bits_per_word); }
-
-  constexpr size_t word_idx_(size_t bitidx) const { return bitidx / bits_per_word; }
-
-  constexpr void assert_within_bounds_(size_t pos, bool strict) const noexcept
-  {
-    ocudu_assert(pos < size() or (not strict and pos == size()),
-                 "ERROR: index='{}' is out-of-bounds for bitset of size='{}'",
-                 pos,
-                 size());
-  }
-
-  constexpr void assert_range_bounds_(size_t startpos, size_t endpos) const noexcept
-  {
-    ocudu_assert(startpos <= endpos and endpos <= size(),
-                 "ERROR: range ['{}', '{}') out-of-bounds for bitsize of size='{}'",
-                 startpos,
-                 endpos,
-                 size());
-  }
-
-  OCUDU_FORCE_INLINE static constexpr word_t maskbit(size_t pos) noexcept
-  {
-    if constexpr (LowestInfoBitIsMSB) {
-      return static_cast<word_t>(1U) << (bits_per_word - 1 - (pos % bits_per_word));
-    } else {
-      return static_cast<word_t>(1U) << (pos % bits_per_word);
-    }
-  }
-
-  /// \brief Finds first word, aka integer bitmap, within the provided bit index bounds for which the provided
-  /// callback returns true. This helper function iterates through the bounded_bitset on a word-by-word basis. Note
-  /// that operations over words are generally faster than operations over individual bits. For each iterated word, a
-  /// mask of the selected bits is computed (which depends on the provided "start" and "stop" bit indexes), and the
-  /// provided callback is invoked. The callback receives as arguments the word index and the selected-bit mask. If
-  /// the callback returns true, the iteration stops and the function returns true.
-  ///
-  /// \param self Reference to the bounded_bitset object, preserving constness/mutability of the caller.
-  /// \param start first bit index of the bounded_bitset.
-  /// \param stop end bit index of the bounded_bitset.
-  /// \param pred Predicate functor with signature "bool(word_t&, word_t active_mask)" called for
-  /// each word of the bitset. When this callback returns true, the iteration is stopped.
-  /// \return true if the provided callback returns true for a given word. False otherwise.
-  template <typename Self, typename C>
-  static bool find_first_word_(Self& self, size_t start, size_t stop, const C& pred)
-  {
-    self.assert_range_bounds_(start, stop);
-    if (start == stop) {
-      return false;
-    }
-    const size_t startmod    = start % bits_per_word;
-    const size_t stopmod     = stop % bits_per_word;
-    const size_t start_word  = self.word_idx_(start);
-    const size_t end_word    = self.word_idx_(stop - 1) + 1; // one past the last touched word
-    const size_t tail_unused = (stopmod == 0) ? 0 : bits_per_word - stopmod;
-
-    for (size_t i = start_word; i < end_word; ++i) {
-      word_t mask = ~static_cast<word_t>(0);
-      if (i == start_word && startmod != 0) {
-        if constexpr (LowestInfoBitIsMSB) {
-          mask &= mask_msb_zeros<word_t>(startmod);
-        } else {
-          mask &= mask_lsb_zeros<word_t>(startmod);
-        }
-      }
-      if (i == end_word - 1 && stopmod != 0) {
-        if constexpr (LowestInfoBitIsMSB) {
-          mask &= mask_lsb_zeros<word_t>(tail_unused);
-        } else {
-          mask &= mask_msb_zeros<word_t>(tail_unused);
-        }
-      }
-      if (pred(self.buffer[i], mask)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /// \brief Formatting helper to convert bitset to string of bits.
   /// \tparam OutputIt Output fmt memory buffer type.
   /// \param[out] mem_buffer Fmt memory buffer.
@@ -1087,8 +1139,6 @@ private:
 
     reverse = reverse ^ LowestInfoBitIsMSB;
 
-    std::string s;
-    s.assign(size(), '0');
     if (!reverse) {
       for (size_t i = size(); i != 0; --i) {
         fmt::format_to(mem_buffer, "{}", test(i - 1) ? '1' : '0');
