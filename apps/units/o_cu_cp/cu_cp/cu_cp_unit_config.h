@@ -149,6 +149,23 @@ struct cu_cp_unit_cell_config_item {
   // TODO: Add optional SSB parameters.
 };
 
+/// \brief Logical cell configuration item, parsed by the CU-CP from the cells section.
+///
+/// In the gnb application the cells section is shared with the DU: the CU-CP parses only the keys below and
+/// ignores the DU-only keys (and vice versa), so a cell is declared once for both units. The NR Cell
+/// Identity is derived as gnb_id concatenated with sector_id, matching the DU's NCI derivation.
+struct cu_cp_unit_logical_cell_config {
+  /// Sector ID (4-14 bits), concatenated with the gNB Id to form the NCI. Auto-derived when unset, using the
+  /// same rule as the DU (sequential from 0, skipping explicitly set values).
+  std::optional<unsigned> sector_id;
+  /// Administrative state of the cell: "locked" (the CU-CP does not activate the cell until unlocked by
+  /// command) or "unlocked".
+  std::string admin_state = "unlocked";
+  /// Intended MIB cellBarred state (same key the DU uses for the initial MIB value; the CU-CP maintains it
+  /// at runtime via the F1AP Cells to be Barred List).
+  bool cell_barred = false;
+};
+
 /// All mobility related configuration parameters.
 struct cu_cp_unit_mobility_config {
   /// List of all cells known to the CU-CP.
@@ -460,6 +477,12 @@ struct cu_cp_unit_config {
   /// application this list is shared with the DU (parsed once from the global ntn section); the standalone CU-CP
   /// application parses it from its own ntn section.
   std::vector<ntn_satellite_config> ntn_satellites;
+  /// Logical cell configuration, parsed by the CU-CP from the cells section (shared with the DU in the gnb
+  /// application, so a cell is declared once).
+  std::vector<cu_cp_unit_logical_cell_config> cells_cfg;
+  /// Sector ID of the shared cell_cfg (default cell) section, inherited by cells that do not set their own,
+  /// mirroring the DU's common-cell inheritance so both units derive the same NCIs.
+  std::optional<unsigned> common_cell_sector_id;
 };
 
 } // namespace ocudu

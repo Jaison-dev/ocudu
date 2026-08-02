@@ -86,6 +86,14 @@ public:
   virtual byte_buffer get_packed_sib1(nr_cell_global_id_t cgi) = 0;
 };
 
+/// Info about one cell reported by a DU in the F1 Setup procedure.
+struct du_reported_cell {
+  /// Cell global id of the reported cell.
+  nr_cell_global_id_t cgi;
+  /// PCI of the reported cell, if provided.
+  std::optional<pci_t> pci;
+};
+
 /// Methods used by DU processor to notify about DU specific events.
 class du_processor_cu_cp_notifier
 {
@@ -96,6 +104,12 @@ public:
   /// \param[in] nci The cell id of the serving cell to update.
   /// \param[in] serv_cell_cfg_ The serving cell meas config to update.
   virtual bool on_cell_config_update_request(nr_cell_identity nci, const serving_cell_meas_config& serv_cell_cfg_) = 0;
+
+  /// \brief Notify the CU-CP about the cells reported by the DU in the F1 Setup procedure, so the
+  /// corresponding logical cells are realized.
+  /// \return One flag per reported cell, in order: true if the cell shall be activated, false if it shall
+  /// stay dormant (admin-locked).
+  virtual std::vector<bool> on_du_cells_reported(cu_cp_du_index_t du_index, span<const du_reported_cell> cells) = 0;
 
   /// \brief Notifies about a successful RRC UE creation.
   /// \param[in] ue_index The index of the UE.

@@ -841,6 +841,26 @@ static void configure_cli11_pdcp_args(CLI::App& app, cu_cp_unit_pdcp_config& pdc
   configure_cli11_pdcp_rx_args(*pdcp_rx_subcmd, pdcp_params.rx);
 }
 
+static void configure_cli11_logical_cell_args(CLI::App& app, cu_cp_unit_logical_cell_config& cell_params)
+{
+  add_option(app,
+             "--sector_id",
+             cell_params.sector_id,
+             "Sector ID (4-14 bits). This value is concatenated with the "
+             "gNB Id to form the NR Cell Identity (NCI). If not specified, "
+             "a unique value is automatically derived")
+      ->capture_default_str()
+      ->check(CLI::Range(0U, (1U << 14) - 1U));
+  add_option(app,
+             "--admin_state",
+             cell_params.admin_state,
+             "Administrative state of the cell: locked cells are not activated by the CU-CP until unlocked by command")
+      ->capture_default_str()
+      ->transform(CLI::IsMember({"locked", "unlocked"}, CLI::ignore_case));
+  add_option(app, "--cell_barred", cell_params.cell_barred, "Intended MIB cellBarred state of the cell")
+      ->capture_default_str();
+}
+
 static void configure_cli11_qos_args(CLI::App& app, cu_cp_unit_qos_config& qos_params)
 {
   add_option(app, "--five_qi", qos_params.five_qi, "5QI")->capture_default_str()->check(CLI::Range(0, 255));
@@ -924,6 +944,42 @@ void ocudu::configure_cli11_with_cu_cp_unit_config_schema(CLI::App& app, cu_cp_u
   // In the gnb application this reuses the same section as the DU, so the satellites are defined once.
   CLI::App* global_ntn_subcmd = add_subcommand(app, "ntn", "Global NTN configuration");
   configure_cli11_ntn_satellites_args(*global_ntn_subcmd, unit_cfg.ntn_satellites);
+
+  // Cells section, shared with the DU in the gnb application (same pattern as the qos and ntn sections): the
+  // CU-CP parses only its logical-cell keys from each entry and captures the DU-only keys. The lambda
+  // rebuilds the list from scratch on every invocation, because the DU's cell_cfg parse-complete hook
+  // re-runs the whole chained cells option.
+  auto cells_lambda = [&unit_cfg](const std::vector<std::string>& values) {
+    unit_cfg.cells_cfg.clear();
+    unit_cfg.cells_cfg.resize(values.size());
+
+    for (unsigned i = 0, e = values.size(); i != e; ++i) {
+      CLI::App subapp("Logical cell parameters", "CU-CP logical cell config, item #" + std::to_string(i));
+      subapp.config_formatter(create_yaml_config_parser());
+      // The bool overload also sets allow_extras: the captured DU-only keys of the shared section must not
+      // make the parse fail (the mode-only overload would still throw an extras error at the end of parse).
+      subapp.allow_config_extras(true);
+      configure_cli11_logical_cell_args(subapp, unit_cfg.cells_cfg[i]);
+      std::istringstream ss(values[i]);
+      subapp.parse_from_stream(ss);
+    }
+  };
+  add_option_cell(app,
+                  "--cells",
+                  cells_lambda,
+                  "Sets the cell configuration on a per cell basis. The CU-CP reads the logical cell parameters "
+                  "(sector_id, admin_state, cell_barred) of each entry.");
+
+  // The DU's cell_cfg (default cell) section may carry a sector_id inherited by every cell; parse it too so
+  // the CU-CP derives the same NCIs. add_subcommand/add_option are idempotent-shared: in the gnb application
+  // this attaches to the DU's cell_cfg section, in the standalone CU-CP application it creates it.
+  CLI::App* common_cell_subcmd = add_subcommand(app, "cell_cfg", "Default cell configuration")->configurable();
+  add_option(*common_cell_subcmd,
+             "--sector_id",
+             unit_cfg.common_cell_sector_id,
+             "Default sector ID inherited by cells that do not set their own")
+      ->capture_default_str()
+      ->check(CLI::Range(0U, (1U << 14) - 1U));
 }
 
 void ocudu::autoderive_cu_cp_parameters_after_parsing(CLI::App& app, cu_cp_unit_config& unit_cfg)
@@ -934,6 +990,28 @@ void ocudu::autoderive_cu_cp_parameters_after_parsing(CLI::App& app, cu_cp_unit_
     // set.
     if (not cell.gnb_id_bit_length.has_value()) {
       cell.gnb_id_bit_length = unit_cfg.gnb_id.bit_length;
+    }
+  }
+
+  // Mirror the DU's common-cell inheritance: a sector_id set in the shared cell_cfg section applies to every
+  // cell that does not set its own.
+  if (unit_cfg.common_cell_sector_id.has_value()) {
+    for (auto& cell : unit_cfg.cells_cfg) {
+      if (not cell.sector_id.has_value()) {
+        cell.sector_id = unit_cfg.common_cell_sector_id;
+      }
+    }
+  }
+
+  // Auto-derive missing logical cell sector IDs with the same rule the DU uses (sequential from 0, jumping
+  // over explicitly set values), so both units converge on the same NCIs for the shared cells section.
+  unsigned next_sector_id = 0;
+  for (auto& cell : unit_cfg.cells_cfg) {
+    if (not cell.sector_id.has_value()) {
+      cell.sector_id = next_sector_id;
+      next_sector_id++;
+    } else {
+      next_sector_id = std::max(next_sector_id, cell.sector_id.value() + 1);
     }
   }
 }
