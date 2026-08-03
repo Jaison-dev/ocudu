@@ -381,24 +381,28 @@ RUN --mount=type=secret,id=rh_entitlement_cert,target=/etc/pki/entitlement/entit
 # populates the bounding set for non-root processes; for caps to land in
 # the effective set after execve(), they must be declared as file caps.
 #
-#   cap_sys_nice  - SCHED_FIFO on ru_timing / tx-rx threads (DPDK real-time)
-#   cap_ipc_lock  - mlock() on DPDK hugepages
-#   cap_perfmon   - perf_event_open() RAPL energy reader (kernel >= 5.8, opt-in via metricsService.powercap.enabled)
+#   cap_sys_nice         - SCHED_FIFO on ru_timing / tx-rx threads (DPDK real-time)
+#   cap_ipc_lock         - mlock() on DPDK hugepages
+#   cap_perfmon          - perf_event_open() RAPL energy reader (kernel >= 5.8, opt-in via metricsService.powercap.enabled)
+#   cap_dac_read_search  - container runtime file/device access
+#   cap_sys_admin        - container runtime needs
 #
-# gnb/odu: DPDK real-time + hugepages + powercap metrics
+# gnb: DPDK real-time + hugepages + powercap metrics + dac_read_search/sys_admin
+# odu: DPDK real-time + hugepages + powercap metrics
 # ocu/ocucp/ocuup/ru_emulator: SYS_NICE+IPC_LOCK for non-root Kubernetes scheduling
 # When COMPONENT is empty (legacy all-binary build), set caps on all binaries that exist.
 RUN case "${COMPONENT}" in \
-      gnb|du) \
-        BIN=$([ "${COMPONENT}" = "gnb" ] && echo "gnb" || echo "odu") && \
-        setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/${BIN} && \
-        getcap /usr/local/bin/${BIN} ;; \
+      gnb) setcap cap_dac_read_search,cap_sys_admin,cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/gnb && getcap /usr/local/bin/gnb ;; \
+      du)  setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/odu && getcap /usr/local/bin/odu ;; \
       ru-emulator) setcap cap_sys_nice,cap_ipc_lock+ep /usr/local/bin/ru_emulator && getcap /usr/local/bin/ru_emulator ;; \
       cu)    setcap cap_sys_nice,cap_ipc_lock+ep             /usr/local/bin/ocu   && getcap /usr/local/bin/ocu ;; \
       cu-cp) setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/ocucp && getcap /usr/local/bin/ocucp ;; \
       cu-up) setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/ocuup && getcap /usr/local/bin/ocuup ;; \
       *) \
-        for bin in gnb odu ocucp ocuup; do \
+        for bin in gnb; do \
+            test -f /usr/local/bin/${bin} && setcap cap_dac_read_search,cap_sys_admin+ep,cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/${bin} || true; \
+        done && \
+        for bin in odu ocucp ocuup; do \
             test -f /usr/local/bin/${bin} && setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/${bin} || true; \
         done && \
         for bin in ocu ru_emulator; do \
@@ -443,7 +447,7 @@ RUN --mount=type=secret,id=rh_entitlement_cert,target=/etc/pki/entitlement/entit
     /usr/local/etc/install_uhd_dependencies.sh run
 
 RUN case "${COMPONENT}" in \
-      gnb) setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/gnb && getcap /usr/local/bin/gnb ;; \
+      gnb) setcap cap_dac_read_search,cap_sys_admin,cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/gnb && getcap /usr/local/bin/gnb ;; \
       du)  setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/odu && getcap /usr/local/bin/odu ;; \
       *)   echo "Unsupported UHD component: ${COMPONENT}" >&2; exit 1 ;; \
     esac
@@ -467,7 +471,7 @@ RUN --mount=type=secret,id=rh_entitlement_cert,target=/etc/pki/entitlement/entit
     /usr/local/etc/install_dpdk_dependencies.sh run
 
 RUN case "${COMPONENT}" in \
-      gnb)         setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/gnb && getcap /usr/local/bin/gnb ;; \
+      gnb)         setcap cap_dac_read_search,cap_sys_admin,cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/gnb && getcap /usr/local/bin/gnb ;; \
       du)          setcap cap_sys_nice,cap_ipc_lock,cap_perfmon+ep /usr/local/bin/odu && getcap /usr/local/bin/odu ;; \
       ru-emulator) setcap cap_sys_nice,cap_ipc_lock+ep /usr/local/bin/ru_emulator && getcap /usr/local/bin/ru_emulator ;; \
       *)           echo "Unsupported DPDK component: ${COMPONENT}" >&2; exit 1 ;; \
