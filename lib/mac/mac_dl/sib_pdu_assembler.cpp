@@ -436,8 +436,12 @@ void sib_pdu_assembler::save_buffers(si_version_type si_version, const mac_cell_
       continue;
     }
 
-    if (req.si_messages[i] != last_si_messages[i]) {
-      ocudu_assert(req.si_messages[i].size() == 1, "Static SI-messages must not be segmented");
+    // Static SI-messages are exactly one segment; assert before the comparison so an empty upstream entry is caught
+    // even when it happens to equal a freshly resized (empty) cache slot.
+    ocudu_assert(req.si_messages[i].size() == 1, "Static SI-messages must contain exactly one segment");
+    // Re-encode on a content change, or self-heal when the encoder slot is null, so a null encoder can never survive to
+    // broadcast zeros even if another path leaves the cache equal but the encoder unset.
+    if (!last_cfg_buffers.si_msg_encoders[i] or req.si_messages[i] != last_si_messages[i]) {
       last_si_messages[i].resize(1);
       last_si_messages[i].front()         = req.si_messages[i].front().copy();
       last_cfg_buffers.si_msg_encoders[i] = std::make_shared<static_si_msg_encoder>(req.si_messages[i].front());

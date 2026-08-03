@@ -111,7 +111,11 @@ TEST_F(sib_pdu_assembler_test, when_si_message_is_removed_then_readded_with_same
 {
   byte_buffer sib1  = make_random_pdu();
   byte_buffer pdu_a = make_random_pdu(50);
-  byte_buffer pdu_b = make_random_pdu(60);
+  // Force a non-zero byte so pdu_b can never coincidentally be all zeros; that keeps the all-zeros regression proof
+  // below (both the not-all-zeros and the equality assertion) fully deterministic.
+  std::vector<uint8_t> pdu_b_bytes = test_rng::vector_of_uniform_ints<uint8_t>(60);
+  pdu_b_bytes.front() |= 0x01;
+  byte_buffer pdu_b = byte_buffer::create(pdu_b_bytes).value();
 
   auto two_msgs = [&]() {
     std::vector<bcch_dl_sch_payload_type> v;
