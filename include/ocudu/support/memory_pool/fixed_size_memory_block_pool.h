@@ -17,6 +17,10 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef ENABLE_HUGE_PAGE_BACKING
+#include "ocudu/support/memory_pool/huge_page_allocator.h"
+#endif
+
 namespace ocudu {
 
 /**
@@ -85,7 +89,7 @@ class fixed_size_memory_block_pool
         std::min<size_t>(MAX_LOCAL_BATCH_CAPACITY, nof_blocks / block_batch_size / MAX_EXPECTED_WORKERS),
         2U)),
     // Allocate the required memory for the given number of segments and segment size.
-    allocated_memory(mblock_size * nof_blocks),
+    allocated_memory(calculate_pool_allocation_size(mblock_size, nof_blocks)),
     // Pre-reserve space in the central cache to hold all batches and avoid reallocations.
     central_mem_cache(nof_total_batches() + OVER_DIM_CENTRAL_CACHE)
   {
@@ -339,6 +343,15 @@ private:
     return &worker_cache;
   }
 
+  /// Calculate allocation size (cache and huge page aligned)
+  std::size_t calculate_pool_allocation_size(std::size_t raw_block_size, std::size_t number_of_blocks)
+  {
+    std::size_t aligned_block_size = align_to_cache_line(raw_block_size);
+    std::size_t total_raw_size = aligned_block_size * number_of_blocks;
+
+    return align_to_huge_page(total_raw_size);
+  }
+
   /// Number of batches of memory blocks stored in the pool.
   size_t nof_total_batches() const { return (nof_blocks + block_batch_size - 1) / block_batch_size; }
 
@@ -362,7 +375,11 @@ private:
   const size_t nof_blocks;
   const size_t max_local_batches;
 
+#ifdef ENABLE_HUGE_PAGE_BACKING
+  std::vector<uint8_t, huge_page_allocator<uint8_t>> allocated_memory;
+#else
   std::vector<uint8_t> allocated_memory;
+#endif
 
   moodycamel::ConcurrentQueue<free_memory_block_list> central_mem_cache;
 
