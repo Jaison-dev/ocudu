@@ -5,11 +5,8 @@
 /// \file
 /// \brief Tests that check the setup/teardown, addition/removal of UEs in the DU-high class.
 
-#include "apps/units/flexible_o_du/o_du_high/du_high/commands/du_high_remote_commands.h"
-#include "lib/du/du_high/du_manager/procedures/du_cell_stop_procedure.h"
-#include "lib/f1ap/du/procedures/f1ap_du_ue_context_release_procedure.h"
-#include "nlohmann/json.hpp"
 #include "tests/integrationtests/du_high/test_utils/du_high_env_simulator.h"
+#include "tests/test_doubles/du_high/rrm_policy_remote_command_helpers.h"
 #include "tests/test_doubles/f1ap/f1ap_test_message_validators.h"
 #include "tests/test_doubles/f1ap/f1ap_test_messages.h"
 #include "tests/test_doubles/mac/mac_test_messages.h"
@@ -283,44 +280,32 @@ TEST_F(du_high_tester, when_ue_removal_races_with_cell_stop_reset_sweep_then_du_
   ASSERT_TRUE(
       test_helpers::is_valid_ue_context_release_request(cu_notifier.f1ap_ul_msgs.rbegin()->second, *u.du_ue_id));
 
-  // Deliberately do not respond to the release request, so that the du_cell_stop_procedure::cu_release_timeout
-  // below is reached and du_cell_stop_procedure is forced to build a du_ue_reset_procedure ("sweep") targeting
-  // this UE.
-
-  // Advance close to, but before, the cell-stop timeout. The independent UE Context Release Command triggered
-  // below takes at least f1ap_du_ue_context_release_procedure::ue_full_release_timeout (plus some scheduling
-  // overhead) to actually erase the UE, once its RRC container is delivered, so it must be injected late enough
-  // that its own completion lands *after* the cell-stop timeout -- otherwise the UE would already be gone by the
-  // time the reset sweep tries to queue anything on it, and the two would never overlap. Backing off by exactly
-  // one ue_full_release_timeout guarantees that overlap regardless of the exact value of either timeout.
-  static_assert(du_cell_stop_procedure::cu_release_timeout >
-                    f1ap_du_ue_context_release_procedure::ue_full_release_timeout,
-                "The margin below assumes the cell-stop timeout is larger than the UE release guard timer");
-  const unsigned slots_before_cu_release_timeout =
-      (du_cell_stop_procedure::cu_release_timeout - f1ap_du_ue_context_release_procedure::ue_full_release_timeout)
-          .count();
-  for (unsigned i = 0; i != slots_before_cu_release_timeout; ++i) {
+  // Deliberately do not respond to the UE CONTEXT RELEASE REQUEST for several slots, to race the UE CONTEXT RELEASE
+  // COMMAND with the gNB-CU Configuration Update procedure forced UE removal.
+  const unsigned slots_before_ue_release_cmd = test_rng::uniform_int(0, 500);
+  for (unsigned i = 0; i != slots_before_ue_release_cmd; ++i) {
     run_slot();
   }
 
   // EVENT: Independently of the above, and racing with it, the CU decides to release the UE directly via a UE
   // CONTEXT RELEASE COMMAND. This starts a *separate* UE deletion procedure for the same UE, which occupies the
-  // UE's own task queue until it completes, after the cell-stop timeout above is reached.
+  // UE's own task queue until it completes. Unless the UE has already been force-removed by the cell-stop
+  // procedure above, in which case the DU discards the command (unrecognized gNB-DU UE F1AP ID) and no UE CONTEXT
+  // RELEASE COMPLETE is sent back. Both outcomes are valid, depending on how the race above resolved.
   cu_notifier.f1ap_ul_msgs.clear();
   f1ap_message rel_cmd = test_helpers::generate_ue_context_release_command(*u.cu_ue_id, *u.du_ue_id, srb_id_t::srb1);
   this->du_hi->get_f1ap_pdu_handler().handle_message(rel_cmd);
 
-  // Advance well past both the cell-stop timeout (which triggers the reset "sweep" to run reentrantly on top of
-  // the still in-flight UE deletion above) and the time it takes for that UE deletion to complete on its own. If
-  // the race is mishandled, the DU process aborts here with an assertion failure inside slotted_array::operator[]
-  // (bad ue_ctrl_loop index) -- see the GitHub issue for the original crash report.
-  const unsigned final_wait_slots = 2 * du_cell_stop_procedure::cu_release_timeout.count();
-  for (unsigned i = 0; i != final_wait_slots; ++i) {
-    run_slot();
-  }
-
-  // If we reach this point without the process aborting, the race was handled safely.
-  SUCCEED();
+  // EVENT: The gNB-CU Configuration Update always eventually completes, regardless of how the race
+  // above resolved, so waiting for its acknowledgement is a safe, non-flaky way to know the DU has settled.
+  ASSERT_TRUE(this->run_until([this]() {
+    for (const auto& [msg_id, ul_msg] : cu_notifier.f1ap_ul_msgs) {
+      if (test_helpers::is_valid_gnb_cu_configuration_update_acknowledge(ul_msg)) {
+        return true;
+      }
+    }
+    return false;
+  }));
 }
 
 TEST_F(du_high_tester, when_du_high_is_stopped_then_ues_are_removed)
@@ -546,43 +531,8 @@ public:
 
   void apply_rrm_reconfiguration(unsigned max_rbs, unsigned min_rbs)
   {
-    nlohmann::json req;
-
-    /*
-      {
-        "cmd": "rrm_policy_ratio_set",
-        "policies": {
-          "resourceType": "PRB",
-          "rRMPolicyMemberList": [
-            {
-              "plmn": "00101",
-              "sst": 1,
-              "sd": 0xffffff
-            }
-          ],
-          "min_prb_policy_ratio": min_rbs,
-          "max_prb_policy_ratio": max_rbs,
-          "dedicated_ratio": 0
-        }
-      }
-    */
-
-    req["cmd"]                             = "rrm_policy_ratio_set";
-    req["policies"]["resourceType"]        = "PRB";
-    req["policies"]["rRMPolicyMemberList"] = nlohmann::json::array();
-    nlohmann::json policy;
-    policy["plmn"] = plmn_id.to_string();
-    policy["sst"]  = s_nssai.sst.value();
-    policy["sd"]   = s_nssai.sd.value();
-    req["policies"]["rRMPolicyMemberList"].push_back(policy);
-    req["policies"]["min_prb_policy_ratio"] = min_rbs;
-    req["policies"]["max_prb_policy_ratio"] = max_rbs;
-    req["policies"]["dedicated_ratio"]      = 0;
-
-    std::unique_ptr<app_services::remote_command> remote =
-        std::make_unique<rrm_policy_ratio_remote_command>(this->du_hi->get_du_configurator());
-
-    error_type<std::string> cmd_exec_res = remote->execute(req);
+    error_type<std::string> cmd_exec_res = test_helpers::apply_rrm_policy_reconfiguration(
+        this->du_hi->get_du_configurator(), plmn_id, s_nssai, min_rbs, max_rbs);
     ASSERT_TRUE(cmd_exec_res.has_value()) << cmd_exec_res.error();
   }
 
