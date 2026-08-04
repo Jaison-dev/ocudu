@@ -67,19 +67,14 @@ cd "$FOLDER" || exit
 mkdir -p build
 cd build || exit
 
-# cppcheck workaround for codechecer 6.20.0
-echo "<?xml version='1.0' encoding='UTF-8'?><project version='1'><max-template-recursion>${CPPCHECK_MAX_TEMPLATE}</max-template-recursion></project>" >/tmp/config.cppcheck
-if ! grep -q "/tmp/config.cppcheck" /usr/local/lib/python3.10/dist-packages/codechecker_analyzer/analyzers/cppcheck/analyzer.py; then
-    sed -i "s/# TODO implement/analyzer_cmd.append('--project=\/tmp\/config.cppcheck') # TODO implement/" /usr/local/lib/python3.10/dist-packages/codechecker_analyzer/analyzers/cppcheck/analyzer.py
-fi
-
 # Publish the Code Quality report directly to the final path the CI job declares as artifacts:reports:codequality, from
 # this main script rather than an after_script step. The path carries this job's CI_JOB_ID, so it is unique per job: a
 # stale report from a previous run in a reused workspace has a different id and can never match this job's declaration,
 # which is the freshness guarantee. The report is created only by the atomic rename after validation below, so if
 # anything fails first the path never appears -- publication succeeds or fails with the main script, not with an
 # after_script step whose failure or timeout GitLab ignores. Fall back to the fixed name when CI_JOB_ID is unset (the
-# mock regression harness runs the wrapper outside CI). Clear it up front so an early exit leaves nothing behind.
+# mock regression harness runs the wrapper outside CI). Clear it up front, ahead of the cppcheck preflight, so an early
+# exit anywhere below leaves nothing behind.
 if [[ -n "${CI_JOB_ID:-}" ]]; then
     report="../${CI_JOB_ID}_code-quality-report.json"
 else
@@ -90,6 +85,32 @@ rm -f -- "$report" "$report_tmp" || {
     echo "ERROR: failed to clear Code Quality output" >&2
     exit 1
 }
+
+# cppcheck workaround for codechecer 6.20.0: patch the installed cppcheck analyzer to read the cppcheck project file.
+# Fail closed if the config cannot be written, or if the patch anchor is missing or already present more than once (e.g.
+# a CodeChecker upgrade moved or renamed it), so cppcheck cannot silently run without the intended template-recursion
+# cap. The config path is overridable (CC_CONFIG_CPPCHECK) so the regression harness can drive a preflight write
+# failure. NOTE (follow-up scope): the analyzer path is still hard-coded to python3.10 and guarded by "file exists", so
+# a Python-version or package-layout change would silently skip the patch; a later revision should discover the module
+# path (import codechecker_analyzer) and fail closed in production when it is absent.
+cppcheck_analyzer_py="/usr/local/lib/python3.10/dist-packages/codechecker_analyzer/analyzers/cppcheck/analyzer.py"
+config_cppcheck="${CC_CONFIG_CPPCHECK:-/tmp/config.cppcheck}"
+if ! echo "<?xml version='1.0' encoding='UTF-8'?><project version='1'><max-template-recursion>${CPPCHECK_MAX_TEMPLATE}</max-template-recursion></project>" >"$config_cppcheck"; then
+    echo "ERROR: failed to write $config_cppcheck" >&2
+    exit 1
+fi
+if [[ -f "$cppcheck_analyzer_py" ]]; then
+    if ! grep -q "$config_cppcheck" "$cppcheck_analyzer_py"; then
+        if ! sed -i "s|# TODO implement|analyzer_cmd.append('--project=$config_cppcheck') # TODO implement|" "$cppcheck_analyzer_py"; then
+            echo "ERROR: failed to patch CodeChecker cppcheck analyzer ($cppcheck_analyzer_py)" >&2
+            exit 1
+        fi
+    fi
+    if [[ "$(grep -c "$config_cppcheck" "$cppcheck_analyzer_py")" -ne 1 ]]; then
+        echo "ERROR: cppcheck project-file patch missing or duplicated in $cppcheck_analyzer_py" >&2
+        exit 1
+    fi
+fi
 
 # Build and run codechecker
 if [[ -z $DRYRUN ]]; then
@@ -191,6 +212,37 @@ case "$summary_rc" in
 0 | 2) ;;
 *) echo "WARNING: CodeChecker summary parse failed (exit=${summary_rc})" >&2 ;;
 esac
+
+# Generate the HTML report (best-effort debugging artifact; not part of the pass/fail gate). It runs *after* the Code
+# Quality report is published so a slow or hung HTML export can never delay or block the core report. Publish
+# atomically through a temporary directory: export into ../codechecker_html.tmp and rename it into place only after
+# "parse" returns its documented 0/2. A current-run marker is (re)created only on success, so the CI after_script
+# uploads the tree only when this run produced it and never a stale one from a reused workspace.
+html_marker="../.codechecker_html_current"
+rm -f "$html_marker" || echo "WARNING: failed to remove stale HTML marker" >&2
+html_dir=../codechecker_html
+html_tmp=../codechecker_html.tmp
+if rm -rf "$html_dir" "$html_tmp" && mkdir -p "$html_tmp"; then
+    html_rc=0
+    CodeChecker parse --trim-path-prefix "$FOLDER" -e html ./codechecker_output -o "$html_tmp" &>/dev/null || html_rc=$?
+    case "$html_rc" in
+    0 | 2)
+        if mv "$html_tmp" "$html_dir"; then
+            : >"$html_marker" || echo "WARNING: failed to write HTML marker" >&2
+        else
+            echo "WARNING: failed to publish HTML report" >&2
+            rm -rf "$html_tmp"
+        fi
+        ;;
+    *)
+        echo "WARNING: HTML report generation failed (exit=${html_rc}); discarding partial output" >&2
+        rm -rf "$html_tmp"
+        ;;
+    esac
+else
+    echo "WARNING: skipping HTML report; stale output could not be reset" >&2
+    rm -rf "$html_tmp" 2>/dev/null || true
+fi
 
 if [[ "$validate_rc" -eq 10 ]]; then
     echo "ERROR: CodeChecker reported major-or-higher findings" >&2

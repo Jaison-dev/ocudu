@@ -313,8 +313,12 @@ dco:
     - |
       # Defence-in-depth, as the very first step: remove any legacy fixed-path Code Quality report and this job's target
       # artifact before the build/analysis can fail. This is an extra guard, not the freshness guarantee -- that comes
-      # from static-analyzer.sh publishing directly to the CI_JOB_ID-stamped path, which no previous run can match.
+      # from static-analyzer.sh publishing directly to the CI_JOB_ID-stamped path, which no previous run can match. Clear
+      # the HTML tree and its current-run marker too, so a stale tree from a reused workspace cannot reach the
+      # after_script if the job fails before the wrapper runs (the wrapper also clears the marker on start).
       rm -f "${CI_PROJECT_DIR}/code-quality-report.json" "${CI_PROJECT_DIR}/${CI_JOB_ID}_code-quality-report.json"
+      rm -rf "${CI_PROJECT_DIR}/codechecker_html" "${CI_PROJECT_DIR}/codechecker-${ANALYZER}-html"
+      rm -f "${CI_PROJECT_DIR}/.codechecker_html_current"
     - |
       CPU_JOBS="$(/usr/local/bin/get_available_cores.sh 2>/dev/null || ${CI_PROJECT_DIR}/.gitlab/ci/builders/get_available_cores.sh)"
       if [ -z "${CPU_JOBS}" ] || [ "${CPU_JOBS}" -lt 1 ]; then
@@ -361,13 +365,18 @@ dco:
     # the builder image; the image only provides CodeChecker/cppcheck. This keeps fork pipelines able to run the real
     # analysis on existing images.
     - bash "${CI_PROJECT_DIR}/.gitlab/ci/builders/codechecker/static-analyzer.sh" -i /tmp/codechecker_skip --jobs ${CPU_JOBS} --analyzers ${ANALYZER} ${ANALYZER_ARGS} $CI_PROJECT_DIR
-  # No after_script promotion: static-analyzer.sh publishes the Code Quality report in the main script directly to its
-  # job-specific artifact path (${CI_JOB_ID}_code-quality-report.json) via an atomic rename, so publication succeeds or
-  # fails with the main script rather than a later after_script step whose failure or timeout GitLab ignores. The HTML
-  # debug artifact is deliberately out of this MR's scope; it returns, hardened, in the follow-up (see the description).
+  after_script:
+    # The Code Quality report is published by the main script directly to ${CI_JOB_ID}_code-quality-report.json, not
+    # here. Only the best-effort HTML debug tree is promoted here, and only when this run produced it: static-analyzer.sh
+    # writes .codechecker_html_current after a successful HTML publish, so a stale tree from a reused workspace, or one
+    # left by a run that exited early, is not uploaded. Remove the target first so mv replaces it rather than nesting.
+    - rm -rf codechecker-${ANALYZER}-html
+    - if [ -f .codechecker_html_current ] && [ -d codechecker_html ]; then mv codechecker_html codechecker-${ANALYZER}-html; fi
   artifacts: &codechecker_artifacts
     reports:
       codequality: ${CI_JOB_ID}_code-quality-report.json
+    paths:
+      - codechecker-${ANALYZER}-html${ARTIFACT_EXTRA_PATH}
     when: always
     expire_in: 10 minutes
 

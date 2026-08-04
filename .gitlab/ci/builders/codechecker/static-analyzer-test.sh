@@ -20,7 +20,7 @@ failures=0
 # presence of the published Code Quality report, and the HTML tree.
 #   $1 expected exit code
 #   $2 expected report:    y | n
-#   $3 reserved (the HTML debug artifact is out of this MR's scope; pass '-')
+#   $3 expected html tree: y | n | -   ('-' = do not check)
 #   $4 label
 # Behaviour is controlled through the CC_* environment variables.
 run_case() {
@@ -154,8 +154,9 @@ MOCK
     else
         report="$folder/code-quality-report.json"
     fi
-    local got_report=n
+    local got_report=n html=n
     [[ -f "$report" ]] && got_report=y
+    [[ -d "$folder/codechecker_html" ]] && html=y
 
     local ok=1 reason=""
     [[ "$rc" == "$exp_exit" ]] || {
@@ -166,11 +167,19 @@ MOCK
         ok=0
         reason+=" report=$got_report(exp $exp_report)"
     }
-    # A leftover temporary report is always a failure: the report is published atomically and its .tmp must never be
+    [[ "$exp_html" == "-" || "$html" == "$exp_html" ]] || {
+        ok=0
+        reason+=" html=$html(exp $exp_html)"
+    }
+    # A leftover temporary report or HTML tree is always a failure: both are published atomically and must never be
     # left behind for the "when: always" upload.
     [[ -f "${report}.tmp" ]] && {
         ok=0
         reason+=" tmp-leftover"
+    }
+    [[ -d "$folder/codechecker_html.tmp" ]] && {
+        ok=0
+        reason+=" html-tmp-leftover"
     }
     # A published report must contain exactly what the exporter wrote (no empty,
     # stale, or wrong-case content).
@@ -328,6 +337,21 @@ CC_CI_JOB_ID=4242 CC_ANALYZE_RC=3 \
     run_case 1 n - "CI_JOB_ID + analyze fails: wrapper fails, no report at the job path"
 CC_CI_JOB_ID=4242 CC_REPORT_JSON="$unknown_sev" CC_CODECLIMATE_RC=2 \
     run_case 1 n - "CI_JOB_ID + schema-invalid report: wrapper fails, no report at the job path"
+
+# cppcheck patch hardening: a preflight that cannot write its project file must fail closed before any analysis, so
+# cppcheck can never run without the intended template-recursion cap. CC_CONFIG_CPPCHECK points the write at an
+# unwritable path.
+CC_CONFIG_CPPCHECK=/dev/null/x \
+    run_case 1 n - "cppcheck preflight write fails -> fail closed, no report"
+CC_PRESEED_REPORT=1 CC_CONFIG_CPPCHECK=/dev/null/x \
+    run_case 1 n - "preseed + cppcheck preflight write fails -> cleared before preflight, no report"
+
+# HTML debug artifact: best-effort, published atomically after the Code Quality report and gated on the current-run
+# marker, so it never blocks the report and a partial/failed export is discarded rather than uploaded.
+CC_REPORT_JSON="$info_report" CC_CODECLIMATE_RC=2 CC_HTML_RC=2 \
+    run_case 0 y y "findings, HTML exporter exit 2 -> pass, HTML published atomically"
+CC_REPORT_JSON="$info_report" CC_CODECLIMATE_RC=2 CC_HTML_RC=1 \
+    run_case 0 y n "HTML export fails -> gate still passes, partial HTML discarded"
 
 echo
 if [[ "$failures" == 0 ]]; then
