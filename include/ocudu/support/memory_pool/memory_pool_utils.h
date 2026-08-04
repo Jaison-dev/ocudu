@@ -42,26 +42,24 @@ inline void* align_next(void* pos, std::size_t alignment)
   return reinterpret_cast<void*>(align_next(reinterpret_cast<std::uintptr_t>(pos), alignment));
 }
 
-/// Huge page related constants
-inline constexpr std::size_t OCUDU_HUGE_PAGE_2MB    = 2ULL * 1024 * 1024;
-inline constexpr std::size_t OCUDU_HUGE_PAGE_1GB    = 1024ULL * 1024 * 1024;
-inline constexpr std::size_t OCUDU_HUGE_CACHE_LINE  = 64ULL;
-inline constexpr std::size_t OCUDU_HUGE_PAGE_SIZE = OCUDU_HUGE_PAGE_1GB; // <=== Parse from sysfs (or set from YAML)
+/// Cache line size expression.
+inline constexpr std::size_t OCUDU_CACHE_LINE = 64ULL;
 
-/// Aligns the requested size in bytes to the cache line boundary.
-constexpr std::size_t align_to_cache_line(std::size_t size)
-{
-  return align_next(size, OCUDU_HUGE_CACHE_LINE);
-}
+/// Huge page size enum.
+enum hugepage_size { 
+  OCUDU_HUGEPAGE_2MB = 2ULL * 1024 * 1024, 
+  OCUDU_HUGEPAGE_1GB = 1024ULL * 1024 * 1024, 
+};
 
-/// Aligns the requested size in bytes to the configured huge page boundary.
-constexpr std::size_t align_to_huge_page(std::size_t size)
-{
-  return align_next(size, OCUDU_HUGE_PAGE_SIZE);
-}
-
-/// Calculates aligned pool size (malloc)
-inline std::size_t malloc_pool_aligned_size(std::size_t raw_block_size, std::size_t number_of_blocks, std::size_t block_batch_size)
+/** Following the default logic from the fixed_size_memory_block_pool Ctor
+ * 
+ * // Make sure that there are no gaps between blocks when they are allocated as paret of a single array.
+ * mblock_size(align_next(memory_block_size_, alignof(std::max_align_t))),
+ * // Make sure all batches are filled with block_batch_size blocks.
+ * nof_blocks(ceil(nof_blocks_ / (double)block_batch_size) * block_batch_size),
+ * 
+ */
+inline std::size_t optimize_blocks(std::size_t raw_block_size, std::size_t number_of_blocks, std::size_t block_batch_size)
 {
   std::size_t mblock_size = align_next(raw_block_size, alignof(std::max_align_t));
   std::size_t nof_blocks = ceil(number_of_blocks / (double)block_batch_size) * block_batch_size;
@@ -69,24 +67,24 @@ inline std::size_t malloc_pool_aligned_size(std::size_t raw_block_size, std::siz
   return mblock_size * nof_blocks;
 }
 
-/// Calculates aligned pool size (huge pages)
-inline std::size_t huge_page_pool_aligned_size(std::size_t raw_block_size, std::size_t number_of_blocks, bool cache_aligned_block = true)
+/// Aligns the block size to cache line boundary (if flag set) and the total size to huge page boundary.
+inline std::size_t align_to_hugepage(std::size_t raw_block_size, std::size_t number_of_blocks, hugepage_size hp_size, bool cache_aligned_block)
 {
   std::size_t mblock_size = 0;
   std::size_t nof_blocks = number_of_blocks;
 
   if (cache_aligned_block) {
-    mblock_size = align_to_cache_line(raw_block_size);
+    mblock_size = align_next(raw_block_size, OCUDU_CACHE_LINE);
   }
   else {
     mblock_size = raw_block_size;
   }
 
-  return align_to_huge_page(mblock_size * nof_blocks);
+  return align_next(mblock_size * nof_blocks, hp_size);
 }
 
 /// Maps the requested size in bytes to the reserved huge page region.
-inline void* map_to_huge_page_region(std::size_t aligned_size)
+inline void* map_to_hugepage_region(std::size_t aligned_size)
 {
   void *ptr = mmap(nullptr, aligned_size,
                    PROT_READ | PROT_WRITE,
@@ -101,7 +99,7 @@ inline void* map_to_huge_page_region(std::size_t aligned_size)
 }
 
 /// Unmaps the requested size in bytes from the reserved huge page region.
-inline int unmap_from_huge_page_region(void *ptr, size_t aligned_size)
+inline int unmap_from_hugepage_region(void *ptr, size_t aligned_size)
 {
   return munmap(ptr, aligned_size);
 }
