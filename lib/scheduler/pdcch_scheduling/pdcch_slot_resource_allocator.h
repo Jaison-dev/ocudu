@@ -5,6 +5,9 @@
 #pragma once
 
 #include "../support/pdcch/pdcch_mapping.h"
+#include "ocudu/adt/bounded_bitset.h"
+#include "ocudu/ran/pdcch/aggregation_level.h"
+#include "ocudu/ran/pdcch/coreset.h"
 #include "ocudu/ran/pdcch/pdcch_candidates.h"
 #include "ocudu/scheduler/result/pdcch_info.h"
 
@@ -60,6 +63,26 @@ private:
 
   /// Allocate CCEs of a given PDCCH.
   bool allocate_cce(cell_slot_resource_allocator& slot_alloc, const alloc_record& record, unsigned dci_iter_index);
+
+  /// Release the CCE grid reservation of a given PDCCH.
+  void deallocate_cce(cell_slot_resource_allocator& slot_alloc, const alloc_record& record, unsigned dci_iter_index);
+
+  /// Maximum number of CCEs a CORESET can contain (45 frequency resources x 3 symbols).
+  static constexpr unsigned MAX_NOF_CORESET_CCES =
+      pdcch_constants::MAX_NOF_FREQ_RESOURCES * pdcch_constants::MAX_CORESET_DURATION;
+
+  /// Per-aggregation-level set of candidate CCE start positions that proved unallocatable in this slot for one CORESET.
+  using unallocatable_positions_per_al = std::array<bounded_bitset<MAX_NOF_CORESET_CCES>, NOF_AGGREGATION_LEVELS>;
+
+  /// Returns the unallocatable-positions set for a given (CORESET, aggregation level), growing the storage on demand
+  /// to cover the CORESET ids in use and sizing each bitset to the CORESET's number of CCEs.
+  bounded_bitset<MAX_NOF_CORESET_CCES>& get_unallocatable_positions(const sched_coreset_config& cs_cfg,
+                                                                    aggregation_level           aggr_lvl);
+
+  /// Per-CORESET set of candidate CCE start positions that proved unallocatable in this slot, indexed by CORESET id.
+  /// Grows with the CORESETs used. Used to skip the rearrangement search for repeated futile (ncce, AL) attempts. Reset
+  /// on slot change and on PDCCH cancellation.
+  std::vector<unallocatable_positions_per_al> unallocatable_positions;
 
   /// list of grants in a given slot.
   static_vector<alloc_record, MAX_DL_PDCCH_PDUS_PER_SLOT + MAX_UL_PDCCH_PDUS_PER_SLOT> records;
