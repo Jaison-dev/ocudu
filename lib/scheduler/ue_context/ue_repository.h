@@ -17,12 +17,10 @@ namespace ocudu {
 
 /// \brief Context describing how a UE is being created, passed to \c ue_repository::add_ue.
 struct ue_creation_context {
-  /// Whether the UE starts in fallback mode, i.e. without using its dedicated configuration.
-  bool starts_in_fallback = false;
+  /// How this UE is being created; \c ue_creation_mode::skip_fallback means it does not start in fallback mode.
+  ue_creation_mode creation_mode = ue_creation_mode::skip_fallback;
   /// Slot at which UL-CCCH message was received, in case of RA-based UE creation. \c std::nullopt, otherwise.
   std::optional<slot_point> ul_ccch_slot_rx;
-  /// Whether the UE is expecting a CFRA.
-  bool cfra_enabled = false;
   /// Slot at which the PRACH preamble was received, if this UE was created following a RACH tracked by the RA
   /// scheduler. \c std::nullopt, otherwise.
   std::optional<slot_point> prach_slot_rx;
