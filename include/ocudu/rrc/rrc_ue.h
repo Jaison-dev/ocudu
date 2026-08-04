@@ -407,6 +407,11 @@ public:
   /// \param[in] sec_ctxt The new security context
   virtual void update_security_context(const security::security_context& sec_ctxt) = 0;
 
+  /// \brief Initialize the security context from one retrieved from a peer NG-RAN node. A context coming from a peer
+  /// carries KgNB*, so this selects the AS algorithms and derives the AS keys below it.
+  /// \return True on success, false if no algorithm could be selected.
+  virtual bool init_retrieved_security_context(const security::security_context& sec_ctxt) = 0;
+
   /// \brief Perform horizontal key derivation
   virtual void perform_horizontal_key_derivation(pci_t target_pci, unsigned target_ssb_arfcn) = 0;
 };

@@ -36,14 +36,35 @@ public:
   static const char* name() { return "RRC Reestablishment Procedure"; }
 
 private:
-  /// \brief Determined whether the Reestablishment Request is accepted or rejected.
-  bool is_reestablishment_accepted();
+  /// \brief Outcome of the checks against the local UE contexts.
+  enum class local_reestablishment_outcome {
+    /// A local old UE context matched and passed all checks.
+    accepted,
+    /// No local UE context matches the reestablishment identity. The UE may have come from a peer NG-RAN node, so the
+    /// context can still be retrieved over Xn.
+    context_not_found,
+    /// A local context matched but the reestablishment cannot proceed. Retrying over Xn would be pointless.
+    rejected
+  };
+
+  /// \brief Determine whether the Reestablishment Request is accepted or rejected based on the local UE contexts.
+  local_reestablishment_outcome is_local_reestablishment_accepted();
 
   /// \brief Get and verify the ShortMAC-I and update the keys.
   bool verify_security_context();
 
+  /// \brief Whether the UE context was retrieved from a peer NG-RAN node.
+  bool is_context_retrieved() const { return context_retrieval_response.success; }
+
+  /// \brief Build the request to retrieve the UE context from the peer serving the failure cell.
+  rrc_ue_context_retrieval_request make_context_retrieval_request() const;
+
   /// \brief Transfer the reestablishment context e.g. ue capabilities and update the security keys
   void transfer_reestablishment_context_and_update_keys();
+
+  /// \brief Transfer the context retrieved from the peer and set up the security keys. The peer derived KgNB* for
+  /// this node's cell before answering (TS 33.501 section 6.11), so that key is taken as it is.
+  bool transfer_retrieved_context_and_update_keys();
 
   /// \brief Instruct DU processor to create SRB1 bearer.
   void create_srb1();
@@ -76,9 +97,12 @@ private:
   rrc_transaction                         transaction;
   eager_async_task<rrc_outcome>           task;
   rrc_ue_reestablishment_context_response old_ue_reest_context;
-  bool                                    context_transfer_success     = false;
-  bool                                    context_modification_success = false;
-  cu_cp_ue_context_release_request        ue_context_release_request;
+  /// Context retrieved from a peer NG-RAN node; only set when no local old UE context matched.
+  rrc_ue_context_retrieval_response context_retrieval_response;
+  local_reestablishment_outcome     local_outcome                = local_reestablishment_outcome::rejected;
+  bool                              context_transfer_success     = false;
+  bool                              context_modification_success = false;
+  cu_cp_ue_context_release_request  ue_context_release_request;
 };
 
 } // namespace ocucp

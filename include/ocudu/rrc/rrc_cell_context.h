@@ -16,18 +16,20 @@ namespace ocudu {
 namespace ocucp {
 
 /// \brief RRC timers, see TS 38.331 section 7.1.1.
+///
+/// The values are read out of the ueTimersAndConstants of SIB1, so a zero means the cell did not report the timer.
 struct rrc_timers_t {
   /// T300: RRC Connection Establishment timer in ms. The timer starts upon transmission of RRCSetupRequest.
-  std::chrono::milliseconds t300;
+  std::chrono::milliseconds t300{0};
   /// T301: RRC Connection Re-establishment timer in ms. The timer starts upon transmission of
   /// RRCReestablishmentRequest.
-  std::chrono::milliseconds t301;
+  std::chrono::milliseconds t301{0};
   /// T310: Out-of-sync timer in ms. The timer starts upon detecting physical layer problems for the SpCell i.e. upon
   /// receiving N310 consecutive out-of-sync indications from lower layers.
-  std::chrono::milliseconds t310;
+  std::chrono::milliseconds t310{0};
   /// T311: RRC Connection Re-establishment procedure timer in ms. The timer starts upon initiating the RRC connection
   /// re-establishment procedure.
-  std::chrono::milliseconds t311;
+  std::chrono::milliseconds t311{0};
   /// T304: RRC Reconfiguration timer in ms. The UE starts this timer upon receiving the RRC Reconfiguration including
   /// reconfigurationWithSync.
   std::optional<std::chrono::milliseconds> t304;
