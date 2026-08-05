@@ -18,7 +18,8 @@
 
 namespace ocudu {
 
-enum class rx_buffer_status : uint8_t { successful = 0, already_in_use, insufficient_cb };
+/// Receive buffer reservation error types.
+enum class rx_buffer_error : uint8_t { already_in_use = 0, insufficient_cb };
 
 /// Implements a receiver buffer interface.
 class rx_buffer_impl : public unique_rx_buffer::buffer_management
@@ -33,15 +34,17 @@ private:
   /// Stores codeblock identifiers.
   static_vector<unsigned, MAX_NOF_SEGMENTS> codeblock_ids;
   /// Repetition counter - it becomes the identifier for the next reservation.
-  std::atomic<unsigned> repetition_counter = 0;
+  unsigned repetition_counter = 0;
 
   /// \brief Decodes enqueued callbacks for the next repetition.
   ///
-  /// For each codeblock assigned to this buffer, advance the repetition counter.
-  void increment_repetition()
+  /// It unlocks the sequential repetition for each codeblock assigned to this buffer.
+  ///
+  /// \param[in] retransmission Retransmission identifier that has been unlocked.
+  void on_unlock_buffer(unsigned retransmission)
   {
     for (unsigned cb_id : codeblock_ids) {
-      codeblock_pool.advance_repetition(cb_id);
+      codeblock_pool.on_unlock_repetition(cb_id, retransmission);
     }
   }
 
@@ -82,16 +85,16 @@ public:
   /// \param reset_crc      Set to true for reset the codeblock CRCs.
   /// \return The reservation status.
   /// \remark An assertion is triggered if the number of codeblocks has changed without resetting CRCs.
-  rx_buffer_status reserve(unsigned nof_codeblocks, bool reset_crc)
+  expected<unsigned, rx_buffer_error> reserve(unsigned nof_codeblocks, bool reset_crc)
   {
     if (!state_machine.on_reserve(reset_crc)) {
-      return rx_buffer_status::already_in_use;
+      return make_unexpected(rx_buffer_error::already_in_use);
     }
 
     // Early return if it is a not a new transmission.
     if (!reset_crc) {
       ocudu_assert(nof_codeblocks == codeblock_ids.size(), "Unexpected number of codeblocks.");
-      return rx_buffer_status::successful;
+      return ++repetition_counter;
     }
 
     // If the current number of codeblocks is larger than required, free the excess of codeblocks.
@@ -113,7 +116,7 @@ public:
       if (!cb_id.has_value()) {
         free();
         state_machine.on_insufficient_cb();
-        return rx_buffer_status::insufficient_cb;
+        return make_unexpected(rx_buffer_error::insufficient_cb);
       }
 
       // Append the codeblock identifier to the list.
@@ -123,16 +126,14 @@ public:
     // Resize CRCs.
     crc.resize(nof_codeblocks);
 
-    // Reset CRCs and repetition counters if necessary.
-    if (reset_crc) {
-      reset_codeblocks_crc();
-      repetition_counter = 0;
-      for (auto cb_id : codeblock_ids) {
-        codeblock_pool.reset_repetition(cb_id);
-      }
+    // Reset CRCs and repetition counters.
+    reset_codeblocks_crc();
+    repetition_counter = 0;
+    for (auto cb_id : codeblock_ids) {
+      codeblock_pool.reset_repetition(cb_id);
     }
 
-    return rx_buffer_status::successful;
+    return 0;
   }
 
   // See interface for documentation.
@@ -188,7 +189,7 @@ public:
     return codeblock_pool.get_data_bits(cb_id).first(data_size);
   }
 
-  // See interface for documentation.
+  // See the unique_rx_buffer::buffer_management interface for documentation.
   void decode_cb_in_sequence(unsigned                    retransmission,
                              unsigned                    codeblock_id,
                              rx_buffer_decoder_callback& decoder_callback) override
@@ -196,21 +197,21 @@ public:
     codeblock_pool.decode_cb_in_sequence(codeblock_ids[codeblock_id], retransmission, codeblock_id, decoder_callback);
   }
 
-  // See interface for documentation.
-  void unlock() override
+  // See the unique_rx_buffer::buffer_management interface for documentation.
+  void unlock(unsigned retransmission) override
   {
     // Decode next repetition before unlocking the FSM.
-    increment_repetition();
+    on_unlock_buffer(retransmission);
 
     // Notify unlock to the FSM.
     state_machine.on_unlock();
   }
 
-  // See interface for documentation.
-  void release() override
+  // See the unique_rx_buffer::buffer_management interface for documentation.
+  void release(unsigned retransmission) override
   {
     // Decode next repetition before releasing the FSM.
-    increment_repetition();
+    on_unlock_buffer(retransmission);
 
     // Notify the release event to the state machine.
     bool released = state_machine.on_release();
@@ -224,9 +225,6 @@ public:
       state_machine.on_release_complete();
     }
   }
-
-  /// Fetches and increment the repetition identifier.
-  unsigned fetch_and_increment_repetition_id() { return repetition_counter.fetch_add(1); }
 
   /// Returns true if the buffer is free.
   bool is_free() const { return state_machine.is_available(); }

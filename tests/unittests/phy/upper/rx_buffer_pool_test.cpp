@@ -759,6 +759,54 @@ TEST(rx_buffer_pool, decode_cb_in_sequence_concurrent)
   ASSERT_EQ(decode_sequence, expected_sequence);
 }
 
+// Tests decode_cb_in_sequence() with chained callbacks.
+TEST(rx_buffer_pool, sequenced_decode_chained_callbacks)
+{
+  // Emulates pusch_decoder_impl: the codeblock task runs inline when the executor is bypassed, and ends in
+  // join_and_notify(), which unlocks the receive buffer.
+  class decoder_callback : public rx_buffer_decoder_callback
+  {
+  public:
+    explicit decoder_callback(unique_rx_buffer buffer_) : buffer(std::move(buffer_)) {}
+
+    void codeblock_decode(unsigned) override
+    {
+      unique_rx_buffer local_buffer = std::move(buffer);
+      local_buffer.unlock();
+    }
+
+    unique_rx_buffer buffer;
+  };
+
+  rx_buffer_pool_config pool_config;
+  pool_config.max_codeblock_size   = 16;
+  pool_config.nof_buffers          = 1;
+  pool_config.nof_codeblocks       = 1;
+  pool_config.expire_timeout_slots = 10;
+  pool_config.external_soft_bits   = false;
+
+  std::unique_ptr<rx_buffer_pool_controller> pool = create_rx_buffer_pool(pool_config);
+
+  // Two overlapping occasions of the same HARQ process, as in a TTI bundle. Only the first carries new data.
+  const slot_point            slot(0, 0);
+  const trx_buffer_identifier buffer_id(to_rnti(0x4601), 0);
+
+  // Create decoders for the maximum number of repetitions.
+  std::vector<decoder_callback> decoders;
+  decoders.reserve(32);
+  for (unsigned i = 0; i != 32; ++i) {
+    decoders.push_back(decoder_callback(pool->get_pool().reserve(slot, buffer_id, 1, i == 0)));
+  }
+
+  // Remove one.
+  decoders.erase(decoders.begin() + 3);
+
+  // Decode in sequence backwards.
+  for (auto it = decoders.rbegin(); it != decoders.rend(); ++it) {
+    it->buffer.decode_cb_in_sequence(0, *it);
+  }
+}
+
 // Test that covers the external_soft_bits=true constructor path.
 TEST(rx_buffer_pool, external_soft_bits)
 {
