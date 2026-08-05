@@ -308,6 +308,7 @@ public:
   std::optional<mac_ue_delete_request>                      last_ue_delete_msg{};
   std::optional<mac_dl_buffer_state_indication_message>     last_dl_bs;
   byte_buffer                                               last_pushed_ul_ccch_msg;
+  byte_buffer                                               last_msg3_mac_ces;
   std::optional<du_ue_index_t>                              last_ue_config_applied;
   wait_manual_event_tester<mac_ue_create_response>          wait_ue_create;
   wait_manual_event_tester<mac_ue_reconfiguration_response> wait_ue_reconf;
@@ -343,6 +344,12 @@ public:
   {
     last_pushed_ul_ccch_msg = std::move(pdu);
     return next_ul_ccch_msg_result;
+  }
+  bool
+  handle_msg3_mac_ces(du_ue_index_t ue_index, du_cell_index_t cell_index, slot_point slot_rx, byte_buffer pdu) override
+  {
+    last_msg3_mac_ces = std::move(pdu);
+    return true;
   }
   void handle_ue_config_applied(du_ue_index_t ue_index) override { last_ue_config_applied = ue_index; }
 

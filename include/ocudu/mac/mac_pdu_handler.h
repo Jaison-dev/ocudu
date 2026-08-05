@@ -51,6 +51,12 @@ struct ul_ccch_indication_message {
   rnti_t          tc_rnti;
   slot_point      slot_rx;
   byte_buffer     subpdu;
+  /// \brief Full Msg3 MAC PDU, set only when it carried subPDUs besides the UL-CCCH SDU.
+  ///
+  /// Those subPDUs cannot be processed when Msg3 arrives, as the UE context does not exist yet and the MAC CEs they
+  /// carry are per-UE. The PDU is handed back to MAC once the UE has been created, see
+  /// \c mac_ue_configurator::handle_msg3_mac_ces.
+  byte_buffer msg3_pdu;
 };
 
 /// Used to indicate Msg3 C-RNTI CE detection.

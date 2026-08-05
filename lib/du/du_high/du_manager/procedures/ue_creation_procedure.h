@@ -25,6 +25,9 @@ struct du_ue_creation_request {
   rnti_t tc_rnti;
   /// \brief UL-CCCH message received from the UE in Msg3. Empty if the UE is created by upper layers.
   byte_buffer ul_ccch_msg;
+  /// Full Msg3 PDU, set only when it carried subPDUs besides the UL-CCCH SDU. Handed back to MAC after UE
+  /// creation so its per-UE MAC CEs can be processed.
+  byte_buffer msg3_pdu;
   /// \brief If present, it represents the slot at which the UL-CCCH message was received in the PUSCH. Absent, when
   /// the UE is created by command from upper layers.
   std::optional<slot_point> slot_rx;

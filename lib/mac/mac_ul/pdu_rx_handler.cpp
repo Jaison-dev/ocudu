@@ -278,7 +278,7 @@ bool pdu_rx_handler::handle_mac_ce(const decoded_mac_rx_pdu& ctx, const mac_ul_s
       ta_report_ind.ue_index   = ctx.ue_index;
       ta_report_ind.rnti       = ctx.pdu_rx.rnti;
       ta_report_ind.slot_rx    = ctx.slot_rx;
-      ta_report_ind.ul_ta   = decode_ta_report(subpdu.payload());
+      ta_report_ind.ul_ta      = decode_ta_report(subpdu.payload());
       sched.handle_ul_ta_report_indication(ta_report_ind);
     } break;
     case lcid_ul_sch_t::PADDING:
@@ -329,11 +329,43 @@ bool pdu_rx_handler::handle_ccch_msg(const decoded_mac_rx_pdu& ctx, const mac_ul
     logger.warning("{}: Unable to append SDU into sub-PDU", create_prefix(ctx, sdu));
     return false;
   }
+  // Carry the whole Msg3 so that the subPDUs other than the UL-CCCH SDU can be processed once the UE exists. Their
+  // MAC CEs are per-UE, and at this point the UE context is only about to be created.
+  if (ctx.decoded_subpdus.nof_subpdus() > 1) {
+    msg.msg3_pdu = ctx.pdu_rx.pdu.copy();
+  }
+
   ccch_notifier.on_ul_ccch_msg_received(msg);
 
-  // TODO: Do not discard remaining CEs.
-  if (ctx.decoded_subpdus.nof_subpdus() > 1) {
-    logger.debug("{}: Discarding remaining subPDUs", create_prefix(ctx, sdu));
+  return true;
+}
+
+bool pdu_rx_handler::handle_msg3_mac_ces(du_ue_index_t   ue_index,
+                                         du_cell_index_t cell_index,
+                                         slot_point      slot_rx,
+                                         byte_buffer     msg3_pdu)
+{
+  const mac_ul_ue_context* ue = ue_manager.find_ue(ue_index);
+  if (ue == nullptr) {
+    logger.warning("ue={}: Discarding Msg3 MAC CEs. Cause: UE does not exist", fmt::underlying(ue_index));
+    return false;
+  }
+
+  decoded_mac_rx_pdu ctx{slot_rx, cell_index, mac_rx_pdu{ue->rnti, 0, std::move(msg3_pdu), std::nullopt}, ue_index};
+  const error_type<std::string> ret = ctx.decoded_subpdus.unpack(ctx.pdu_rx.pdu);
+  if (not ret.has_value()) {
+    logger.warning("{}: Discarding Msg3 MAC CEs. Cause: {}", create_prefix(ctx), ret.error());
+    return false;
+  }
+
+  for (const mac_ul_sch_subpdu& subpdu : ctx.decoded_subpdus) {
+    // The UL-CCCH SDU was already forwarded when Msg3 arrived, and the C-RNTI CE only applies to the pre-creation path.
+    if (subpdu.lcid().is_ccch() or subpdu.lcid() == lcid_ul_sch_t::CRNTI or subpdu.lcid() == lcid_ul_sch_t::PADDING) {
+      continue;
+    }
+    if (not handle_mac_ce(ctx, subpdu)) {
+      return false;
+    }
   }
 
   return true;

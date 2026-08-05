@@ -28,8 +28,9 @@ public:
 class mac_ul_dummy_configurer final : public mac_ul_configurator
 {
 public:
-  bool                                                                             expected_result   = true;
-  bool                                                                             ul_ccch_forwarded = false;
+  bool                                                                             expected_result        = true;
+  bool                                                                             ul_ccch_forwarded      = false;
+  bool                                                                             msg3_mac_ces_forwarded = false;
   manual_event_flag                                                                ue_created_ev;
   std::optional<mac_ue_create_request>                                             last_ue_create_request;
   std::optional<mac_ue_delete_request>                                             last_ue_delete_request;
@@ -44,6 +45,12 @@ public:
   bool             flush_ul_ccch_msg(du_ue_index_t ue_index, byte_buffer pdu) override
   {
     ul_ccch_forwarded = true;
+    return true;
+  }
+  bool
+  flush_msg3_mac_ces(du_ue_index_t ue_index, du_cell_index_t cell_index, slot_point slot_rx, byte_buffer pdu) override
+  {
+    msg3_mac_ces_forwarded = true;
     return true;
   }
   void handle_ue_config_applied(du_ue_index_t ue_index) override {}

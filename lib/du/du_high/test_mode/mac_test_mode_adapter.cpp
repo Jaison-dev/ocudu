@@ -113,6 +113,12 @@ public:
     // bypasses MAC adapter.
     return parent.mac_adapted->get_ue_configurator().handle_ul_ccch_msg(ue_index, std::move(pdu));
   }
+
+  bool
+  handle_msg3_mac_ces(du_ue_index_t ue_index, du_cell_index_t cell_index, slot_point slot_rx, byte_buffer pdu) override
+  {
+    return parent.mac_adapted->get_ue_configurator().handle_msg3_mac_ces(ue_index, cell_index, slot_rx, std::move(pdu));
+  }
   void handle_ue_config_applied(du_ue_index_t ue_index) override
   {
     // bypasses MAC adapter.

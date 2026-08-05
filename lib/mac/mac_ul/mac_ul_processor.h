@@ -40,6 +40,9 @@ public:
 
   bool flush_ul_ccch_msg(du_ue_index_t ue_index, byte_buffer ccch_pdu) override;
 
+  bool
+  flush_msg3_mac_ces(du_ue_index_t ue_index, du_cell_index_t cell_index, slot_point slot_rx, byte_buffer pdu) override;
+
   void handle_ue_config_applied(du_ue_index_t ue_index) override;
 
   /// Handles FAPI Rx_Data.Indication.
