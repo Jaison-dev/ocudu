@@ -127,6 +127,15 @@ void sched_config_manager::update_ntn_ul_ta(const sched_cell_ntn_ul_ta_update& r
   added_cells[req.cell_index]->ntn_ref_location_ul_ta = req.ref_location_ul_ta;
 }
 
+void sched_config_manager::update_reported_ul_ta(du_ue_index_t ue_index, std::chrono::microseconds ul_ta)
+{
+  if (ue_cfg_list[ue_index] == nullptr) {
+    logger.warning("ue={}: Discarding reported T_TA. Cause: UE does not exist", fmt::underlying(ue_index));
+    return;
+  }
+  ue_cfg_list[ue_index]->set_reported_ul_ta(ul_ta);
+}
+
 void sched_config_manager::rem_cell(du_cell_index_t cell_index)
 {
   const du_cell_group_index_t group_index = added_cells[cell_index]->cell_group_index;

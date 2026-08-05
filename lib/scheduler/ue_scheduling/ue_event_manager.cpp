@@ -242,6 +242,7 @@ ue_cell_event_manager::ue_cell_event_manager(ue_event_manager&          parent_,
   ev_logger(cell_ev.ev_logger),
   ev_tracer(cell_ev.cell_tracer),
   ra_ue_repo(cell_ev.ra_ue_repo),
+  cfg_mng(cell_ev.cfg_mng),
   ind_pdu_pool(std::make_unique<pdu_indication_pool>(logger)),
   dl_bo_mng(std::make_unique<ue_dl_buffer_occupancy_manager>(*this)),
   pending_events(CELL_EVENT_LIST_SIZE)
@@ -814,6 +815,9 @@ void ue_cell_event_manager::handle_ul_ta_report_indication(const ul_ta_report_in
                    ta_report->ul_ta.count(),
                    estimate.has_value() ? estimate->count() : 0);
     }
+
+    // Store it for placing this UE's uplink measurement gap window, which uses it only when the cell has no estimate.
+    cfg_mng.update_reported_ul_ta(ta_report->ue_index, ta_report->ul_ta);
 
     return event_result::processed;
   };

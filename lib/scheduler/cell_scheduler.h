@@ -24,6 +24,8 @@
 
 namespace ocudu {
 
+class sched_config_manager;
+
 /// \brief This class holds all the resources that are specific to a cell.
 /// This includes the SIB and RA scheduler objects, PDCCH scheduler object, the cell resource grid, etc.
 class cell_scheduler
@@ -32,7 +34,8 @@ public:
   explicit cell_scheduler(const scheduler_expert_config&                  sched_cfg,
                           const sched_cell_configuration_request_message& msg,
                           const cell_configuration&                       cell_cfg,
-                          ue_scheduler&                                   ue_sched);
+                          ue_scheduler&                                   ue_sched,
+                          sched_config_manager&                           cfg_mng);
 
   /// Handle a slot indication for this cell.
   void run_slot(slot_point_extended sl_tx);

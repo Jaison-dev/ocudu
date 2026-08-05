@@ -27,8 +27,9 @@ bool scheduler_impl::handle_cell_configuration_request(const sched_cell_configur
   }
 
   // Create a new cell scheduler instance.
-  cells.emplace(msg.cell_index,
-                std::make_unique<cell_scheduler>(expert_params, msg, *cell_cfg, *groups[msg.cell_group_index]));
+  cells.emplace(
+      msg.cell_index,
+      std::make_unique<cell_scheduler>(expert_params, msg, *cell_cfg, *groups[msg.cell_group_index], cfg_mng));
 
   return true;
 }

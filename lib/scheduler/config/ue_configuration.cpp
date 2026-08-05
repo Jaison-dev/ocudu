@@ -641,6 +641,10 @@ ue_cell_configuration::ue_cell_configuration(const ue_cell_configuration& other)
   multi_cells_configured(other.multi_cells_configured),
   nof_dl_ports(other.nof_dl_ports)
 {
+  // Unlike meas_gap_cfg and drx_cfg, which reconfigure() restores from the configuration request, the reported T_TA has
+  // no source outside the UE itself: it must survive the copy or it is lost until the UE reports again.
+  reported_ul_ta = other.reported_ul_ta;
+
   reconfigure(other.cell_ded);
 }
 
@@ -724,7 +728,14 @@ bool ue_cell_configuration::is_ul_enabled(slot_point ul_slot) const
     // The UE uplink is advanced by T_TA with respect to the downlink timing the gap is anchored to, so the gap has to
     // be tested at the shifted position. In an NTN cell the shift is tens of slots; ignoring it makes us grant in
     // slots where the UE drops the transmission (TS 38.321, Sections 5.4.2.2 and 5.4.4).
-    if (is_inside_ul_meas_gap(meas_gap_cfg.value(), ul_slot, cell_cfg_common.ntn_ref_location_ul_ta)) {
+    //
+    // The cell reference location estimate is preferred, as it is recomputed as the satellite moves. A UE report only
+    // refreshes while tar-Config is configured (TS 38.321, Section 5.4.8); without it the UE reports once at random
+    // access and the value then ages at tens of microseconds per second. So the report serves as the fallback for a
+    // cell that has no estimate at all, i.e. one with no reference location.
+    const std::optional<std::chrono::microseconds> ul_ta =
+        cell_cfg_common.ntn_ref_location_ul_ta.has_value() ? cell_cfg_common.ntn_ref_location_ul_ta : reported_ul_ta;
+    if (is_inside_ul_meas_gap(meas_gap_cfg.value(), ul_slot, ul_ta)) {
       return false;
     }
   }

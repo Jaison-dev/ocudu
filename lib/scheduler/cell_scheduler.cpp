@@ -9,7 +9,8 @@ using namespace ocudu;
 cell_scheduler::cell_scheduler(const scheduler_expert_config&                  sched_cfg,
                                const sched_cell_configuration_request_message& msg,
                                const cell_configuration&                       cell_cfg_,
-                               ue_scheduler&                                   ue_sched_) :
+                               ue_scheduler&                                   ue_sched_,
+                               sched_config_manager&                           cfg_mng) :
   cell_cfg(cell_cfg_),
   res_grid(cell_cfg),
   event_logger(cell_cfg.cell_index, cell_cfg.params.pci),
@@ -40,7 +41,8 @@ cell_scheduler::cell_scheduler(const scheduler_expert_config&                  s
                                                                    &metrics,
                                                                    &event_logger,
                                                                    cell_tracer.get(),
-                                                                   &ra_ue_repo});
+                                                                   &ra_ue_repo,
+                                                                   &cfg_mng});
 }
 
 void cell_scheduler::handle_si_update_request(const si_scheduling_update_request& msg)

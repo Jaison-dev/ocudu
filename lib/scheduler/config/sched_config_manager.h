@@ -121,6 +121,11 @@ public:
   /// that \c update_cell flushes off the critical path.
   void update_ntn_ul_ta(const sched_cell_ntn_ul_ta_update& req);
 
+  /// \brief Stores the uplink timing advance T_TA a UE reported for its PCell.
+  ///
+  /// \remark Must be called from the scheduler thread, as it mutates a live UE configuration.
+  void update_reported_ul_ta(du_ue_index_t ue_index, std::chrono::microseconds ul_ta);
+
   void rem_cell(du_cell_index_t cell_index);
 
   ue_config_update_event add_ue(const sched_ue_creation_request_message& cfg_req);
