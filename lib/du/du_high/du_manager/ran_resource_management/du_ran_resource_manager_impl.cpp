@@ -114,6 +114,32 @@ du_ran_resource_manager_impl::du_ran_resource_manager_impl(span<const du_cell_co
   }
 }
 
+/// \brief Configures tar-Config for a UE, enabling variation-triggered Timing Advance reporting.
+///
+/// Only an NTN cell configures it, and only for a UE that declares uplink-TA-Reporting-r17 for the band: signalling it
+/// otherwise asks for a procedure the UE does not implement. timingAdvanceSR is dropped separately when the UE cannot
+/// raise an SR for a report, as that is a distinct capability.
+static void update_tar_config(cell_group_config&           cell_grp_cfg,
+                              span<const du_cell_config>   cell_cfg_list,
+                              const ue_capability_summary& ue_caps)
+{
+  cell_grp_cfg.mcg_cfg.tar_cfg.reset();
+
+  const du_cell_config& cell_cfg = cell_cfg_list[cell_grp_cfg.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.cell_index];
+  if (not cell_cfg.ran.ntn_params.has_value() or not cell_cfg.ran.ntn_params->tar_cfg.has_value()) {
+    return;
+  }
+
+  const auto band_it = ue_caps.bands.find(cell_cfg.ran.dl_carrier.band);
+  if (band_it == ue_caps.bands.end() or not band_it->second.ul_ta_reporting_supported) {
+    return;
+  }
+
+  tar_config tar = *cell_cfg.ran.ntn_params->tar_cfg;
+  tar.sr_enabled = tar.sr_enabled and ue_caps.sr_triggered_by_ta_report_supported;
+  cell_grp_cfg.mcg_cfg.tar_cfg.emplace(tar);
+}
+
 unsigned du_ran_resource_manager_impl::get_max_nof_setup_ues(du_cell_index_t cell_index) const
 {
   const auto& cell = cell_cfg_list[cell_index];
@@ -230,6 +256,7 @@ du_ran_resource_manager_impl::update_context(du_ue_index_t                      
     pdsch_res_mng.update_resources(ue_mcg.cell_group, *u.ue_cap_manager.summary());
     pusch_res_mng.update_resources(ue_mcg.cell_group, *u.ue_cap_manager.summary());
     drx_res_mng.handle_ue_cap_update(ue_mcg.cell_group, u.ue_cap_manager.summary());
+    update_tar_config(ue_mcg.cell_group, cell_cfg_list, *u.ue_cap_manager.summary());
   }
 
   // > Update UE SRBs and DRBs.
