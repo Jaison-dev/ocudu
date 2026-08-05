@@ -7,6 +7,7 @@
 #include "lcid_ul_sch.h"
 #include "ul_bsr.h"
 #include "ul_phr.h"
+#include "ul_ta_report.h"
 #include "ocudu/adt/byte_buffer.h"
 #include "ocudu/adt/expected.h"
 #include "ocudu/adt/span.h"

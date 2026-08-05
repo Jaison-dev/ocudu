@@ -25,9 +25,16 @@ public:
     // ...
     LCID32 = 32,
 
-    /// Reserved
+    /// \brief Codepoints this MAC does not handle.
+    ///
+    /// Of TS 38.321, Table 6.2.1-2, only 37-42 and 47 are Reserved; the rest of this span is defined but unsupported
+    /// here. A supported codepoint inside the span needs carving out of is_valid_lcid(), is_ce() and sizeof_ce(), as
+    /// TIMING_ADVANCE_REPORT is.
     MIN_RESERVED = 33,
     MAX_RESERVED = 51,
+
+    /// Timing Advance Report, see TS 38.321, 6.1.3.56.
+    TIMING_ADVANCE_REPORT = 0b101100, // 44
 
     /// CCCH of 48 bits
     CCCH_SIZE_48 = 0b110100,
@@ -58,13 +65,22 @@ public:
   bool is_ccch() const { return (lcid_val == CCCH_SIZE_48 || lcid_val == CCCH_SIZE_64); }
 
   /// Whether LCID is an MAC CE
-  bool is_ce() const { return lcid_val <= PADDING and lcid_val >= BIT_RATE_QUERY; }
+  bool is_ce() const
+  {
+    // The MAC CE codepoints are contiguous from BIT_RATE_QUERY upwards, except for the Timing Advance Report, which
+    // sits at 44 among codepoints this implementation does not support.
+    return (lcid_val <= PADDING and lcid_val >= BIT_RATE_QUERY) or lcid_val == TIMING_ADVANCE_REPORT;
+  }
 
   /// Whether LCID belongs to a Radio Bearer Logical Channel
   bool is_sdu() const { return lcid_val <= LCID32 and lcid_val >= LCID1; }
 
-  /// Returns false for all reserved values in Table 6.2.1-1 and 6.2.1-2
-  bool is_valid_lcid() const { return lcid_val <= PADDING and (lcid_val < MIN_RESERVED or lcid_val > MAX_RESERVED); }
+  /// Returns false for the LCID values this implementation does not handle, see \c MIN_RESERVED.
+  bool is_valid_lcid() const
+  {
+    return lcid_val == TIMING_ADVANCE_REPORT or
+           (lcid_val <= PADDING and (lcid_val < MIN_RESERVED or lcid_val > MAX_RESERVED));
+  }
 
   /// Whether LCID subPDU has associated length field
   bool has_length_field() const
@@ -100,6 +116,8 @@ public:
       case SHORT_TRUNC_BSR:
         return 1;
       case SE_PHR:
+        return 2;
+      case TIMING_ADVANCE_REPORT:
         return 2;
       // NOTE: LONG_BSR and LONG_TRUNC_BSR are variable-sized MAC CE, not fixed-sized. Right now this function is not
       // called for these two cases.
