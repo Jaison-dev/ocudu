@@ -10,6 +10,7 @@
 #include "cameron314/concurrentqueue.h"
 #include "ocudu/adt/static_vector.h"
 #include "ocudu/support/error_handling.h"
+#include "ocudu/support/memory_pool/linear_buffer.h"
 #include "ocudu/support/memory_pool/memory_block_list.h"
 #include "ocudu/support/ocudu_assert.h"
 #include <mutex>
@@ -85,7 +86,7 @@ class fixed_size_memory_block_pool
         std::min<size_t>(MAX_LOCAL_BATCH_CAPACITY, nof_blocks / block_batch_size / MAX_EXPECTED_WORKERS),
         2U)),
     // Allocate the required memory for the given number of segments and segment size.
-    allocated_memory(mblock_size * nof_blocks),
+    allocated_memory(mblock_size, nof_blocks, true), // allocated_memory(mblock_size * nof_blocks),
     // Pre-reserve space in the central cache to hold all batches and avoid reallocations.
     central_mem_cache(nof_total_batches() + OVER_DIM_CENTRAL_CACHE)
   {
@@ -362,7 +363,7 @@ private:
   const size_t nof_blocks;
   const size_t max_local_batches;
 
-  std::vector<uint8_t> allocated_memory;
+  linear_buffer allocated_memory;
 
   moodycamel::ConcurrentQueue<free_memory_block_list> central_mem_cache;
 

@@ -5,6 +5,9 @@
 
 #include <cstdint>
 #include <sys/mman.h>
+#include <fstream>
+
+#include <iostream> // <=== Delete
 
 namespace ocudu {
 
@@ -42,8 +45,10 @@ inline void* align_next(void* pos, std::size_t alignment)
   return reinterpret_cast<void*>(align_next(reinterpret_cast<std::uintptr_t>(pos), alignment));
 }
 
-/// Cache line size expression.
+/// Cache line size expressions and related flags.
 inline constexpr std::size_t OCUDU_CACHE_LINE = 64ULL;
+inline constexpr bool OCUDU_ALIGN_BLOCK_TO_CACHE_LINE = true;
+inline constexpr bool OCUDU_ALIGN_TOTAL_TO_CACHE_LINE = true;
 
 /// Huge page size enum.
 enum hugepage_size { 
@@ -51,36 +56,35 @@ enum hugepage_size {
   OCUDU_HUGEPAGE_1GB = 1024ULL * 1024 * 1024, 
 };
 
-/** Following the default logic from the fixed_size_memory_block_pool Ctor
- * 
- * // Make sure that there are no gaps between blocks when they are allocated as paret of a single array.
- * mblock_size(align_next(memory_block_size_, alignof(std::max_align_t))),
- * // Make sure all batches are filled with block_batch_size blocks.
- * nof_blocks(ceil(nof_blocks_ / (double)block_batch_size) * block_batch_size),
- * 
- */
-inline std::size_t optimize_blocks(std::size_t raw_block_size, std::size_t number_of_blocks, std::size_t block_batch_size)
+/// Get the configured huge page size.
+inline hugepage_size get_configured_hugepage_size() 
 {
-  std::size_t mblock_size = align_next(raw_block_size, alignof(std::max_align_t));
-  std::size_t nof_blocks = ceil(number_of_blocks / (double)block_batch_size) * block_batch_size;
+  // Path to the sysfs file for the 1GB hugepages count
+  const char* sysfs_nr_1gb_hugepages_file_path = "/sys/kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages";
+  
+  // Get content of the file
+  std::size_t nr_1gb_hugepages = 0; 
+  std::ifstream(sysfs_nr_1gb_hugepages_file_path) >> nr_1gb_hugepages;
 
-  return mblock_size * nof_blocks;
+  // Either 1GB or 2MB
+  return (nr_1gb_hugepages > 0) ? OCUDU_HUGEPAGE_1GB : OCUDU_HUGEPAGE_2MB;
 }
 
-/// Aligns the block size to cache line boundary (if flag set) and the total size to huge page boundary.
-inline std::size_t align_to_hugepage(std::size_t raw_block_size, std::size_t number_of_blocks, hugepage_size hp_size, bool cache_aligned_block)
+/// Print the huge page size.
+inline void print_hugepage_size(hugepage_size hp_size) // <=== Delete
 {
-  std::size_t mblock_size = 0;
-  std::size_t nof_blocks = number_of_blocks;
-
-  if (cache_aligned_block) {
-    mblock_size = align_next(raw_block_size, OCUDU_CACHE_LINE);
+  if (hp_size == OCUDU_HUGEPAGE_1GB)
+  {
+    std::cout << "Huge page size is 1GB!" << std::endl;
   }
-  else {
-    mblock_size = raw_block_size;
+  else if (hp_size == OCUDU_HUGEPAGE_2MB)
+  {
+    std::cout << "Huge page size is 2MB!" << std::endl;
   }
-
-  return align_next(mblock_size * nof_blocks, hp_size);
+  else
+  {
+    std::cout << "Undefined huge page size!" << std::endl;
+  }
 }
 
 /// Maps the requested size in bytes to the reserved huge page region.
