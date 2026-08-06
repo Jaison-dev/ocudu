@@ -86,7 +86,7 @@ class fixed_size_memory_block_pool
         std::min<size_t>(MAX_LOCAL_BATCH_CAPACITY, nof_blocks / block_batch_size / MAX_EXPECTED_WORKERS),
         2U)),
     // Allocate the required memory for the given number of segments and segment size.
-    allocated_memory(mblock_size, nof_blocks, true), // allocated_memory(mblock_size * nof_blocks),
+    allocated_memory(mblock_size * nof_blocks, true),
     // Pre-reserve space in the central cache to hold all batches and avoid reallocations.
     central_mem_cache(nof_total_batches() + OVER_DIM_CENTRAL_CACHE)
   {

@@ -7,8 +7,6 @@
 #include <sys/mman.h>
 #include <fstream>
 
-#include <iostream> // <=== Delete
-
 namespace ocudu {
 
 /// Checks if alignment is power of 2.
@@ -68,23 +66,6 @@ inline hugepage_size get_configured_hugepage_size()
 
   // Either 1GB or 2MB
   return (nr_1gb_hugepages > 0) ? OCUDU_HUGEPAGE_1GB : OCUDU_HUGEPAGE_2MB;
-}
-
-/// Print the huge page size.
-inline void print_hugepage_size(hugepage_size hp_size) // <=== Delete
-{
-  if (hp_size == OCUDU_HUGEPAGE_1GB)
-  {
-    std::cout << "Huge page size is 1GB!" << std::endl;
-  }
-  else if (hp_size == OCUDU_HUGEPAGE_2MB)
-  {
-    std::cout << "Huge page size is 2MB!" << std::endl;
-  }
-  else
-  {
-    std::cout << "Undefined huge page size!" << std::endl;
-  }
 }
 
 /// Maps the requested size in bytes to the reserved huge page region.
