@@ -22,8 +22,6 @@ struct ntn_serving_cell_config {
   std::optional<geodetic_coordinates_t> moving_reference_location;
   /// Cell-level constant offset added to ta_common in SIB19, modelling fixed system delays (e.g. cable, processing).
   std::optional<double> ta_common_offset;
-  /// If present, overrides the epoch time SFN/subframe broadcast in SIB19. Usually not needed.
-  std::optional<epoch_time_t> epoch_time;
   /// Validity duration for UL sync assistance info in seconds. Exempt from SI change determination.
   /// Per TS 38.331, ntn-UlSyncValidityDuration is mandatory present for the serving cell in SIB19 (Cond SIB19), so
   /// this field is not optional.
@@ -49,8 +47,6 @@ struct ntn_serving_cell_config {
   std::optional<ntn_cov_enh_t> coverage_enhancements;
 
   /// Metadata fields (not directly in SIB19, used for SIB19 generation):
-  /// Offset in SFN between SIB19 transmission and epoch time.
-  std::optional<uint64_t> epoch_sfn_offset;
   /// Use ECEF state vectors (true) or ECI orbital parameters (false) for ephemeris format.
   std::optional<bool> use_state_vector;
   /// Feeder link parameters for Doppler computation (backend).
