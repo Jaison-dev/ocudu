@@ -94,7 +94,71 @@ install_docker_dependencies_fedora() {
             ;;
     esac
 
-    install_fedora_pkgs "${pkgs[@]}"
+    install_rpm_pkgs "${pkgs[@]}"
+}
+
+install_docker_dependencies_centos() {
+    local mode="${1:?}"
+    local -a pkgs=()
+
+    local -a build_pkgs=(git ca-certificates make gcc gcc-c++ pkgconf-pkg-config which)
+    # tini is not packaged on CentOS Stream 10; use catatonit. chrony is in the base image.
+    local -a run_pkgs=(curl catatonit procps-ng findutils)
+
+    case "$mode" in
+        build)
+            pkgs+=( "${build_pkgs[@]}" )
+            ;;
+        run)
+            pkgs+=( "${run_pkgs[@]}" )
+            ;;
+        *)
+            echo >&2 "Unsupported mode: $mode"
+            exit 1
+            ;;
+    esac
+
+    if [[ "$mode" == "build" ]]; then
+        install_rpm_pkgs "${pkgs[@]}"
+    else
+        install_rpm_pkgs --no-repos "${pkgs[@]}"
+    fi
+
+    if [[ "$mode" == "run" ]]; then
+        # tini is not packaged on CentOS Stream 10; entrypoints expect /usr/bin/tini.
+        ln -sf /usr/libexec/catatonit/catatonit /usr/bin/tini
+    fi
+}
+
+install_docker_dependencies_hummingbird() {
+    local mode="${1:?}"
+    local -a pkgs=()
+
+    local -a build_pkgs=(git ca-certificates make gcc gcc-c++ pkgconf-pkg-config which)
+    # tini is not packaged on Hummingbird; use catatonit. chrony comes from Fedora fallback.
+    local -a run_pkgs=(curl chrony catatonit)
+
+    case "$mode" in
+        build)
+            pkgs+=( "${build_pkgs[@]}" )
+            ;;
+        run)
+            pkgs+=( "${run_pkgs[@]}" )
+            ;;
+        *)
+            echo >&2 "Unsupported mode: $mode"
+            exit 1
+            ;;
+    esac
+
+    hummingbird_enable_fedora_repos
+    hummingbird_prepare_dnf
+    install_rpm_pkgs "${pkgs[@]}"
+
+    if [[ "$mode" == "run" ]]; then
+        # Entrypoints / OCP expect /usr/bin/tini.
+        ln -sf /usr/libexec/catatonit/catatonit /usr/bin/tini
+    fi
 }
 
 install_docker_dependencies_rhel() {
@@ -147,6 +211,12 @@ main() {
             ;;
         fedora)
             install_docker_dependencies_fedora "$mode"
+            ;;
+        centos)
+            install_docker_dependencies_centos "$mode"
+            ;;
+        hummingbird)
+            install_docker_dependencies_hummingbird "$mode"
             ;;
         *)
             echo "OS $ID not supported"

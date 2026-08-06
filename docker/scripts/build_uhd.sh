@@ -18,6 +18,7 @@ main() {
     local arch="${2:--march=native}"
     local ncores="${3:-$(nproc)}"
 
+    #dnf install -y tar gzip
     cd /tmp
     curl -L "https://github.com/EttusResearch/uhd/archive/refs/tags/v${uhd_version}.tar.gz" | tar xzf -
 
