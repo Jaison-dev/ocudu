@@ -10,6 +10,9 @@
 #include "ocudu/mac/mac_cell_manager.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/band_helper.h"
+#include "ocudu/support/async/async_no_op_task.h"
+#include "ocudu/support/async/async_timer.h"
+#include "ocudu/support/enum_utils.h"
 
 using namespace ocudu;
 using namespace odu;
@@ -68,6 +71,7 @@ void du_cell_manager::add_cell(const du_cell_config& cell_cfg)
   du_cell_context& cell = *cells.emplace_back(std::make_unique<du_cell_context>());
   cell.cfg              = cell_cfg;
   cell.state            = du_cell_context::state_t::inactive;
+  cell.live_barred      = cell_cfg.cell_barred;
   cell.si_cfg.sib1      = sib1.copy();
   cell.si_cfg.si_messages.assign(si_messages.begin(), si_messages.end());
   cell.si_cfg.si_sched_cfg           = std::move(si_sched_req);
@@ -230,6 +234,18 @@ async_task<bool> du_cell_manager::start(du_cell_index_t cell_index) const
       CORO_EARLY_RETURN(false);
     }
 
+    // On restart, the live MIB cellBarred flag may have been left set to barred by a prior bar-first cell stop.
+    // Restore the configured value *before* starting the MAC cell, so the first SSB built once the cell goes
+    // active already advertises the operator-configured cellBarred instead of briefly re-airing the stale
+    // barred flag. Skipped when the live flag already matches the configured value (first start, or a restart
+    // with no runtime bar in between): the restore is an extra awaited hop to the cell executor on the cell
+    // (re)activation path, and a redundant one only delays the cell going active. This runs on a stopped cell:
+    // reconfigure() only hops to the cell executor to store the flag, it does not depend on the cell being
+    // active.
+    if (cells[cell_index]->live_barred != cells[cell_index]->cfg.cell_barred) {
+      CORO_AWAIT(set_cell_barred(cell_index, cells[cell_index]->cfg.cell_barred));
+    }
+
     // Start cell in the MAC.
     CORO_AWAIT(cfg.mac.mgr.get_cell_manager().get_cell_controller(cell_index).start());
 
@@ -237,6 +253,71 @@ async_task<bool> du_cell_manager::start(du_cell_index_t cell_index) const
 
     CORO_RETURN(true);
   });
+}
+
+async_task<void> du_cell_manager::set_cell_barred(du_cell_index_t cell_index, bool barred) const
+{
+  mac_cell_reconfig_request mac_req;
+  mac_req.cell_barred_mod.emplace(barred);
+
+  return launch_async([this, cell_index, barred, mac_req](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+
+    if (!has_cell(cell_index)) {
+      logger.warning("cell={}: set_cell_barred called for a cell that does not exist.", fmt::underlying(cell_index));
+      CORO_EARLY_RETURN();
+    }
+
+    CORO_AWAIT(cfg.mac.mgr.get_cell_manager().get_cell_controller(cell_index).reconfigure(mac_req));
+
+    cells[cell_index]->live_barred = barred;
+
+    logger.info("cell={}: MIB cellBarred set to {}", fmt::underlying(cell_index), barred);
+
+    CORO_RETURN();
+  });
+}
+
+async_task<void> du_cell_manager::set_cell_barred_and_wait(du_cell_index_t cell_index) const
+{
+  if (!has_cell(cell_index)) {
+    logger.warning("cell={}: set_cell_barred_and_wait called for a cell that does not exist.",
+                   fmt::underlying(cell_index));
+    return launch_no_op_task();
+  }
+
+  // If the cell is already barred (e.g. the CU barred it via a previous gNB-CU Configuration Update carrying
+  // the Cells to be Barred List), skip the re-bar but still hold the settling window: the tracked state only
+  // records that the MIB flag was applied at the MAC, not that a barred SSB has been transmitted, and the CU
+  // may bar and deactivate in immediate succession (even within one configuration update). Holding the window
+  // guarantees the barred MIB airs at least once before the stop that follows this call halts SSB.
+  const bool already_barred = is_cell_barred(cell_index);
+  if (already_barred) {
+    logger.debug("cell={}: cell already barred. Skipping re-bar and holding the settling window.",
+                 fmt::underlying(cell_index));
+  }
+
+  // Derive the settling window from the cell's configured SSB period: the barred MIB only needs to reach the
+  // air before released/idle UEs reselect, so hold a couple of SSB periods to guarantee it is transmitted at
+  // least once with margin. Meant to run concurrently with the UE drain, so it adds no latency in the common
+  // case.
+  const unsigned                  ssb_period_ms = to_value(get_cell_cfg(cell_index).ran.ssb_cfg.ssb_period);
+  const std::chrono::milliseconds bar_settling_window{2 * ssb_period_ms};
+  unique_timer                    settling_timer = cfg.services.timers.create_unique_timer(cfg.services.du_mng_exec);
+
+  return launch_async(
+      [this, cell_index, already_barred, bar_settling_window, settling_timer = std::move(settling_timer)](
+          coro_context<async_task<void>>& ctx) mutable {
+        CORO_BEGIN(ctx);
+
+        if (!already_barred) {
+          CORO_AWAIT(set_cell_barred(cell_index, true));
+        }
+
+        CORO_AWAIT(async_wait_for(settling_timer, bar_settling_window));
+
+        CORO_RETURN();
+      });
 }
 
 async_task<void> du_cell_manager::stop(du_cell_index_t cell_index) const
