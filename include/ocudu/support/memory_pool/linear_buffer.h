@@ -18,8 +18,7 @@ public:
         alloc_size(size_bytes),
         hugepages_enabled(use_hugepages)
     {
-        if (size_bytes == 0)
-            report_error("Bad argument value - size_bytes is zero.\n");
+          report_error_if_not(size_bytes > 0, "Memory region size in bytes must be greater than zero");
 
         if (hugepages_enabled) {
             // Get the configured huge page size.
