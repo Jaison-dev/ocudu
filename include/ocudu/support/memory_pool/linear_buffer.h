@@ -10,7 +10,7 @@ namespace ocudu {
 
 /// \brief Linear buffer.
 ///
-/// Allocates an aligned linear memory space with support for huge page backing.
+/// Allocates an aligned contiguous memory region with optional huge page backing.
 class linear_buffer
 {
 public:
