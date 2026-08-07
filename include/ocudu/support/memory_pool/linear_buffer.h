@@ -144,9 +144,9 @@ public:
     std::size_t size() const noexcept { return alloc_size; }
 
 private:
-    uint8_t*    ptr{nullptr};
-    std::size_t alloc_size{0};
-    bool        hugepages_enabled{false};
+    uint8_t*    ptr               = nullptr;
+    std::size_t alloc_size        = 0;
+    bool        hugepages_enabled = false;
 };
 
 } // namespace ocudu
