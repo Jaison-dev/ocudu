@@ -273,6 +273,10 @@ struct si_message_sched_info {
   /// it is actually scheduled. Such an SI-message keeps a reserved occasion in schedulingInfoList, but does not need
   /// real ASN.1-encoded content until it is activated.
   bool requires_activation = false;
+  /// \brief Whether this SI-message (carrying SIB6/7/8) has been activated at runtime, either because
+  /// \c auto_broadcast was set at startup or because a real F1AP Write-Replace Warning has since been received.
+  /// Drives the SIB1 "si-BroadcastStatus" for this SI-message (see TS 38.331).
+  bool activated = false;
   /// \brief Whether this SI-message (carrying SIB6/7/8) should be broadcast right away, indefinitely, instead of
   /// staying dormant until an actual F1AP Write-Replace Warning activates it. Only meaningful when
   /// \c requires_activation is true.

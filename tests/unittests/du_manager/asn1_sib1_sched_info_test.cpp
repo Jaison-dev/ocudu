@@ -56,6 +56,27 @@ TEST(asn1_sib1_sched_info_test, dormant_pws_si_message_is_still_advertised_in_sc
   ASSERT_EQ(sched_info.sib_map_info.size(), 1);
   EXPECT_EQ(sched_info.sib_map_info[0].type.value, asn1::rrc_nr::sib_type_info_s::type_opts::sib_type6);
   EXPECT_FALSE(sched_info.sib_map_info[0].value_tag_present) << "Dormant SIB has no content, hence no value tag";
+  EXPECT_EQ(sched_info.si_broadcast_status.value, asn1::rrc_nr::sched_info_s::si_broadcast_status_opts::not_broadcasting)
+      << "A dormant, unactivated PWS SI-message must not be advertised as broadcasting";
+}
+
+TEST(asn1_sib1_sched_info_test, activated_pws_si_message_is_advertised_as_broadcasting)
+{
+  du_cell_config cell_cfg = make_cell_config_with_dormant_pws_si_message();
+  // A real Write-Replace Warning has been received for this SI-message (see du_cell_manager::activate_pws_si_message).
+  cell_cfg.si.si_config->si_sched_info[0].activated = true;
+
+  byte_buffer buf = asn1_packer::pack_sib1(cell_cfg);
+
+  asn1::cbit_ref       bref{buf};
+  asn1::rrc_nr::sib1_s sib1;
+  ASSERT_EQ(sib1.unpack(bref), asn1::OCUDUASN_SUCCESS);
+
+  ASSERT_TRUE(sib1.si_sched_info_present);
+  ASSERT_EQ(sib1.si_sched_info.sched_info_list.size(), 1);
+  const auto& sched_info = sib1.si_sched_info.sched_info_list[0];
+  EXPECT_EQ(sched_info.si_broadcast_status.value, asn1::rrc_nr::sched_info_s::si_broadcast_status_opts::broadcasting)
+      << "Once activated, the PWS SI-message must be advertised as broadcasting";
 }
 
 int main(int argc, char** argv)
