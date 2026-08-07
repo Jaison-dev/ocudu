@@ -22,7 +22,7 @@ public:
             report_error("Bad argument value - size_bytes is zero.\n");
 
         if (hugepages_enabled) {
-            // Get the configured huge page size
+            // Get the configured huge page size.
             hugepage_size hp_size = get_configured_hugepage_size();
 
             std::size_t aligned_size = 0;
