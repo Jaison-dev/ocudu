@@ -78,6 +78,11 @@ public:
   /// Called to push stored UL CCCH to upper layers, once the UE has been created in the DU manager.
   bool push_ul_ccch_msg(du_ue_index_t ue_index, byte_buffer ul_ccch_msg);
 
+  /// \brief Processes the MAC CEs of a Msg3 that could not be handled when it arrived, because the UE context did
+  /// not exist yet. The UL-CCCH SDU and the C-RNTI CE are skipped, as both were already handled at that point.
+  bool
+  handle_msg3_mac_ces(du_ue_index_t ue_index, du_cell_index_t cell_index, slot_point slot_rx, byte_buffer msg3_pdu);
+
 private:
   /// Handle subPDUs contained in a MAC UL PDU.
   /// \param pdu MAC UL PDU being processed.

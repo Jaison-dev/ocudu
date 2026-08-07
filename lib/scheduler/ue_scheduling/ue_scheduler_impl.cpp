@@ -28,7 +28,8 @@ ue_cell_scheduler* ue_scheduler_impl::do_add_cell(const ue_cell_scheduler_creati
                                                        *params.cell_metrics,
                                                        *params.ev_logger,
                                                        *params.cell_tracer,
-                                                       *params.ra_ue_repo});
+                                                       *params.ra_ue_repo,
+                                                       *params.cfg_mng});
 
   return &cell;
 }

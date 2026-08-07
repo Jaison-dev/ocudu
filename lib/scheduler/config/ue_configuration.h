@@ -174,6 +174,12 @@ public:
   /// Determines whether UL allocations are possible in the provided slot.
   bool is_ul_enabled(slot_point ul_slot) const;
 
+  /// \brief Stores the uplink timing advance T_TA this UE reported (TS 38.321, 5.4.8), used to place the uplink
+  /// measurement gap window when the cell has no estimate of its own.
+  ///
+  /// \remark Must be called from the scheduler thread, as the configuration is live.
+  void set_reported_ul_ta(std::chrono::microseconds ul_ta) { reported_ul_ta = ul_ta; }
+
   /// Get CSI-MeasConfig for the UE.
   const csi_meas_config* csi_meas_cfg() const
   {
@@ -222,8 +228,16 @@ private:
   /// Dedicated cell configuration.
   ue_cell_config_ptr             cell_ded;
   std::optional<meas_gap_config> meas_gap_cfg;
-  std::optional<drx_config>      drx_cfg;
-  bool                           multi_cells_configured;
+
+  /// \brief Uplink timing advance T_TA most recently reported by this UE (TS 38.321, 5.4.8).
+  ///
+  /// Used to place the uplink measurement gap window only when \c cell_configuration::ntn_ref_location_ul_ta is
+  /// absent, as the reference location estimate is recomputed as the satellite moves while this value only refreshes
+  /// while TAR-Config is configured. Absent until the UE reports one, which requires ta-Report or TAR-Config to be
+  /// configured and the UE to support TA reporting.
+  std::optional<std::chrono::microseconds> reported_ul_ta;
+  std::optional<drx_config>                drx_cfg;
+  bool                                     multi_cells_configured;
 
   /// This array maps SearchSpace-Ids (the array indexes) to SearchSpace parameters (the array values).
   slotted_array<search_space_info, MAX_NOF_SEARCH_SPACES> search_spaces;
@@ -286,6 +300,18 @@ public:
     return ue_cell_cfg(ue_cell_to_du_cell_index[serv_cell_index]);
   }
   const ue_cell_configuration& pcell_cfg() const { return ue_cell_cfg(SERVING_PCELL_IDX); }
+
+  /// \brief Stores the uplink timing advance T_TA reported by this UE (TS 38.321, 5.4.8).
+  ///
+  /// Applied to every configured cell, as T_TA follows from the UE position and the serving satellite rather than from
+  /// any one cell. Updated in place instead of through a UE reconfiguration, so it must be called from the scheduler
+  /// thread.
+  void set_reported_ul_ta(std::chrono::microseconds ul_ta)
+  {
+    for (auto& cell : du_cells) {
+      cell->set_reported_ul_ta(ul_ta);
+    }
+  }
 
   /// Get logical channels configured for the UE.
   logical_channel_config_list_ptr logical_channels() const { return lc_list; }

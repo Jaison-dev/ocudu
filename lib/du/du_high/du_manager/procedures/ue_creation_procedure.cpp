@@ -89,6 +89,13 @@ void ue_creation_procedure::operator()(coro_context<async_task<void>>& ctx)
     }
   }
 
+  // > Process the MAC CEs that came in Msg3 alongside the UL-CCCH SDU, now that the UE context exists. A failure here
+  // is not fatal to UE creation: only the CEs are lost.
+  if (not req.msg3_pdu.empty() and req.slot_rx.has_value()) {
+    du_params.mac.mgr.get_ue_configurator().handle_msg3_mac_ces(
+        ue_ctx->ue_index, req.pcell_index, *req.slot_rx, req.msg3_pdu.copy());
+  }
+
   proc_logger.log_proc_completed();
   if (metrics.enabled()) {
     metrics.on_ue_creation_completion(std::chrono::steady_clock::now() - start_tp);

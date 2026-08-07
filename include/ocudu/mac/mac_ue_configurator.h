@@ -147,6 +147,13 @@ public:
   /// \brief Forward UL-CCCH message to upper layers.
   virtual bool handle_ul_ccch_msg(du_ue_index_t ue_index, byte_buffer pdu) = 0;
 
+  /// \brief Processes the MAC CEs of a Msg3 that had to be deferred until the UE context existed.
+  ///
+  /// Msg3 is decoded before the UE is created, so its per-UE MAC CEs (e.g. a Timing Advance Report) cannot be
+  /// acted upon at that point. \c ul_ccch_indication_message carries the PDU out so it can be handed back here.
+  virtual bool
+  handle_msg3_mac_ces(du_ue_index_t ue_index, du_cell_index_t cell_index, slot_point slot_rx, byte_buffer pdu) = 0;
+
   /// Handle the confirmation that the UE received the last UE dedicated RRC configuration.
   virtual void handle_ue_config_applied(du_ue_index_t ue_index) = 0;
 };

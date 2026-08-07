@@ -75,6 +75,23 @@ async_task<void> mac_ul_processor::remove_ue(const mac_ue_delete_request& msg)
       });
 }
 
+bool mac_ul_processor::flush_msg3_mac_ces(du_ue_index_t   ue_index,
+                                          du_cell_index_t cell_index,
+                                          slot_point      slot_rx,
+                                          byte_buffer     pdu)
+{
+  // Use the UE's MAC UL PDU executor, the same context in which UL PDUs for this UE are decoded.
+  if (not cfg.ue_exec_mapper.mac_ul_pdu_executor(ue_index).execute(
+          [this, ue_index, cell_index, slot_rx, pdu = std::move(pdu)]() mutable {
+            pdu_handler.handle_msg3_mac_ces(ue_index, cell_index, slot_rx, std::move(pdu));
+          })) {
+    logger.warning("ue={}: Unable to process deferred Msg3 MAC CEs. Cause: task queue is full.",
+                   fmt::underlying(ue_index));
+    return false;
+  }
+  return true;
+}
+
 bool mac_ul_processor::flush_ul_ccch_msg(du_ue_index_t ue_index, byte_buffer ccch_pdu)
 {
   if (not cfg.ue_exec_mapper.ctrl_executor(ue_index).execute([this, ue_index, pdu = std::move(ccch_pdu)]() mutable {

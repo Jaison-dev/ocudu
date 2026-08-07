@@ -15,6 +15,8 @@
 
 namespace ocudu {
 
+class sched_config_manager;
+
 class cell_metrics_handler;
 class scheduler_event_logger;
 class uci_scheduler_impl;
@@ -37,6 +39,7 @@ struct cell_creation_event {
   scheduler_event_logger&        ev_logger;
   schedtrace::cell_event_tracer& cell_tracer;
   ra_ue_repository&              ra_ue_repo;
+  sched_config_manager&          cfg_mng;
 };
 
 class ue_event_manager;
@@ -76,6 +79,7 @@ public:
   void handle_uci_indication(const uci_indication& uci) override;
   void handle_srs_indication(const srs_indication& srs) override;
   void handle_ul_phr_indication(const ul_phr_indication_message& phr_ind) override;
+  void handle_ul_ta_report_indication(const ul_ta_report_indication_message& ta_report_ind) override;
   void handle_dl_mac_ce_indication(const dl_mac_ce_indication& mac_ce) override;
   void handle_crnti_ce_received(du_ue_index_t ue_index) override;
 
@@ -170,6 +174,7 @@ private:
   scheduler_event_logger&        ev_logger;
   schedtrace::cell_event_tracer& ev_tracer;
   ra_ue_repository&              ra_ue_repo;
+  sched_config_manager&          cfg_mng;
 
   std::unique_ptr<pdu_indication_pool> ind_pdu_pool;
 

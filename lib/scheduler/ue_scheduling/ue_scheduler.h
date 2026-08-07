@@ -15,6 +15,8 @@
 
 namespace ocudu {
 
+class sched_config_manager;
+
 class pdcch_resource_allocator;
 struct cell_resource_allocator;
 class sched_ue_configuration_handler;
@@ -43,6 +45,8 @@ struct ue_cell_scheduler_creation_request {
   schedtrace::cell_event_tracer* cell_tracer;
   /// Shared repository of in-flight RA attempts, keyed by TC-RNTI.
   ra_ue_repository* ra_ue_repo;
+  /// Owner of the UE configurations, used to apply per-UE updates originating from scheduler events.
+  sched_config_manager* cfg_mng;
 };
 
 /// Handler of UE grant scheduling for a given cell.
