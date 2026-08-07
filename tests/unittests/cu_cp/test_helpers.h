@@ -592,11 +592,14 @@ public:
   handle_ue_context_retrieval_required(cu_cp_ue_index_t                        ue_index,
                                        const rrc_ue_context_retrieval_request& request) override
   {
-    logger.info("ue={} old_pci={} old_c-rnti={}: Received UE Context Retrieval Required",
-                ue_index,
-                request.old_pci,
-                request.old_c_rnti);
+    logger.info("ue={}: Received UE Context Retrieval Required", ue_index);
     return launch_no_op_task(rrc_ue_context_retrieval_response{});
+  }
+
+  async_task<bool> handle_retrieved_context_path_switch_required(cu_cp_ue_index_t ue_index) override
+  {
+    logger.info("ue={}: Received Retrieved Context Path Switch Required", ue_index);
+    return launch_no_op_task(true);
   }
 
   async_task<bool> handle_rrc_reestablishment_context_modification_required(cu_cp_ue_index_t ue_index) override
@@ -680,8 +683,17 @@ public:
                                           nr_cell_identity                 target_nci) override
   {
     logger.info("Received a request to verify a ShortMAC-I");
-    return short_mac_i_valid;
+    short_mac_i_verified = true;
+    return mac_i_valid;
   }
+
+  bool verify_resume_mac_i(const security::sec_short_mac_i& resume_mac_i, nr_cell_identity target_nci) override
+  {
+    logger.info("Received a request to verify a ResumeMAC-I");
+    resume_mac_i_verified = true;
+    return mac_i_valid;
+  }
+
   async_task<bool> handle_rrc_reconfiguration_request(const rrc_reconfiguration_procedure_request& msg) override
   {
     logger.info("Received a new RRC reconfiguration request");
@@ -859,8 +871,11 @@ public:
   std::optional<rrc_radio_bearer_config> last_radio_bearer_cfg;
   void                                   reset() { last_radio_bearer_cfg.reset(); }
 
-  /// Outcome the dummy reports for a ShortMAC-I verification.
-  bool short_mac_i_valid = true;
+  /// Outcome the dummy reports for a ShortMAC-I or ResumeMAC-I verification.
+  bool mac_i_valid = true;
+  /// Set when the corresponding token was verified, so a test can tell the two verification paths apart.
+  bool short_mac_i_verified  = false;
+  bool resume_mac_i_verified = false;
 
   unsigned    last_transaction_id;
   srb_id_t    last_srb_id;
