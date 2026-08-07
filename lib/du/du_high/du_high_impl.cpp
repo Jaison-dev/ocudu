@@ -5,8 +5,8 @@
 #include "du_high_impl.h"
 #include "adapters/adapters.h"
 #include "adapters/f1ap_adapters.h"
-#include "du_high_ntn_sib19_update_handler_factory.h"
-#include "du_high_ntn_time_provider_factory.h"
+#include "du_high_ntn_sib19_update_handler_impl.h"
+#include "du_high_ntn_time_provider_impl.h"
 #include "test_mode/du_test_mode_controller.h"
 #include "ocudu/du/du_high/du_high_clock_controller.h"
 #include "ocudu/du/du_high/du_manager/du_manager_factory.h"
@@ -60,12 +60,13 @@ create_du_high_ntn_configuration_manager(const ocudu_ntn::ntn_configuration_mana
                                          timer_manager&                                     timers,
                                          task_executor&                                     timer_exec)
 {
-  ocudu_ntn::ntn_configuration_manager_dependencies dependencies{create_ntn_sib19_update_handler(du_cfgtr),
-                                                                 create_du_high_ntn_time_provider(du_time_mapper),
-                                                                 /*meas_info_update_handler=*/nullptr,
-                                                                 doppler_handler,
-                                                                 timers,
-                                                                 timer_exec};
+  ocudu_ntn::ntn_configuration_manager_dependencies dependencies{
+      std::make_unique<du_high_ntn_sib19_update_handler_impl>(du_cfgtr),
+      std::make_unique<du_high_ntn_time_provider_impl>(du_time_mapper),
+      /*meas_info_update_handler=*/nullptr,
+      doppler_handler,
+      timers,
+      timer_exec};
 
   return ocudu_ntn::create_ntn_configuration_manager(ntn_cfg, std::move(dependencies));
 }
