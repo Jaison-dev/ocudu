@@ -117,6 +117,9 @@ private:
   const uint32_t head_min_size;
   const uint32_t head_max_size;
 
+  /// PDCP SN mask for efficient SDU discard across SN wraparound.
+  const uint32_t pdcp_sn_mask;
+
   /// \brief t-PollRetransmit
   /// This timer is used by the transmitting side of an AM RLC entity in order to retransmit a poll (see sub
   /// clause 5.3.3).
@@ -185,7 +188,7 @@ public:
 
   // Interfaces for higher layers
   void handle_sdu(byte_buffer sdu_buf, bool is_retx) override;
-  void discard_sdu(uint32_t pdcp_sn) override;
+  void discard_sdu(uint32_t pdcp_sn_start, uint32_t block_size) override;
 
   // Interfaces for lower layers
   size_t pull_pdu(span<uint8_t> rlc_pdu_buf) noexcept override;
