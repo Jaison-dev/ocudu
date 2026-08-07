@@ -4,16 +4,15 @@
 
 #pragma once
 
-#include "ue_capability_summary.h"
-#include "ocudu/adt/span.h"
+#include "ocudu/scheduler/rrm/ue_capability_summary.h"
 #include "ocudu/support/format/delimited_formatter.h"
 #include <fmt/format.h>
 
 namespace fmt {
 
-/// \brief Custom formatter for \c ocudu::odu::ue_capability_summary::supported_band.
+/// \brief Custom formatter for \c ocudu::ue_capability_summary::supported_band.
 template <>
-struct formatter<ocudu::odu::ue_capability_summary::supported_band> {
+struct formatter<ocudu::ue_capability_summary::supported_band> {
   /// Helper used to parse formatting options and format fields.
   ocudu::delimited_formatter helper;
 
@@ -27,7 +26,7 @@ struct formatter<ocudu::odu::ue_capability_summary::supported_band> {
   }
 
   template <typename FormatContext>
-  auto format(const ocudu::odu::ue_capability_summary::supported_band& params, FormatContext& ctx) const
+  auto format(const ocudu::ue_capability_summary::supported_band& params, FormatContext& ctx) const
   {
     helper.format_always(ctx, "pusch_qam256_supported={}", params.pusch_qam256_supported);
     helper.format_always(ctx, "pusch_tx_coherence={}", ocudu::to_string(params.pusch_tx_coherence));
@@ -40,13 +39,14 @@ struct formatter<ocudu::odu::ue_capability_summary::supported_band> {
     helper.format_always(ctx, "ue_specific_k_offset_supported={}", params.ue_specific_k_offset_supported);
     helper.format_always(ctx, "max_pdsch_tdra_rep_number={}", params.max_pdsch_tdra_rep_number);
     helper.format_always(ctx, "pusch_rep_type_a_avail_slot_supported={}", params.pusch_rep_type_a_avail_slot_supported);
+    helper.format_always(ctx, "pucch_repeat_f0_2_r17_supported={}", params.pucch_repeat_f0_2_r17_supported);
     return ctx.out();
   }
 };
 
-/// \brief Custom formatter for \c ocudu::odu::ue_capability_summary.
+/// \brief Custom formatter for \c ocudu::ue_capability_summary.
 template <>
-struct formatter<ocudu::odu::ue_capability_summary> {
+struct formatter<ocudu::ue_capability_summary> {
   /// Helper used to parse formatting options and format fields.
   ocudu::delimited_formatter helper;
 
@@ -60,7 +60,7 @@ struct formatter<ocudu::odu::ue_capability_summary> {
   }
 
   template <typename FormatContext>
-  auto format(const ocudu::odu::ue_capability_summary& params, FormatContext& ctx) const
+  auto format(const ocudu::ue_capability_summary& params, FormatContext& ctx) const
   {
     helper.format_always(ctx, "pdsch_qam256_supported={}", params.pdsch_qam256_supported);
     helper.format_always(ctx, "pdsch_qam64lowse_supported={}", params.pdsch_qam64lowse_supported);
@@ -77,6 +77,9 @@ struct formatter<ocudu::odu::ue_capability_summary> {
     helper.format_always(ctx, "disabled_dl_harq_feedback_supported={}", params.disabled_dl_harq_feedback_supported);
     helper.format_always(ctx, "ul_harq_mode_b_supported={}", params.ul_harq_mode_b_supported);
     helper.format_always(ctx, "supported_gap_patterns={}", params.supported_meas_gaps.bits());
+    helper.format_always(ctx, "pucch_repeat_f1_3_4_supported={}", params.pucch_repeat_f1_3_4_supported);
+    helper.format_always(
+        ctx, "slot_based_dyn_pucch_rep_r17_supported={}", params.slot_based_dyn_pucch_rep_r17_supported);
     return ctx.out();
   }
 };
