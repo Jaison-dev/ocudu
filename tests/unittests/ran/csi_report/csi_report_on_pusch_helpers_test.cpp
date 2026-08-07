@@ -292,6 +292,11 @@ private:
 
   static unsigned get_pmi_size(pmi_codebook_two_port, unsigned ri) { return (ri == 1) ? 2 : 1; }
 
+  static unsigned get_pmi_size(const pmi_codebook_typeII&, unsigned)
+  {
+    report_error("The Type II codebook is covered by a dedicated test.");
+  }
+
   static unsigned get_pmi_size(const pmi_codebook_typeI_single_panel& codebook, unsigned ri)
   {
     const pmi_codebook_single_panel_info&    panel_info = get_single_panel_info(codebook.n1_n2);

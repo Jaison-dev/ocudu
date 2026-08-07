@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "ocudu/adt/span.h"
 #include "ocudu/adt/static_vector.h"
 #include "ocudu/ran/precoding/precoding_codebook_configuration.h"
 
@@ -75,6 +76,34 @@ pmi_typeI_single_panel_param_ranges get_pmi_ranges_typeI_single_panel(const pmi_
 /// Maximum number of Type II spatial beams \f$L\f$.
 static constexpr unsigned max_nof_typeII_beams = 4;
 
+/// \brief Maximum number of layers of the Type II codebook.
+///
+/// The UE shall not report \f$\upsilon > 2\f$ for the Type II codebook, as per TS38.214 Section 5.2.2.2.3.
+static constexpr unsigned max_nof_typeII_layers = 2;
+
+/// Maximum number of Type II combining coefficients per layer, i.e. \f$2L\f$.
+static constexpr unsigned max_nof_typeII_coefficients = 2 * max_nof_typeII_beams;
+
+/// Bit-width of each of the Type II wideband amplitude indices \f$k^{(1)}_{l,i}\f$, see TS38.214 Table 5.2.2.2.3-2.
+static constexpr unsigned nof_typeII_wideband_amplitude_bits = 3;
+
+/// Type II wideband amplitude index \f$k^{(1)}_{l,i}\f$ that corresponds to a unit amplitude.
+static constexpr unsigned max_typeII_wideband_amplitude_index = 7;
+
+/// Type II subband amplitude index \f$k^{(2)}_{l,i}\f$ that corresponds to a unit amplitude.
+static constexpr unsigned max_typeII_subband_amplitude_index = 1;
+
+/// \brief Bit-width of the Type II phase coefficients that are not reported with full resolution.
+///
+/// The weakest non-zero coefficients fall back to a QPSK alphabet when the subband amplitude reporting is enabled, as
+/// per TS38.214 Section 5.2.2.2.3.
+static constexpr unsigned nof_typeII_qpsk_phase_bits = 2;
+
+/// \brief Number of non-zero wideband amplitude coefficients \f$M_l\f$ for each of the reported layers.
+///
+/// This quantity is reported in CSI Part 1, since the Type II CSI Part 2 payload size depends on it.
+using typeII_nof_nz_amplitudes = static_vector<uint8_t, max_nof_typeII_layers>;
+
 /// Type II beam selection \f$(q_1, q_2)\f$ within the selected beam group.
 struct pmi_typeII_beam_selection {
   /// First-dimension beam selection. Valid values are {0, ..., O1 - 1}.
@@ -131,5 +160,60 @@ float get_typeII_wideband_amplitude(unsigned k1);
 /// \param[in] k2 Subband amplitude index, \f$k^{(2)}\f$.
 /// \return The amplitude coefficient, \f$p^{(2)}\f$.
 float get_typeII_subband_amplitude(unsigned k2);
+
+/// \brief Gets the number of full resolution subband coefficients \f$K^{(2)}\f$, as per TS38.214 Table 5.2.2.2.3-4.
+///
+/// \param[in] nof_beams Number of combined beams, \f$L\f$.
+/// \return The number of coefficients that are reported with full resolution when the subband amplitude reporting is
+/// enabled.
+unsigned get_typeII_nof_full_res_coefficients(unsigned nof_beams);
+
+/// \brief Gets the bit-width of the CSI Part 1 indicator of the number of non-zero wideband amplitude coefficients
+/// \f$M_l\f$, as per TS38.212 Table 6.3.1.1.2-5.
+///
+/// The field reports \f$M_l - 1\f$, since at least the strongest coefficient is always non-zero.
+///
+/// \param[in] nof_beams Number of combined beams, \f$L\f$.
+unsigned get_typeII_nof_nz_amplitudes_size(unsigned nof_beams);
+
+/// \brief Sorts the reported Type II combining coefficients from strongest to weakest.
+///
+/// Only the coefficients with a non-zero wideband amplitude other than the strongest one are considered, hence the
+/// number of returned indices is \f$M_l - 1\f$. As per TS38.214 Section 5.2.2.2.3, coefficients with identical wideband
+/// amplitudes are sorted with increasing coefficient index.
+///
+/// \param[in] wideband_amplitudes   Wideband amplitude indices \f$k^{(1)}_{l,i}\f$, one per beam and polarization.
+/// \param[in] strongest_coefficient Strongest coefficient index \f$i_{1,3,l}\f$.
+/// \return The coefficient indices in decreasing wideband amplitude order.
+static_vector<uint8_t, max_nof_typeII_coefficients>
+get_typeII_coefficient_strength_order(span<const uint8_t> wideband_amplitudes, unsigned strongest_coefficient);
+
+/// \brief Precoding Matrix Indicator (PMI) parameter bit-widths for the Type II codebook.
+///
+/// Unused or fixed values for the given configuration are set to zero.
+struct pmi_typeII_param_sizes {
+  /// Parameter \f$i_{1,1}\f$ bit-width.
+  unsigned i_1_1;
+  /// Parameter \f$i_{1,2}\f$ bit-width.
+  unsigned i_1_2;
+  /// Parameter \f$i_{1,3,l}\f$ bit-width, common to all the reported layers.
+  unsigned i_1_3;
+  /// Parameter \f$i_{1,4,l}\f$ bit-width, common to all the reported layers.
+  unsigned i_1_4;
+  /// Parameter \f$i_{2,1,l}\f$ bit-width, one entry per reported layer.
+  static_vector<unsigned, max_nof_typeII_layers> i_2_1;
+  /// Parameter \f$i_{2,2,l}\f$ bit-width, one entry per reported layer.
+  static_vector<unsigned, max_nof_typeII_layers> i_2_2;
+};
+
+/// \brief Gets the PMI parameter sizes for the Type II codebook configuration as per TS38.212 Table 6.3.2.1.2-1.
+///
+/// \param[in] codebook          Type II codebook configuration.
+/// \param[in] nof_nz_amplitudes Number of non-zero wideband amplitude coefficients \f$M_l\f$, one entry per reported
+///                              layer.
+/// \remark An assertion is triggered if the number of layers exceeds \ref max_nof_typeII_layers, or if any of the
+/// number of non-zero wideband amplitude coefficients is out of the range \f$\{1, ..., 2L\}\f$.
+pmi_typeII_param_sizes get_pmi_sizes_typeII(const pmi_codebook_typeII&      codebook,
+                                            const typeII_nof_nz_amplitudes& nof_nz_amplitudes);
 
 } // namespace ocudu

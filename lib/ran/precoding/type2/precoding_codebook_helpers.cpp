@@ -4,7 +4,9 @@
 
 #include "ocudu/ran/precoding/precoding_codebook_helpers.h"
 #include "ocudu/adt/to_array.h"
+#include "ocudu/support/math/math_utils.h"
 #include "ocudu/support/ocudu_assert.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -23,8 +25,11 @@ static const auto typeII_wideband_amplitudes = to_array<float>({0.0F,
 /// Subband amplitude coefficients \f$p^{(2)}\f$ indexed by \f$k^{(2)}\f$, as per TS38.214 Table 5.2.2.2.3-3.
 static const auto typeII_subband_amplitudes = to_array<float>({std::sqrt(1.0F / 2), 1.0F});
 
-/// Combinatorial coefficients \f$C(x, y)\f$ as per TS38.214 Table 5.2.2.2.3-1, indexed as [x][y-1].
-static constexpr std::array<std::array<unsigned, max_nof_typeII_beams>, 16> combinatorial_coefficient_table = {
+/// \brief Combinatorial coefficients \f$C(x, y)\f$ as per TS38.214 Table 5.2.2.2.3-1, indexed as [x][y-1].
+///
+/// The table is extended with the row \f$x = 16\f$, which is not needed by the beam group decoding algorithm but is
+/// required for evaluating the number of beam group combinations \f$C(N_1N_2, L)\f$ for 32 CSI-RS antenna ports.
+static constexpr std::array<std::array<unsigned, max_nof_typeII_beams>, 17> combinatorial_coefficient_table = {
     {{0, 0, 0, 0},
      {1, 0, 0, 0},
      {2, 1, 0, 0},
@@ -40,7 +45,8 @@ static constexpr std::array<std::array<unsigned, max_nof_typeII_beams>, 16> comb
      {12, 66, 220, 495},
      {13, 78, 286, 715},
      {14, 91, 364, 1001},
-     {15, 105, 455, 1365}}};
+     {15, 105, 455, 1365},
+     {16, 120, 560, 1820}}};
 
 /// Returns the combinatorial coefficient \f$C(x, y)\f$ from TS38.214 Table 5.2.2.2.3-1.
 static unsigned combinatorial_coefficient(unsigned x, unsigned y)
@@ -114,4 +120,100 @@ float ocudu::get_typeII_subband_amplitude(unsigned k2)
                k2,
                typeII_subband_amplitudes.size());
   return typeII_subband_amplitudes[k2];
+}
+
+unsigned ocudu::get_typeII_nof_full_res_coefficients(unsigned nof_beams)
+{
+  ocudu_assert(
+      (nof_beams >= 2) && (nof_beams <= max_nof_typeII_beams), "Invalid number of beams (i.e., {}).", nof_beams);
+  return (nof_beams == max_nof_typeII_beams) ? 6 : 4;
+}
+
+unsigned ocudu::get_typeII_nof_nz_amplitudes_size(unsigned nof_beams)
+{
+  ocudu_assert(
+      (nof_beams >= 2) && (nof_beams <= max_nof_typeII_beams), "Invalid number of beams (i.e., {}).", nof_beams);
+  return log2_ceil(2 * nof_beams - 1);
+}
+
+static_vector<uint8_t, max_nof_typeII_coefficients>
+ocudu::get_typeII_coefficient_strength_order(span<const uint8_t> wideband_amplitudes, unsigned strongest_coefficient)
+{
+  ocudu_assert(wideband_amplitudes.size() <= max_nof_typeII_coefficients,
+               "The number of wideband amplitudes (i.e., {}) exceeds the maximum (i.e., {}).",
+               wideband_amplitudes.size(),
+               max_nof_typeII_coefficients);
+  ocudu_assert(strongest_coefficient < wideband_amplitudes.size(),
+               "The strongest coefficient index (i.e., {}) exceeds the number of coefficients (i.e., {}).",
+               strongest_coefficient,
+               wideband_amplitudes.size());
+
+  // Gather the indices of the non-zero coefficients, excluding the strongest one.
+  static_vector<uint8_t, max_nof_typeII_coefficients> result;
+  for (unsigned i = 0, i_end = wideband_amplitudes.size(); i != i_end; ++i) {
+    if ((i != strongest_coefficient) && (wideband_amplitudes[i] != 0)) {
+      result.push_back(i);
+    }
+  }
+
+  // Sort by decreasing wideband amplitude. The sort must be stable, so that coefficients with identical amplitudes
+  // keep the increasing coefficient index order.
+  std::stable_sort(result.begin(), result.end(), [&wideband_amplitudes](uint8_t left, uint8_t right) {
+    return wideband_amplitudes[left] > wideband_amplitudes[right];
+  });
+
+  return result;
+}
+
+pmi_typeII_param_sizes ocudu::get_pmi_sizes_typeII(const pmi_codebook_typeII&      codebook,
+                                                   const typeII_nof_nz_amplitudes& nof_nz_amplitudes)
+{
+  const pmi_codebook_single_panel_info& panel_info = get_single_panel_info(codebook.n1_n2);
+
+  unsigned nof_beams        = codebook.nof_beams.value();
+  unsigned nof_coefficients = 2 * nof_beams;
+  unsigned nof_beam_groups  = panel_info.n1 * panel_info.n2;
+  unsigned nof_phase_bits   = log2_ceil(static_cast<unsigned>(codebook.phase_alphabet_size));
+
+  ocudu_assert(nof_beams <= nof_beam_groups,
+               "The number of beams (i.e., {}) exceeds the number of beam groups (i.e., {}).",
+               nof_beams,
+               nof_beam_groups);
+  ocudu_assert(nof_nz_amplitudes.size() <= max_nof_typeII_layers,
+               "The number of layers (i.e., {}) exceeds the maximum (i.e., {}).",
+               nof_nz_amplitudes.size(),
+               max_nof_typeII_layers);
+
+  pmi_typeII_param_sizes result;
+
+  // Wideband information fields, common to all the reported layers.
+  result.i_1_1 = log2_ceil(panel_info.o1 * panel_info.o2);
+  result.i_1_2 = log2_ceil(combinatorial_coefficient(nof_beam_groups, nof_beams));
+  result.i_1_3 = log2_ceil(nof_coefficients);
+  result.i_1_4 = nof_typeII_wideband_amplitude_bits * (nof_coefficients - 1);
+
+  // Coefficient fields, which depend on the number of non-zero wideband amplitudes reported for each layer.
+  for (uint8_t nof_nz_amplitudes_layer : nof_nz_amplitudes) {
+    ocudu_assert((nof_nz_amplitudes_layer >= 1) && (nof_nz_amplitudes_layer <= nof_coefficients),
+                 "The number of non-zero wideband amplitudes (i.e., {}) is out of range [1, {}].",
+                 nof_nz_amplitudes_layer,
+                 nof_coefficients);
+
+    if (!codebook.subband_amplitude) {
+      // All the reported coefficients other than the strongest one carry a full resolution phase.
+      result.i_2_1.push_back((nof_nz_amplitudes_layer - 1) * nof_phase_bits);
+      result.i_2_2.push_back(0);
+      continue;
+    }
+
+    // The strongest coefficients carry a full resolution phase and an amplitude, while the weakest non-zero
+    // coefficients carry a QPSK phase.
+    unsigned nof_full_res =
+        std::min<unsigned>(nof_nz_amplitudes_layer, get_typeII_nof_full_res_coefficients(nof_beams));
+    result.i_2_1.push_back((nof_full_res - 1) * nof_phase_bits +
+                           nof_typeII_qpsk_phase_bits * (nof_nz_amplitudes_layer - nof_full_res));
+    result.i_2_2.push_back(nof_full_res - 1);
+  }
+
+  return result;
 }

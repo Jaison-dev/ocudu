@@ -86,6 +86,9 @@ static unsigned get_pdsch_precoding_matrix_index(unsigned                       
     return offset + get_pdsch_single_panel_type1_precoding_matrix_index(param_ranges, report);
   }
 
+  ocudu_assert(!std::holds_alternative<pmi_typeII>(precoding_info),
+               "The Type II precoding matrices are not generated, hence they cannot be mapped.");
+
   return 0;
 }
 

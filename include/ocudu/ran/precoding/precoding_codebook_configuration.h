@@ -49,8 +49,11 @@ struct pmi_codebook_typeII {
 };
 
 /// Defines the PMI codebook configuration types.
-using pmi_codebook_config =
-    std::variant<std::monostate, pmi_codebook_one_port, pmi_codebook_two_port, pmi_codebook_typeI_single_panel>;
+using pmi_codebook_config = std::variant<std::monostate,
+                                         pmi_codebook_one_port,
+                                         pmi_codebook_two_port,
+                                         pmi_codebook_typeI_single_panel,
+                                         pmi_codebook_typeII>;
 
 /// \brief PMI codebook configuration identifier.
 ///
@@ -61,7 +64,9 @@ using pmi_codebook_config =
 /// - 1: two port codebook
 /// - [2, 14]: Type I single-panel, mode 1 codebook
 ///
-/// \remark Any other combination triggers an assertion.
+/// \remark Any other combination triggers an assertion. In particular, the Type II codebook is not mapped onto an
+/// identifier, since the number of parameter combinations makes the resultant UCI Part 1 to Part 2 correspondence table
+/// impractical to generate.
 using pmi_codebook_id = bounded_integer<unsigned, 0, 14>;
 
 /// Converts the codebook configuration to an identifier.
@@ -75,5 +80,10 @@ const char* to_string(const pmi_codebook_config& codebook);
 
 /// Gets the number of CSI-RS antenna ports from the PMI codebook configuration.
 unsigned get_precoding_codebook_antenna_ports(const pmi_codebook_config& pmi_codebook);
+
+/// \brief Gets the maximum rank that can be reported with the PMI codebook configuration.
+///
+/// It is limited by the number of CSI-RS antenna ports and by the maximum number of layers of the codebook type.
+unsigned get_precoding_codebook_max_rank(const pmi_codebook_config& pmi_codebook);
 
 } // namespace ocudu

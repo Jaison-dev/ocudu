@@ -65,6 +65,19 @@ struct fmt::formatter<ocudu::precoding_matrix_indicator> {
       helper.format_always(ctx, "i_1_2={}", four_ports_pmi->i_1_2);
       helper.format_always(ctx, "i_1_3={}", four_ports_pmi->i_1_3);
       helper.format_always(ctx, "i_2={}", four_ports_pmi->i_2);
+    } else if (const auto* typeII_pmi = std::get_if<ocudu::pmi_typeII>(&pmi)) {
+      helper.format_always(ctx, "i_1_1={}", typeII_pmi->i_1_1);
+      helper.format_always(ctx, "i_1_2={}", typeII_pmi->i_1_2);
+
+      for (const ocudu::pmi_typeII::layer_coefficients& layer : typeII_pmi->layers) {
+        helper.format_always(ctx, "i_1_3={}", layer.i_1_3);
+        helper.format_always(ctx, "i_1_4=[{}]", layer.i_1_4);
+        helper.format_always(ctx, "i_2_1=[{}]", layer.i_2_1);
+
+        if (!layer.i_2_2.empty()) {
+          helper.format_always(ctx, "i_2_2=[{}]", layer.i_2_2);
+        }
+      }
     }
 
     return ctx.out();

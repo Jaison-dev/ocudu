@@ -77,8 +77,10 @@ struct uci_part2_size_description {
         // Accumulate the parameter width.
         param_size += param.width;
 
-        // Make sure the parameter offset and width does not exceed the size of CSI Part 1.
-        if ((param.width + param.offset) >= uci_part1_nof_bits) {
+        // Make sure the parameter offset and width does not exceed the size of CSI Part 1. A parameter is allowed to
+        // occupy the last bits of CSI Part 1, as it is the case of the Type II number of non-zero wideband amplitude
+        // coefficients.
+        if ((param.width + param.offset) > uci_part1_nof_bits) {
           return false;
         }
       }
