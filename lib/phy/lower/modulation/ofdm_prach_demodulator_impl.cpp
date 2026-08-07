@@ -131,9 +131,9 @@ void ofdm_prach_demodulator_impl::demodulate(prach_buffer&                      
     unsigned       cyclic_prefix_length = preamble_info.cp_length.to_samples(srate.to_Hz());
     unsigned       nof_symbols          = preamble_info.nof_symbols;
 
-    // DFT scaling factor, equal to the inverse of the square root of the DFT size. This ensures that the energy of the
-    // DFT output is equal to the energy of the signal inside the DFT window.
-    float dft_scaling = 1.0F / std::sqrt(ofdm_symbol_len);
+    // DFT scaling factor, equal to the inverse of the DFT size. This ensures that the squared norm of the DFT output is
+    // equal to the power of the signal inside the DFT window.
+    float dft_scaling = 1.0F / ofdm_symbol_len;
 
     // Make sure the number of occasions and symbols fit in the buffer.
     ocudu_assert(nof_symbols <= buffer.get_max_nof_symbols(),

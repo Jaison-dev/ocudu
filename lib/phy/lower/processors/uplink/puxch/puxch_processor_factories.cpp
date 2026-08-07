@@ -25,8 +25,6 @@ public:
         static_cast<unsigned>(static_cast<float>(config.cp.get_length(1, config.scs).to_samples(config.srate.to_Hz())) *
                               config.dft_window_offset);
 
-    static constexpr unsigned nof_subcarriers_rb = 12;
-
     // Prepare OFDM demodulator configuration.
     ofdm_demodulator_configuration demodulator_config = {
         .numerology                = to_numerology_value(config.scs),
@@ -34,8 +32,9 @@ public:
         .dft_size                  = config.srate.get_dft_size(config.scs),
         .cp                        = config.cp,
         .nof_samples_window_offset = nof_samples_window_offset,
-        // Scale the DFT results to normalize the DFT output power.
-        .scale          = 1.0F / static_cast<float>(std::sqrt(config.bandwidth_rb * nof_subcarriers_rb)),
+        // Scale the DFT results by the inverse of the DFT size. This ensures that the squared norm of the DFT output is
+        // equal to the power of the signal inside the DFT window.
+        .scale          = 1.0F / static_cast<float>(config.srate.get_dft_size(config.scs)),
         .center_freq_Hz = config.center_freq_Hz};
 
     // Prepare PUxCH processor configuration.
