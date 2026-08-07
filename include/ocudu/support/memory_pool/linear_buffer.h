@@ -27,7 +27,7 @@ public:
 
             std::size_t aligned_size = 0;
 
-            // Align total region to cache line (if flag set)
+            // Align total region to cache line boundary (if flag set)
             if (OCUDU_ALIGN_TOTAL_TO_CACHE_LINE) {
                 aligned_size = align_next(size_bytes, OCUDU_CACHE_LINE);
             }
