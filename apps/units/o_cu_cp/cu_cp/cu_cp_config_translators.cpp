@@ -468,11 +468,12 @@ ocucp::cu_cp_configuration ocudu::generate_cu_cp_config(const cu_cp_unit_config&
   out_cfg.ue.request_pdu_session_timeout   = std::chrono::seconds{cu_cfg.request_pdu_session_timeout};
   out_cfg.metrics.statistics_report_period = std::chrono::seconds{cu_cfg.metrics.cu_cp_report_period};
   out_cfg.ue.t380                          = std::chrono::minutes{cu_cfg.t380};
+  out_cfg.ue.full_i_rnti_prof              = static_cast<full_i_rnti_profile>(cu_cfg.full_i_rnti_profile);
+  out_cfg.ue.short_i_rnti_prof             = static_cast<short_i_rnti_profile>(cu_cfg.short_i_rnti_profile);
 
   // RRC inactive.
   out_cfg.ue.enable_rrc_inactive = cu_cfg.enable_rrc_inactive;
   out_cfg.ue.ran_paging_cycle    = cu_cfg.ran_paging_cycle;
-  out_cfg.ue.nof_i_rnti_ue_bits  = cu_cfg.nof_i_rnti_ue_bits;
 
   // Metrics.
   out_cfg.metrics.layers_cfg.enable_ngap_metrics = cu_cfg.metrics.layers_cfg.enable_ngap_metrics;
