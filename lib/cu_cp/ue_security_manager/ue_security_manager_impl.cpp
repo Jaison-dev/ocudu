@@ -62,6 +62,28 @@ bool ue_security_manager::init_security_context(const security::security_context
   return true;
 }
 
+bool ue_security_manager::init_retrieved_security_context(const security::security_context& sec_ctxt)
+{
+  sec_context = sec_ctxt;
+
+  // The selected algorithms are not signalled over Xn, only the UE's capabilities are, so they are selected here the
+  // same way as for a UE arriving through handover.
+  if (not sec_context.select_algorithms(cfg.int_algo_pref_list, cfg.enc_algo_pref_list)) {
+    logger.error("Could not select security algorithm for the retrieved security context");
+    return false;
+  }
+  logger.debug("Selected security algorithms integrity=NIA{} ciphering=NEA{}",
+               fmt::underlying(sec_context.sel_algos.integ_algo),
+               fmt::underlying(sec_context.sel_algos.cipher_algo));
+
+  // Derive the AS keys from the KgNB* the peer transferred.
+  sec_context.generate_as_keys();
+
+  sec_context.state = security::security_state::fully_enabled;
+
+  return true;
+}
+
 bool ue_security_manager::finalize_security_context()
 {
   if (sec_context.state != security::security_state::partially_enabled) {

@@ -22,6 +22,7 @@
 #include "ocudu/rrc/rrc_ue_config.h"
 #include "ocudu/security/security.h"
 #include "ocudu/support/async/async_task.h"
+#include <chrono>
 #include <variant>
 
 namespace asn1::rrc_nr {
@@ -407,6 +408,11 @@ public:
   /// \param[in] sec_ctxt The new security context
   virtual void update_security_context(const security::security_context& sec_ctxt) = 0;
 
+  /// \brief Initialize the security context from one retrieved from a peer NG-RAN node. A context coming from a peer
+  /// carries KgNB*, so this selects the AS algorithms and derives the AS keys below it.
+  /// \return True on success, false if no algorithm could be selected.
+  virtual bool init_retrieved_security_context(const security::security_context& sec_ctxt) = 0;
+
   /// \brief Perform horizontal key derivation
   virtual void perform_horizontal_key_derivation(pci_t target_pci, unsigned target_ssb_arfcn) = 0;
 };
@@ -419,6 +425,35 @@ struct rrc_ue_reestablishment_context_response {
   up_context                                     up_ctx;
   bool                                           old_ue_fully_attached   = false;
   bool                                           reestablishment_ongoing = false;
+};
+
+/// \brief Request to retrieve a UE context from the peer NG-RAN node that still holds it (TS 38.423 section 8.2.4),
+/// for a UE that reestablished at this node after leaving a cell served by that peer.
+struct rrc_ue_context_retrieval_request {
+  /// PCI of the cell the UE declared the failure on, i.e. a cell served by the peer holding the context.
+  pci_t old_pci = INVALID_PCI;
+  /// C-RNTI the UE had in that cell.
+  rnti_t old_c_rnti = rnti_t::INVALID_RNTI;
+  /// ShortMAC-I the UE computed over VarShortMAC-Input with its source AS keys (TS 38.331 section 5.3.7.4). Only the
+  /// peer can verify it, as only the peer holds those keys.
+  security::sec_short_mac_i short_mac_i = {};
+  /// Identity of the cell the UE accessed at this node, as the UE used it in VarShortMAC-Input. The peer verifies the
+  /// ShortMAC-I against exactly this value and derives KgNB* for this cell.
+  nr_cell_identity target_nci = nr_cell_identity::min();
+  /// How long to wait for the peer before giving up. The wait happens before anything is sent to the UE, so it is
+  /// spent out of the UE's running T301 and must leave room for the RRC Setup fallback to still reach the UE. Defaults
+  /// to the guard the Handover Preparation procedure uses, for the case where T301 is not known.
+  std::chrono::milliseconds max_response_time{1000};
+};
+
+/// \brief Result of a UE context retrieval from a peer NG-RAN node.
+struct rrc_ue_context_retrieval_response {
+  bool success = false;
+  /// Security context the peer derived for the cell the UE accessed here (KgNB*, TS 33.501 section 6.11). This is
+  /// already the key for this node's cell, so no further horizontal key derivation must be performed on it.
+  security::security_context sec_context;
+  /// Packed RRC HandoverPreparationInformation, carrying the UE capabilities and the source AS configuration.
+  byte_buffer rrc_context;
 };
 
 /// Interface to notify about UE context updates.
@@ -442,6 +477,14 @@ public:
   /// \param[in] ue_index The new UE index of the UE that sent the Reestablishment Request.
   /// \returns The RRC Reestablishment UE context for the old UE.
   virtual rrc_ue_reestablishment_context_response on_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti) = 0;
+
+  /// \brief Notify the CU-CP to retrieve the UE context from the peer NG-RAN node that still holds it, over Xn
+  /// (TS 38.423 section 8.2.4). Used when no local UE context matches the reestablishment identity, but a peer serves
+  /// the cell the UE declared the failure on.
+  /// \param[in] request The retrieval request.
+  /// \returns The retrieved context, or a failure if no peer serves that cell or the peer rejected the retrieval.
+  virtual async_task<rrc_ue_context_retrieval_response>
+  on_ue_context_retrieval_required(const rrc_ue_context_retrieval_request& request) = 0;
 
   /// \brief Notify about a required reestablishment context modification.
   virtual async_task<bool> on_rrc_reestablishment_context_modification_required() = 0;
