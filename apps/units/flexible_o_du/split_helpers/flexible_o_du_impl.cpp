@@ -29,6 +29,8 @@ void flexible_o_du_impl::start()
 
 void flexible_o_du_impl::stop()
 {
+  // Detach from the RU before any member is destroyed.
+  ru_doppler_adapt.disconnect();
   ru->get_controller().get_operation_controller().stop();
   du->get_operation_controller().stop();
 }
@@ -41,6 +43,7 @@ void flexible_o_du_impl::add_ru(std::unique_ptr<radio_unit> active_ru)
   // Connect the RU adaptor to the RU.
   ru_dl_rg_adapt.connect(ru->get_downlink_plane_handler());
   ru_ul_request_adapt.connect(ru->get_uplink_plane_handler());
+  ru_doppler_adapt.connect(ru->get_controller());
 
   // Update the RU metrics collector.
   if (auto* collector = ru->get_metrics_collector()) {

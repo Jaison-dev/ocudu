@@ -60,8 +60,8 @@ protected:
 
     ntn_configuration_manager_dependencies deps{/*sib19_msg_update_handler=*/nullptr,
                                                 std::move(tp),
-                                                /*doppler_handler=*/nullptr,
                                                 std::move(mh),
+                                                /*doppler_handler=*/nullptr,
                                                 timers,
                                                 worker};
     manager = create_ntn_configuration_manager(cfg, std::move(deps));

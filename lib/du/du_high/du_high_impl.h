@@ -43,6 +43,8 @@ public:
 
   mac_subframe_time_mapper& get_subframe_time_mapper() override;
 
+  ocudu_ntn::ntn_configuration_manager* get_ntn_configuration_manager() override;
+
 private:
   class layer_connector;
 
@@ -68,6 +70,10 @@ private:
   std::unique_ptr<du_manager>    du_mng;
   std::unique_ptr<f1ap_du>       f1ap;
   std::unique_ptr<mac_interface> mac;
+
+  // NTN manager, created only when the configuration carries NTN cells.
+  // References this DU's configurator and subframe time mapper, so it is declared last and destroyed first.
+  std::unique_ptr<ocudu_ntn::ntn_configuration_manager> ntn_config_manager;
 };
 
 } // namespace odu

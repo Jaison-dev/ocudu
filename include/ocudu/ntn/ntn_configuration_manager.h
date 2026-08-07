@@ -7,6 +7,7 @@
 #include "ocudu/ran/nr_cgi.h"
 #include "ocudu/ran/ntn.h"
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <variant>
 
