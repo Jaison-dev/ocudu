@@ -8,7 +8,7 @@
 
 namespace ocudu {
 
-/// \brief Linear buffer
+/// \brief Linear buffer.
 ///
 /// Allocates an aligned linear memory space with support for huge page backing.
 class linear_buffer
