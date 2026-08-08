@@ -3,7 +3,15 @@
 
 
 ARG OS_VERSION=26.04
-FROM ubuntu:$OS_VERSION AS builder
+
+FROM python:3.13-slim AS reuse-builder
+
+ENV PIP_NO_CACHE_DIR=1
+RUN pip install pipx && \
+    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/opt/pipx/bin pipx install "reuse<7"
+
+
+FROM ubuntu:$OS_VERSION
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Europe/Madrid
@@ -24,9 +32,11 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-ENV PATH="/root/.local/bin:${PATH}"
-ENV PIP_NO_CACHE_DIR=1
-RUN pipx install "reuse<7"
+COPY --from=reuse-builder /usr/local/bin/python3* /usr/local/bin/
+COPY --from=reuse-builder /usr/local/lib/python3.13 /usr/local/lib/python3.13
+COPY --from=reuse-builder /usr/local/lib/libpython3.13* /usr/local/lib/
+COPY --from=reuse-builder /opt/pipx /opt/pipx
+ENV PATH="/opt/pipx/bin:${PATH}"
 
 ADD hex2lowercase.sh \
     include-guards-check.sh \
