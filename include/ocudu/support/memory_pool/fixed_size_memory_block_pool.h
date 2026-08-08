@@ -10,8 +10,8 @@
 #include "cameron314/concurrentqueue.h"
 #include "ocudu/adt/static_vector.h"
 #include "ocudu/support/error_handling.h"
-#include "ocudu/support/memory_pool/memory_region.h"
 #include "ocudu/support/memory_pool/memory_block_list.h"
+#include "ocudu/support/memory_pool/memory_region.h"
 #include "ocudu/support/ocudu_assert.h"
 #include <mutex>
 #include <thread>
@@ -255,7 +255,8 @@ public:
   }
 
 private:
-  static std::shared_ptr<pool_type> get_instance_ptr(size_t nof_blocks = 0, size_t mem_block_size = 0, bool use_hugepages = false)
+  static std::shared_ptr<pool_type>
+  get_instance_ptr(size_t nof_blocks = 0, size_t mem_block_size = 0, bool use_hugepages = false)
   {
     // We use a shared_ptr to keep the pool alive, because we have no control over the order of destruction of workers
     // and the pool. e.g. this static pool object in this function could be destroyed before the worker_ctxt objects.
