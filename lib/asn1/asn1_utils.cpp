@@ -622,6 +622,10 @@ OCUDUASN_CODE pack_unconstrained_whole_number(bit_ref& bref, IntType n, bool ali
 template <typename IntType>
 OCUDUASN_CODE unpack_unconstrained_whole_number(IntType& n, cbit_ref& bref, uint32_t len, bool aligned)
 {
+  if (len > sizeof(IntType)) {
+    asn1::log_error("Unconstrained whole number length {} exceeds integer size {}", len, sizeof(IntType));
+    return OCUDUASN_ERROR_DECODE_FAIL;
+  }
   if (aligned) {
     HANDLE_CODE(bref.align_bytes());
   }
