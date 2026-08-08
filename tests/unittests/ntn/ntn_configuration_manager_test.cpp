@@ -177,3 +177,24 @@ TEST_F(ntn_configuration_manager_test, ncell_without_nci_is_not_published)
   ASSERT_EQ(meas_handler->reqs.front().ncells.size(), 1);
   EXPECT_EQ(meas_handler->reqs.front().ncells.front().nci, *cfg.cells.front().ncells.front().nci);
 }
+
+// Regression guard for #659: when SIB19 is scheduled for the serving cell (epochTime absent), TS 38.331 anchors the
+// epoch at the end of the SI-window, not one slot past it. The old derivation used epoch_slot = next_si_win_end + 1.
+TEST_F(ntn_configuration_manager_test, sib19_epoch_anchors_at_si_window_end_not_one_slot_past)
+{
+  ntn_configuration_manager_config cfg = make_meas_cell_config();
+  // si-WindowPosition=1, si-Periodicity=8 radio frames, si-WindowLength=4 slots.
+  cfg.cells.front().si_sched =
+      ntn_si_scheduling_info{/*si_msg_idx=*/0, /*si_period_rf=*/8, /*si_window_len_slots=*/4, /*si_window_position=*/1};
+  create_manager(cfg);
+  time_provider->mapping = make_mapping(0); // current slot {sfn=0, slot=0}
+
+  tick(8 * 10); // si_period_rf * 10 ms
+
+  ASSERT_EQ(meas_handler->reqs.size(), 1);
+  ASSERT_EQ(meas_handler->reqs.front().ncells.size(), 1);
+  // next_si_win_start={sfn=8,slot=0}, next_si_win_end={sfn=8,slot=4}: epoch is the window end, not end+1 (=slot 5).
+  const ntn_neighbour_meas_info& info = meas_handler->reqs.front().ncells.front();
+  EXPECT_EQ(info.epoch_time.sfn, 8U);
+  EXPECT_EQ(info.epoch_time.subframe_number, 4U);
+}
