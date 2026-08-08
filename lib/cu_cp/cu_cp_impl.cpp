@@ -1234,6 +1234,11 @@ void cu_cp_impl::handle_xnap_handover_success_received(cu_cp_ue_index_t  source_
       source_ue_index, winner_peer_xnap_ue_id, ue_mng, cu_up_db, winner_xnap, &xnap_db, *this, logger));
 }
 
+std::vector<cu_cp_served_cell_info> cu_cp_impl::handle_served_cells_required()
+{
+  return du_db.get_served_cells();
+}
+
 void cu_cp_impl::handle_xnap_ue_context_release_received(cu_cp_ue_index_t ue_index)
 {
   cu_cp_ue* ue = ue_mng.find_ue(ue_index);
@@ -1773,6 +1778,11 @@ byte_buffer cu_cp_impl::handle_target_cell_sib1_required(cu_cp_du_index_t du_ind
 async_task<void> cu_cp_impl::handle_transaction_info_loss(const ue_transaction_info_loss_event& ev)
 {
   return launch_async<ue_transaction_info_release_routine>(ev, ue_mng, ngap_db, cu_up_db, *this, logger);
+}
+
+void cu_cp_impl::handle_served_cells_updated()
+{
+  xnap_db.update_served_cells();
 }
 
 ngap_cu_cp_ue_notifier* cu_cp_impl::handle_new_ngap_ue(cu_cp_ue_index_t ue_index)

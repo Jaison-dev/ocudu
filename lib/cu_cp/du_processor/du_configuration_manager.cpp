@@ -104,6 +104,8 @@ static du_cell_configuration create_du_cell_config(du_cell_index_t              
   cell.pci               = cell_req.nr_pci;
   cell.served_plmns      = cell_req.served_plmns;
   cell.deactivated_plmns = {};
+  cell.nr_mode_info      = cell_req.nr_mode_info;
+  cell.meas_timing_cfg   = cell_req.meas_timing_cfg.copy();
   // Add band information.
   if (std::holds_alternative<cu_cp_fdd_info>(cell_req.nr_mode_info)) {
     for (const auto& band : std::get<cu_cp_fdd_info>(cell_req.nr_mode_info).dl_nr_freq_info.freq_band_list_nr) {

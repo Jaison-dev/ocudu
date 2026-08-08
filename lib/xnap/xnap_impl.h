@@ -35,6 +35,7 @@ public:
 
   // XNAP connection manager functions.
   async_task<bool> handle_xn_setup_request_required() override;
+  async_task<bool> handle_served_cells_update_required() override;
   void             set_tx_association_notifier(std::unique_ptr<xnap_message_notifier> tx_notifier_) override
   {
     tx_notifier.connect(std::move(tx_notifier_));
@@ -62,6 +63,10 @@ private:
   /// \brief Notify about the reception of an XN Setup Request message.
   /// \param[in] request The received XN Setup Request message.
   void handle_xn_setup_request(const asn1::xnap::xn_setup_request_s& request);
+
+  /// \brief Notify about the reception of an NG-RAN Node Configuration Update message.
+  /// \param[in] msg The received NG-RAN Node Configuration Update message.
+  void handle_ngran_node_cfg_update(const asn1::xnap::ngran_node_cfg_upd_s& msg);
 
   /// \brief Notify about the reception of a Handover Request message.
   /// \param[in] msg The received handover request message.
@@ -98,17 +103,23 @@ private:
   /// Repository of UE Contexts.
   xnap_ue_context_list ue_ctxt_list;
 
-  const xnc_peer_index_t      xnc_index;
-  xnap_configuration          xnap_cfg;
-  std::optional<xnap_context> peer_ctxt;
-  xnap_cu_cp_notifier&        cu_cp_notifier;
-  timer_manager&              timers;
-  task_executor&              ctrl_exec;
+  const xnc_peer_index_t xnc_index;
+  xnap_configuration     xnap_cfg;
+  /// NR cells this node advertised to the XN-C peer.
+  std::vector<cu_cp_served_cell_info> advertised_cells;
+  std::optional<xnap_context>         peer_ctxt;
+  xnap_cu_cp_notifier&                cu_cp_notifier;
+  timer_manager&                      timers;
+  task_executor&                      ctrl_exec;
 
   xnap_tx_pdu_notifier_with_logging tx_notifier;
 
   /// XN Setup Response/Failure Event Source.
   protocol_transaction_event_source<asn1::xnap::xn_setup_resp_s, asn1::xnap::xn_setup_fail_s> xn_setup_outcome;
+
+  /// NG-RAN Node Configuration Update Acknowledge/Failure Event Source.
+  protocol_transaction_event_source<asn1::xnap::ngran_node_cfg_upd_ack_s, asn1::xnap::ngran_node_cfg_upd_fail_s>
+      cfg_update_outcome;
 };
 
 } // namespace ocudu::ocucp
