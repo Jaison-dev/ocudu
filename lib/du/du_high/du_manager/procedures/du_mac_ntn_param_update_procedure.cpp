@@ -8,6 +8,7 @@
 #include "ocudu/du/du_high/du_manager/du_manager_params.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/async/async_no_op_task.h"
+#include <utility>
 
 using namespace ocudu;
 using namespace odu;
@@ -28,17 +29,17 @@ static error_type<std::string> validate_ntn_param_update_request(const du_ntn_pa
   return {};
 }
 
-async_task<du_ntn_param_update_response> ocudu::odu::start_du_ntn_param_update(const du_ntn_param_update_request& req,
-                                                                               const du_manager_params& params,
-                                                                               du_cell_manager&         cell_mng)
+async_task<du_ntn_param_update_response> ocudu::odu::start_du_ntn_param_update(du_ntn_param_update_request req,
+                                                                               const du_manager_params&    params,
+                                                                               du_cell_manager&            cell_mng)
 {
-  return launch_async<du_mac_ntn_param_update_procedure>(req, params, cell_mng);
+  return launch_async<du_mac_ntn_param_update_procedure>(std::move(req), params, cell_mng);
 }
 
-du_mac_ntn_param_update_procedure::du_mac_ntn_param_update_procedure(const du_ntn_param_update_request& sib_update_,
-                                                                     const du_manager_params&           du_params_,
-                                                                     du_cell_manager&                   cell_mng_) :
-  request(sib_update_),
+du_mac_ntn_param_update_procedure::du_mac_ntn_param_update_procedure(du_ntn_param_update_request sib_update_,
+                                                                     const du_manager_params&    du_params_,
+                                                                     du_cell_manager&            cell_mng_) :
+  request(std::move(sib_update_)),
   du_params(du_params_),
   cell_mng(cell_mng_),
   req_validation_outcome(validate_ntn_param_update_request(request)),
@@ -110,8 +111,8 @@ void du_mac_ntn_param_update_procedure::operator()(coro_context<async_task<du_nt
 }
 
 async_task<mac_cell_reconfig_response>
-du_mac_ntn_param_update_procedure::handle_cell_update(const du_cell_ntn_param_update_request& cell_req,
-                                                      du_cell_index_t                         cell_idx)
+du_mac_ntn_param_update_procedure::handle_cell_update(du_cell_ntn_param_update_request& cell_req,
+                                                      du_cell_index_t                   cell_idx)
 {
   // Update NTN assistance info to be used during HO (inside RRC reconfiguration msg).
   update_ntn_assistance_info(cell_idx, cell_req);
@@ -152,7 +153,7 @@ du_mac_ntn_param_update_procedure::handle_cell_update(const du_cell_ntn_param_up
                          .sib_idx        = static_cast<uint8_t>(cell_req.sib_idx),
                          .slot           = cell_req.slot,
                          .si_slot_period = cell_req.si_slot_period,
-                         .si_messages    = cell_req.si_messages};
+                         .si_messages    = span<byte_buffer>(cell_req.si_messages)};
 
   return du_params.mac.mgr.get_cell_manager().get_cell_controller(cell_idx).reconfigure(req);
 }
