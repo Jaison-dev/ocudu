@@ -118,6 +118,10 @@ void pdcp_entity_tx::stop()
     }
     crypto_reordering_timer.stop();
     metrics_timer.stop();
+
+    if (metrics_agg.get_metrics_period().count()) {
+      metrics_agg.push_tx_metrics(metrics.get_metrics_and_reset());
+    }
     token_mngr.stop();
     logger.log_debug("Stopped PDCP entity");
   }

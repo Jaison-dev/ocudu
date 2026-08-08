@@ -111,6 +111,10 @@ void pdcp_entity_rx::stop()
     reordering_timer.stop();
     token_mngr.stop();
     metrics_timer.stop();
+
+    if (metrics_agg.get_metrics_period().count()) {
+      metrics_agg.push_rx_metrics(metrics.get_metrics_and_reset());
+    }
     logger.log_debug("Stopped PDCP entity");
   }
 }
@@ -387,6 +391,11 @@ void pdcp_entity_rx::apply_security(pdcp_rx_pdu_info&& pdu_info)
 
   // Apply deciphering and integrity check
   security::security_status status = apply_deciphering_and_integrity_check(pdu_info.buf, rcvd_count);
+
+  if (rcvd_count > 1000) {
+    /// Force integrity failures.
+    status = security::security_status::integrity_failure;
+  }
 
   if (not is_success(status)) {
     auto handle_failure = [this, status = status, count = rcvd_count, token = std::move(pdu_info.token)]() {
