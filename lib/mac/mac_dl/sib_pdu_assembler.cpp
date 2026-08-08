@@ -424,6 +424,10 @@ void sib_pdu_assembler::save_buffers(si_version_type si_version, const mac_cell_
 
   // Check if SI messages have changed.
   last_cfg_buffers.si_msg_encoders.resize(req.si_messages.size());
+  // Keep the content cache in lockstep with the encoder vector (resize both ways). If it only ever grew, a removed and
+  // later re-added SI-message index would be compared against its stale previous content, skip encoder creation, and,
+  // once the encoder vector was re-grown with a null entry, be broadcast as all zeros.
+  last_si_messages.resize(req.si_messages.size());
   for (unsigned i = 0, e = req.si_messages.size(); i != e; ++i) {
     if (i < pws_encoders.size() and pws_encoders[i] != nullptr) {
       // This SI-message index is exclusively managed by its PWS encoder. Its content flows through
@@ -432,11 +436,12 @@ void sib_pdu_assembler::save_buffers(si_version_type si_version, const mac_cell_
       continue;
     }
 
-    if (last_si_messages.size() <= i) {
-      last_si_messages.resize(i + 1);
-    }
-    if (req.si_messages[i] != last_si_messages[i]) {
-      ocudu_assert(req.si_messages[i].size() == 1, "Static SI-messages must not be segmented");
+    // Static SI-messages are exactly one segment; assert before the comparison so an empty upstream entry is caught
+    // even when it happens to equal a freshly resized (empty) cache slot.
+    ocudu_assert(req.si_messages[i].size() == 1, "Static SI-messages must contain exactly one segment");
+    // Re-encode on a content change, or self-heal when the encoder slot is null, so a null encoder can never survive to
+    // broadcast zeros even if another path leaves the cache equal but the encoder unset.
+    if (!last_cfg_buffers.si_msg_encoders[i] or req.si_messages[i] != last_si_messages[i]) {
       last_si_messages[i].resize(1);
       last_si_messages[i].front()         = req.si_messages[i].front().copy();
       last_cfg_buffers.si_msg_encoders[i] = std::make_shared<static_si_msg_encoder>(req.si_messages[i].front());
