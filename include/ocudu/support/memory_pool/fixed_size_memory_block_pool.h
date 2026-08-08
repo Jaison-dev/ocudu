@@ -10,7 +10,7 @@
 #include "cameron314/concurrentqueue.h"
 #include "ocudu/adt/static_vector.h"
 #include "ocudu/support/error_handling.h"
-#include "ocudu/support/memory_pool/linear_buffer.h"
+#include "ocudu/support/memory_pool/memory_region.h"
 #include "ocudu/support/memory_pool/memory_block_list.h"
 #include "ocudu/support/ocudu_assert.h"
 #include <mutex>
@@ -363,7 +363,7 @@ private:
   const size_t nof_blocks;
   const size_t max_local_batches;
 
-  linear_buffer allocated_memory;
+  memory_region allocated_memory;
 
   moodycamel::ConcurrentQueue<free_memory_block_list> central_mem_cache;
 

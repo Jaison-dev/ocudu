@@ -6,6 +6,7 @@
 #include "ocudu/support/error_handling.h"
 #include "ocudu/support/memory_pool/memory_pool_utils.h"
 #include <fstream>
+#include <sstream>
 #include <sys/mman.h>
 
 namespace ocudu {
@@ -73,20 +74,20 @@ inline int unmap_from_hugepage_region(void* ptr, size_t aligned_size)
   return munmap(ptr, aligned_size);
 }
 
-/// \brief Linear buffer.
+/// \brief Memory region.
 ///
 /// Allocates an aligned contiguous memory region with optional huge page backing.
-class linear_buffer
+class memory_region
 {
 public:
-  /// @brief Ctor of the linear buffer.
+  /// @brief Ctor of the memory region.
   ///
   /// If huge page backing is used, the total requested memory region is first aligned to cache line
   /// boundary (if OCUDU_ALIGN_TOTAL_TO_CACHE_LINE flag is set) and then to huge page boundary.
   ///
   /// @param size_bytes Requested size in bytes.
   /// @param use_hugepages Flag to enable huge page backing.
-  linear_buffer(std::size_t size_bytes, bool use_hugepages = false) :
+  memory_region(std::size_t size_bytes, bool use_hugepages = false) :
     alloc_size(size_bytes), hugepages_enabled(use_hugepages)
   {
     report_error_if_not(size_bytes > 0, "Memory region size in bytes must be greater than zero");
@@ -130,7 +131,7 @@ public:
     }
   }
 
-  /// @brief Ctor of the linear buffer (block-aware).
+  /// @brief Ctor of the memory region (block-aware).
   ///
   /// If huge page backing is used, the raw_block_size is first aligned
   /// to cache line boundary (if OCUDU_ALIGN_BLOCK_TO_CACHE_LINE flag is set).
@@ -139,7 +140,7 @@ public:
   /// @param raw_block_size Requested raw block size in bytes.
   /// @param number_of_blocks Number of blocks.
   /// @param use_hugepages Flag to enable huge page backing.
-  linear_buffer(std::size_t raw_block_size, std::size_t number_of_blocks, bool use_hugepages = false) :
+  memory_region(std::size_t raw_block_size, std::size_t number_of_blocks, bool use_hugepages = false) :
     alloc_size(raw_block_size * number_of_blocks), hugepages_enabled(use_hugepages)
   {
     if (raw_block_size == 0)
@@ -189,8 +190,8 @@ public:
     }
   }
 
-  /// @brief Dtor of the linear_buffer.
-  ~linear_buffer()
+  /// @brief Dtor of the memory_region.
+  ~memory_region()
   {
     if (ptr != nullptr) {
       if (hugepages_enabled) {
@@ -208,10 +209,10 @@ public:
     }
   }
 
-  linear_buffer(const linear_buffer&)            = delete;
-  linear_buffer(linear_buffer&&)                 = delete;
-  linear_buffer& operator=(const linear_buffer&) = delete;
-  linear_buffer& operator=(linear_buffer&&)      = delete;
+  memory_region(const memory_region&)            = delete;
+  memory_region(memory_region&&)                 = delete;
+  memory_region& operator=(const memory_region&) = delete;
+  memory_region& operator=(memory_region&&)      = delete;
 
   // Access data.
   uint8_t*       data() noexcept { return ptr; }
