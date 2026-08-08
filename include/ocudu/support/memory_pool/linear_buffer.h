@@ -195,7 +195,7 @@ public:
     if (ptr != nullptr) {
       if (hugepages_enabled) {
         // Attempt to unmap from huge pages.
-        int ret = unmap_from_hugepage_region(ptr, alloc_size);
+        int ret = unmap_from_hugepage_region(ptr, size());
 
         // Unmap failure.
         if (ret != 0) {
