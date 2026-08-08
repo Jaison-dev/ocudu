@@ -134,5 +134,12 @@ async_task<mac_cell_reconfig_response> du_pws_broadcast_procedure::handle_cell_b
       .si_messages    = span<byte_buffer>(si_messages),
       .pws_broadcast  = pws_broadcast_indication{request.repeat_period, request.nof_broadcasts_requested}};
 
+  // The first time a real Write-Replace Warning is received for this SI-message, flip its SIB1 si-BroadcastStatus
+  // from notBroadcasting to broadcasting (TS 38.331, "SI-SchedulingInfo"), and push the repacked SIB1 alongside the
+  // warning content. A repeat broadcast for an already-activated SI-message leaves SIB1 untouched.
+  if (cell_mng.activate_pws_si_message(cell_index, si_msg_idx.value())) {
+    req.new_sys_info = cell_mng.get_sys_info(cell_index);
+  }
+
   return du_params.mac.mgr.get_cell_manager().get_cell_controller(cell_index).reconfigure(req);
 }

@@ -16,7 +16,8 @@ namespace odu {
 class du_cell_manager;
 
 /// \brief Procedure that pushes a Write-Replace Warning (PWS) SIB6/7/8 update to the MAC/scheduler of each targeted
-/// cell, as per TS 38.473, Section 8.5.1.
+/// cell, as per TS 38.473, Section 8.5.1. The first Write-Replace Warning accepted for a given SI-message also
+/// flips its SIB1 si-BroadcastStatus from notBroadcasting to broadcasting (see \c du_cell_manager::activate_pws_si_message).
 class du_pws_broadcast_procedure
 {
 public:
@@ -27,7 +28,8 @@ public:
   void operator()(coro_context<async_task<std::vector<du_cell_index_t>>>& ctx);
 
 private:
-  /// \brief Push the warning SIB content and repeat/count indication to a single cell's MAC.
+  /// \brief Push the warning SIB content and repeat/count indication to a single cell's MAC, activating the
+  /// SI-message's SIB1 si-BroadcastStatus if this is the first Write-Replace Warning received for it.
   /// \return Whether the cell accepted the broadcast (i.e. was statically provisioned with a scheduling slot for
   /// the requested SIB type).
   async_task<mac_cell_reconfig_response> handle_cell_broadcast(du_cell_index_t cell_index);

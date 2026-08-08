@@ -217,6 +217,31 @@ du_cell_manager::handle_cell_reconf_request(const du_cell_param_config_request& 
   return result;
 }
 
+bool du_cell_manager::activate_pws_si_message(du_cell_index_t cell_index, unsigned si_msg_idx) const
+{
+  if (not has_cell(cell_index)) {
+    return false;
+  }
+  auto& cell = *cells[cell_index];
+
+  if (not cell.cfg.si.si_config.has_value() or si_msg_idx >= cell.cfg.si.si_config->si_sched_info.size()) {
+    return false;
+  }
+  auto& sched_info = cell.cfg.si.si_config->si_sched_info[si_msg_idx];
+  if (sched_info.activated) {
+    // Already broadcasting (e.g. a repeat Write-Replace Warning broadcast). Nothing new to push.
+    return false;
+  }
+  sched_info.activated = true;
+
+  // Repack SIB1 so that si-BroadcastStatus for this SI-message switches from notBroadcasting to broadcasting.
+  cell.si_cfg.sib1 = asn1_packer::pack_sib1(cell.cfg);
+  fill_si_scheduler_config(cell.si_cfg.si_sched_cfg, cell.cfg, cell.si_cfg.sib1, cell.si_cfg.si_messages);
+  cell.si_cfg.si_sched_cfg.version++;
+
+  return true;
+}
+
 async_task<bool> du_cell_manager::start(du_cell_index_t cell_index) const
 {
   return launch_async([this, cell_index](coro_context<async_task<bool>>& ctx) {

@@ -80,6 +80,15 @@ public:
   /// \return true if a change was detected and applied.
   expected<du_cell_reconfig_result> handle_cell_reconf_request(const du_cell_param_config_request& req) const;
 
+  /// \brief Marks the SI-message at \c si_msg_idx as activated, following the reception of a real F1AP
+  /// Write-Replace Warning for one of its mapped SIBs (SIB6/7/8), and repacks SIB1 so that its si-BroadcastStatus
+  /// reflects the change (see \c si_message_sched_info::activated).
+  /// \return true the first time this SI-message transitions from dormant to activated, i.e. when the caller must
+  /// push the repacked system information to the MAC/scheduler. Returns false if the cell/index is invalid, or if
+  /// the SI-message was already activated (e.g. a repeat Write-Replace Warning broadcast), in which case there is
+  /// nothing new to push.
+  bool activate_pws_si_message(du_cell_index_t cell_index, unsigned si_msg_idx) const;
+
   /// Retrieve current cell system information configuration.
   const mac_cell_sys_info_config& get_sys_info(du_cell_index_t cell_index) const
   {

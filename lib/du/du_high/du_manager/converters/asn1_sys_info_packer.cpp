@@ -386,9 +386,10 @@ static asn1::rrc_nr::sib1_s make_asn1_rrc_cell_sib1(const du_cell_config& du_cfg
       // For each SI message in the configuration...
       for (const auto& cfg_si : du_cfg.si.si_config->si_sched_info) {
         // Prepare a SchedulingInfo element. This holds information for an SI message carrying SIBs 2, 6, 7 or 8.
+        // si-BroadcastStatus is derived below, once it is known whether any of the SIBs mapped to this SI message
+        // currently has real content (see \c any_broadcasting_content).
         sched_info_s asn1_si;
-        asn1_si.si_broadcast_status.value = sched_info_s::si_broadcast_status_opts::broadcasting;
-        ret                               = asn1::number_to_enum(asn1_si.si_periodicity, cfg_si.si_period_radio_frames);
+        ret = asn1::number_to_enum(asn1_si.si_periodicity, cfg_si.si_period_radio_frames);
         ocudu_assert(ret, "Invalid SI period");
 
         // Prepare a SchedulingInfo2-r17 element. This is used for R17 SIBs (SIB16, SIB19).
@@ -399,6 +400,13 @@ static asn1::rrc_nr::sib1_s make_asn1_rrc_cell_sib1(const du_cell_config& du_cfg
         if (cfg_si.si_window_position.has_value()) {
           asn1_si_r17.si_win_position_r17 = cfg_si.si_window_position.value();
         }
+
+        // Whether any of the SIBs mapped to this SI message currently has real content, i.e. whether it is
+        // actually being broadcast. This is always true for non-PWS SI-messages (SIB2-5 always have a matching
+        // \c sibs entry, or the SIB is skipped below). For a PWS-only SI-message (SIB6/7/8), it is only true once
+        // content has been configured, either statically at startup (e.g. \c etws_cfg/\c cmas_cfg test aids) or
+        // dynamically via a real F1AP Write-Replace Warning (see \c si_message_sched_info::activated).
+        bool broadcast_si = false;
 
         for (const sib_type mapping_info : cfg_si.sib_mapping_info) {
           // For each entry in the mapping info, find the matching SIB, if it currently has content configured.
@@ -412,6 +420,10 @@ static asn1::rrc_nr::sib1_s make_asn1_rrc_cell_sib1(const du_cell_config& du_cfg
           if (matching_sib == du_cfg.si.si_config->sibs.end() and not is_pws_sib) {
             // No content configured for this SIB and is not a dormant SIB (e.g. PWS).
             continue;
+          }
+
+          if (matching_sib != du_cfg.si.si_config->sibs.end() or (is_pws_sib and cfg_si.activated)) {
+            broadcast_si = true;
           }
 
           switch (mapping_info) {
@@ -462,6 +474,12 @@ static asn1::rrc_nr::sib1_s make_asn1_rrc_cell_sib1(const du_cell_config& du_cfg
               ocudu_assertion_failure("Invalid SIB type (i.e., {}) for an SI message", fmt::underlying(mapping_info));
           }
         }
+
+        // TS 38.331, "SI-SchedulingInfo": si-BroadcastStatus indicates whether the SI message is currently being
+        // broadcast. A dormant PWS SI-message (SIB6/7/8) with no content yet is advertised as notBroadcasting, so
+        // the UE does not attempt to acquire it until it has actually been activated.
+        asn1_si.si_broadcast_status.value = broadcast_si ? sched_info_s::si_broadcast_status_opts::broadcasting
+                                                         : sched_info_s::si_broadcast_status_opts::not_broadcasting;
 
         ocudu_assert((asn1_si.sib_map_info.size() == 0) || (asn1_si_r17.sib_map_info_r17.size() == 0),
                      "An SI message containing release 17 SIBs cannot hold other SIB types");
