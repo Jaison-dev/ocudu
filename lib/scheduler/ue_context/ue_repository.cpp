@@ -103,8 +103,7 @@ void ue_repository::slot_indication(slot_point sl_tx)
 
 ue_cell_repository& ue_repository::add_cell(const cell_configuration& cell_cfg, cell_metrics_handler* cell_metrics)
 {
-  ocudu_sanity_check(
-      not cell_ues.contains(cell_cfg.cell_index), "Cell index {} is duplicate", fmt::underlying(cell_cfg.cell_index));
+  ocudu_sanity_check(not cell_ues.contains(cell_cfg.cell_index), "Cell index {} is duplicate", cell_cfg.cell_index);
   cell_ues.emplace(cell_cfg.cell_index, std::make_unique<ue_cell_repository>(cell_cfg, cell_metrics));
   return *cell_ues[cell_cfg.cell_index];
 }
