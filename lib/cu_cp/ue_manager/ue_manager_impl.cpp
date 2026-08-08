@@ -3,6 +3,7 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ue_manager_impl.h"
+#include "ocudu/adt/format.h"
 #include "ocudu/cu_cp/security_manager_config.h"
 
 using namespace ocudu;
@@ -98,7 +99,7 @@ bool ue_manager::update_ue_context(cu_cp_ue_index_t ue_index,
   }
 
   if (pcell_index == INVALID_DU_CELL_INDEX) {
-    logger.warning("Invalid pcell_index={}", fmt::underlying(pcell_index));
+    logger.warning("Invalid pcell_index={}", pcell_index);
     return false;
   }
 
@@ -119,7 +120,7 @@ bool ue_manager::update_ue_context(cu_cp_ue_index_t ue_index,
                fmt::underlying(du_id),
                pci,
                rnti,
-               fmt::underlying(pcell_index));
+               pcell_index);
 
   return true;
 }
