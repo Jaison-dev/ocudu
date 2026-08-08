@@ -10,7 +10,6 @@
 #include "ocudu/ocuduvec/compare.h"
 #include "ocudu/ocuduvec/conversion.h"
 #include "ocudu/ocuduvec/copy.h"
-#include "ocudu/ocuduvec/division.h"
 #include "ocudu/ocuduvec/dot_prod.h"
 #include "ocudu/ocuduvec/modulus_square.h"
 #include "ocudu/ocuduvec/prod.h"
@@ -33,8 +32,7 @@ prach_detector_generic_impl::prach_detector_generic_impl(std::unique_ptr<dft_pro
                                                          std::unique_ptr<prach_generator> generator_,
                                                          float                            th_scaling) :
   threshold_scaling(th_scaling),
-  temp(),
-  temp2(),
+  mod_square_storage(),
   idft_long(std::move(idft_long_)),
   idft_short(std::move(idft_short_)),
   generator(std::move(generator_))
@@ -118,16 +116,19 @@ prach_detection_result prach_detector_generic_impl::detect(const prach_buffer& i
   auto cp_prach = static_cast<unsigned>(std::floor(cp_duration * L_ra * ra_scs_to_Hz(preamble_info.scs)));
 
   // Calculate the window width for each shift and convert it to the correlation sampling rate.
-  unsigned win_width = std::min(N_cs, cp_prach);
+  // TODO(david): setting the maximum window width to be equal to the cyclic prefix (when N_cs is very large), may
+  // possibly be too restrictive. Simulations show that the preamble can still be detected even if received with a delay
+  // longer than the CP.
+  unsigned window_width = std::min(N_cs, cp_prach);
   if (N_cs == 0) {
-    win_width = cp_prach;
+    window_width = cp_prach;
   }
   // When the window width is equal to the sequence length, reduce it slightly to avoid numerical issues. This happens
   // with PRACH Format C2 (for which cp_prach == L_ra) and N_cs == 0.
-  if (win_width == L_ra) {
-    win_width -= 20;
+  if (window_width == L_ra) {
+    window_width -= 20;
   }
-  win_width = (win_width * dft_size) / L_ra;
+  window_width = (window_width * dft_size) / L_ra - 2;
 
   // Select window margin and threshold.
   detail::threshold_params th_params;
@@ -136,13 +137,14 @@ prach_detection_result prach_detector_generic_impl::detect(const prach_buffer& i
   th_params.format                = config.format;
   th_params.zero_correlation_zone = config.zero_correlation_zone;
 
+  // Get detector derived configuration.
   // float    threshold         - detection threshold;
   // bool     combine_symbols   - boolean flag specifying whether the symbols in the preamble are combined together
   //                              (thus ignoring CFO) or not;
-  // unsigned win_margin        - number of samples in the detection window guard band.
-  auto [threshold, combine_symbols, win_margin] = detail::get_threshold_and_margin(th_params);
+  // unsigned window_margin     - number of samples in the detection window guard band.
+  auto [threshold, combine_symbols, window_margin_default] = detail::get_threshold_and_margin(th_params);
 
-  ocudu_assert((win_margin > 0) && (threshold > 0.0),
+  ocudu_assert((window_margin_default > 0) && (threshold > 0.0),
                "Window margin and threshold are not selected for the number of ports (i.e., {}) and the preamble "
                "format (i.e., {}).",
                config.nof_rx_ports,
@@ -151,11 +153,14 @@ prach_detection_result prach_detector_generic_impl::detect(const prach_buffer& i
   // Scale the threshold (scaling factor is 1 by default but it can be configured).
   threshold *= threshold_scaling;
 
+  // Resize the window margin with respect to the iDFT size.
+  window_margin_default = window_margin_default * dft_size / L_ra;
+
   // Calculate maximum delay.
   unsigned max_delay_samples = (N_cs == 0) ? cp_prach : std::min(std::max(N_cs, 1U) - 1U, cp_prach);
   max_delay_samples          = (max_delay_samples * dft_size) / L_ra;
 
-  // Calculate number of symbols.
+  // Get number of symbols.
   unsigned nof_symbols = preamble_info.nof_symbols;
 
   unsigned i_td_occasion = 0;
@@ -207,13 +212,8 @@ prach_detection_result prach_detector_generic_impl::detect(const prach_buffer& i
     // Generate root sequence.
     span<const cf_t> root = generator->generate(generator_config);
 
-    // Prepare metric global numerator.
-    metric_global_num.resize({win_width, nof_shifts});
-    ocuduvec::zero(metric_global_num.get_data());
-
-    // Prepare metric global denominator.
-    metric_global_den.resize({win_width, nof_shifts});
-    ocuduvec::zero(metric_global_den.get_data());
+    // Reserve memory for the LSEs.
+    span<float> mod_square_global = span<float>(mod_square_global_storage).first(dft_size);
 
     // Iterate over all receive ports.
     for (unsigned i_port = 0; i_port != config.nof_rx_ports; ++i_port) {
@@ -221,7 +221,7 @@ prach_detection_result prach_detector_generic_impl::detect(const prach_buffer& i
       for (unsigned i_symbol = 0, i_symbol_end = (combine_symbols) ? 1 : nof_symbols; i_symbol != i_symbol_end;
            ++i_symbol) {
         // Get a temporary destination for the symbol combination.
-        span<cf_t> combined_symbols = span<cf_t>(cf_temp).first(L_ra);
+        span<cf_t> combined_symbols = span<cf_t>(combined_symbols_storage).first(L_ra);
 
         // Get view of the preamble.
         span<const cbf16_t> preamble = input.get_symbol(i_port, i_td_occasion, i_fd_occasion, i_symbol);
@@ -251,7 +251,11 @@ prach_detection_result prach_detector_generic_impl::detect(const prach_buffer& i
         span<const cf_t> no_root_time_simple = idft.run();
 
         // Perform the modulus square of the correlation.
-        span<float> mod_square = span<float>(temp).first(dft_size);
+        span<float> mod_square = span<float>(mod_square_storage).first(dft_size);
+        // The first time, we use the destination storage.
+        if ((i_port == 0) && (i_symbol == 0)) {
+          mod_square = span<float>(mod_square_global_storage).first(dft_size);
+        }
         ocuduvec::modulus_square(mod_square, no_root_time_simple);
 
         // Normalize the signal: we divide by the DFT size to compensate for the inherent scaling of the DFT, and by
@@ -259,48 +263,17 @@ prach_detection_result prach_detector_generic_impl::detect(const prach_buffer& i
         // by the internal generator in the span "root").
         ocuduvec::sc_prod(mod_square, mod_square, 1.0F / static_cast<float>(dft_size * L_ra));
 
-        // Process each shift of the sequence.
-        for (unsigned i_window = 0; i_window != nof_shifts; ++i_window) {
-          // Calculate the start of the window.
-          unsigned window_start = (dft_size - (N_cs * i_window * dft_size) / L_ra) % dft_size;
-
-          // Calculate reference energy.
-          float reference = 0.0F;
-          {
-            unsigned i_start = ((window_start + dft_size) - win_margin) % dft_size;
-            unsigned i_end   = i_start + 2 * win_margin + win_width;
-            reference += ocuduvec::accumulate(mod_square.subspan(i_start, std::min(i_end, dft_size) - i_start));
-            if (i_end > dft_size) {
-              reference += ocuduvec::accumulate(mod_square.first(i_end - dft_size));
-            }
-          }
-
-          // Select modulus square view for the window.
-          span<float> window_mod_square = span<float>(temp2).first(win_width);
-
-          // Scale window.
-          ocuduvec::sc_prod(window_mod_square,
-                            mod_square.subspan(window_start, win_width),
-                            static_cast<float>(dft_size) / static_cast<float>(L_ra));
-
-          // Select metric global numerator.
-          span<float> window_metric_global_num = metric_global_num.get_view({i_window});
-
-          // Select metric global denominator.
-          span<float> window_metric_global_den = metric_global_den.get_view({i_window});
-
-          // Scale modulus square and accumulate numerator.
-          ocuduvec::add(window_metric_global_num, window_mod_square, window_metric_global_num);
-
-          // Scale modulus square and accumulate denominator.
-          vector_noise_estimation(window_metric_global_den, reference, window_mod_square);
+        // Accumulate the correlation across ports and symbols (we've already selected the right destination if i_port
+        // and i_symbol are both zero).
+        if ((i_port != 0) || (i_symbol != 0)) {
+          ocuduvec::add(mod_square_global, mod_square_global, mod_square);
         }
       }
     }
 
-    // Process global metric.
+    // Now, look for a preamble inside each NCS window.
     for (unsigned i_window = 0; i_window != nof_shifts; ++i_window) {
-      // Calculate preamble index for the sequence and shift.
+      // Calculate preamble index corresponding to this sequence and shift.
       unsigned preamble_index = i_sequence * nof_shifts + i_window;
 
       // Skip preamble if it is not contained within the preambles to detect.
@@ -308,40 +281,64 @@ prach_detection_result prach_detector_generic_impl::detect(const prach_buffer& i
         continue;
       }
 
-      // Select metric global.
-      span<float> metric_global            = span<float>(temp).first(win_width);
-      span<float> window_metric_global_num = metric_global_num.get_view({i_window});
-      span<float> window_metric_global_den = metric_global_den.get_view({i_window});
+      // window_start corresponds to the ideal position of the current preamble, however, because of channel and delay,
+      // we look for it in a window of size window_width, which is computed to be shorter than the NCS because a
+      // preamble in the next window may cause undesired peaks and false alarms. The window is extended by window_margin
+      // units to the left (before the start) when computing the reference noise level.
+      unsigned window_start  = (dft_size - divide_ceil(N_cs * i_window * dft_size, L_ra)) % dft_size;
+      unsigned window_margin = std::min(window_margin_default, window_width);
 
-      // Process metric global.
-      for (float& a : window_metric_global_den) {
-        a = std::abs(a);
+      // Calculate reference energy.
+      unsigned reference_start = ((window_start + dft_size) - window_margin) % dft_size;
+      unsigned reference_end   = reference_start + window_width + window_margin;
+      float    reference       = ocuduvec::accumulate(
+          mod_square_global.subspan(reference_start, std::min(reference_end, dft_size) - reference_start));
+      if (reference_end > dft_size) {
+        reference += ocuduvec::accumulate(mod_square_global.first(reference_end - dft_size));
       }
-      ocuduvec::divide(metric_global, window_metric_global_num, window_metric_global_den);
+
+      // Select modulus square view for the window.
+      span<float> window_mod_square = mod_square_global.subspan(window_start, window_width);
 
       // Find maximum.
-      std::pair<unsigned, float> max_element = ocuduvec::max_element(metric_global);
+      // unsigned delay  - index of the maximum mod square element
+      // float    peak   - value of the maximum mod square element
+      auto [delay, peak] = ocuduvec::max_element(window_mod_square);
 
-      // Extract peak value and index from the iterator.
-      unsigned delay = max_element.first;
-      float    peak  = max_element.second;
+      // We assume that the energy of the correlation is concentrated in lobe_width samples (the Sinc resulting from
+      // taking the iDFT of the samples after matching the root sequence is very "tall", i.e. the main lobe is very
+      // short, since L_ra is close to dft_size).
+      unsigned lobe_width = 3;
+      ocudu_assert(lobe_width < window_margin,
+                   "PRACH: window width {} and lobe width {} are incompatible.",
+                   window_width,
+                   lobe_width);
+      unsigned lobe_start = ((window_start + delay + dft_size) - lobe_width / 2) % dft_size;
+      unsigned lobe_end   = lobe_start + lobe_width;
+      float    lobe_energy =
+          ocuduvec::accumulate(mod_square_global.subspan(lobe_start, std::min(lobe_end, dft_size) - lobe_start));
+      if (lobe_end > dft_size) {
+        lobe_energy += ocuduvec::accumulate(mod_square_global.first(lobe_end - dft_size));
+      }
 
-      // Compare with the threshold. Note that we neglect the last 1/5 of the detection window because it may contain
-      // spurious peaks due to the adjacent window.
-      if ((delay < metric_global.size()) && (peak > threshold) &&
-          (delay < static_cast<float>(max_delay_samples) * 0.8)) {
+      unsigned reference_width        = window_width + window_margin + 1;
+      float    correction_coefficient = static_cast<float>(reference_width) / lobe_width - 1.0F;
+      float    metric                 = lobe_energy * correction_coefficient / (reference - lobe_energy);
+
+      // Compare with the threshold.
+      if (metric > threshold) {
         prach_detection_result::preamble_indication& info = result.preambles.emplace_back();
         info.preamble_index                               = preamble_index;
         info.time_advance = phy_time_unit::from_seconds(static_cast<double>(delay) / sampling_rate_Hz);
         // Normalize the detection metric with respect to the threshold.
-        info.detection_metric = peak / threshold;
+        info.detection_metric = metric / threshold;
 
         // Compute preamble power.
         unsigned power_normalization = config.nof_rx_ports * L_ra * nof_symbols;
         if (combine_symbols) {
           power_normalization *= nof_symbols;
         }
-        float preamble_power   = window_metric_global_num[delay] / static_cast<float>(power_normalization);
+        float preamble_power   = lobe_energy / static_cast<float>(power_normalization);
         info.preamble_power_dB = convert_power_to_dB(preamble_power);
       }
     }
