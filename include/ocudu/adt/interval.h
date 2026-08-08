@@ -4,7 +4,6 @@
 #pragma once
 
 #include "ocudu/support/ocudu_assert.h"
-#include "fmt/base.h"
 #include <algorithm>
 #include <type_traits>
 
@@ -172,22 +171,3 @@ private:
 };
 
 } // namespace ocudu
-
-namespace fmt {
-
-/// Format intervals with the notation [start, stop)
-template <typename T, bool RightClosed, typename Tag>
-struct formatter<ocudu::interval<T, RightClosed, Tag>> : public formatter<T> {
-  template <typename FormatContext>
-  auto format(const ocudu::interval<T, RightClosed, Tag>& interv, FormatContext& ctx) const
-  {
-    return format_to(ctx.out(),
-                     "[{}{}{}{}",
-                     interv.start(),
-                     ocudu::interval<T, RightClosed, Tag>::is_real::value ? ", " : "..",
-                     interv.stop(),
-                     RightClosed ? ']' : ')');
-  }
-};
-
-} // namespace fmt
