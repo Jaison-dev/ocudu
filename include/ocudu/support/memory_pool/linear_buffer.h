@@ -5,8 +5,8 @@
 
 #include "ocudu/support/error_handling.h"
 #include "ocudu/support/memory_pool/memory_pool_utils.h"
-#include <sys/mman.h>
 #include <fstream>
+#include <sys/mman.h>
 
 namespace ocudu {
 
@@ -22,17 +22,36 @@ enum hugepage_size {
 };
 
 /// Get the configured huge page size.
-inline hugepage_size get_configured_hugepage_size()
+inline hugepage_size system_hugepage_size()
 {
-  // Path to the sysfs file for the 1GB hugepages count
-  const char* sysfs_nr_1gb_hugepages_file_path = "/sys/kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages";
+  const char* meminfo_file_path = "/proc/meminfo";
+  const char* target_key        = "Hugepagesize:";
 
-  // Get content of the file
-  std::size_t nr_1gb_hugepages = 0;
-  std::ifstream(sysfs_nr_1gb_hugepages_file_path) >> nr_1gb_hugepages;
+  // Open the /proc/meminfo file.
+  std::ifstream meminfo(meminfo_file_path);
+  if (!meminfo.is_open()) {
+    // Could not open the /proc/meminfo file, fallback to 2MB.
+    return OCUDU_HUGEPAGE_2MB;
+  }
 
-  // Either 1GB or 2MB
-  return (nr_1gb_hugepages > 0) ? OCUDU_HUGEPAGE_1GB : OCUDU_HUGEPAGE_2MB;
+  // Read the /proc/meminfo file line by line.
+  std::string line;
+  while (std::getline(meminfo, line)) {
+    // Find the target key.
+    if (line.rfind(target_key, 0) == 0) {
+      std::stringstream ss(line);
+      std::string       key;
+      std::size_t       size_kb = 0;
+
+      // Parse the hugepage size.
+      if (ss >> key >> size_kb) {
+        return static_cast<hugepage_size>(size_kb * 1024);
+      }
+    }
+  }
+
+  // Did not manage to parse the value from the /proc/meminfo file, fallback to 2MB.
+  return OCUDU_HUGEPAGE_2MB;
 }
 
 /// Maps the requested size in bytes to the reserved huge page region.
@@ -74,7 +93,7 @@ public:
 
     if (hugepages_enabled) {
       // Get the configured huge page size.
-      hugepage_size hp_size = get_configured_hugepage_size();
+      hugepage_size hp_size = system_hugepage_size();
 
       std::size_t aligned_size = 0;
 
@@ -131,7 +150,7 @@ public:
 
     if (hugepages_enabled) {
       // Get the configured huge page size.
-      hugepage_size hp_size = get_configured_hugepage_size();
+      hugepage_size hp_size = system_hugepage_size();
 
       std::size_t block_size = 0;
 
